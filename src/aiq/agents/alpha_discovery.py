@@ -6,7 +6,9 @@ from __future__ import annotations
 
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field
+import re
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..research.spec import Entry, Exit, Filter, Sizing
 from .llm import LLMGateway
@@ -51,7 +53,7 @@ class Hypothesis(BaseModel):
     expected_market_conditions: str = Field(max_length=1000)
     entry_rule: str = Field(min_length=5, max_length=1000)
     exit_rule: str = Field(min_length=5, max_length=1000)
-    symbols: list[str] = Field(min_length=1, max_length=5)
+    symbols: list[str] = Field(min_length=1, max_length=5, description="Binance spot symbols without separator, e.g. BTCUSDT")
     timeframes: list[str] = Field(min_length=1, max_length=3)
     required_data: list[DataNeed] = Field(min_length=1)
     long_only: bool
@@ -59,6 +61,19 @@ class Hypothesis(BaseModel):
     known_weaknesses: list[str] = Field(min_length=1, max_length=10)
     validation_method: str = Field(min_length=10, max_length=1000)
     grammar: GrammarProposal | None = None
+
+    @field_validator("symbols")
+    @classmethod
+    def _norm_symbols(cls, v: list[str]) -> list[str]:
+        """Exchange-pair spelling only ('BTC/USDT', 'btc-usdt' -> 'BTCUSDT'). The universe check is unchanged:
+        anything not in config/research.yaml is still rejected by `check_scope`. (Real run 2026-12-12: Sonnet wrote
+        'BTC/USDT' and every hypothesis of the run was rejected.)"""
+        return [re.sub(r"[^A-Z0-9]", "", s.upper()) for s in v]
+
+    @field_validator("timeframes")
+    @classmethod
+    def _norm_timeframes(cls, v: list[str]) -> list[str]:
+        return [t.strip().lower() for t in v]
 
 
 class DiscoveryOutput(BaseModel):

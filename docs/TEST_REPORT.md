@@ -1,6 +1,15 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-12 (AI research engine, PR #3), Python 3.13, PostgreSQL 16 (local), pytest 9.2.0
+- Result: **155 passed, 2 skipped** (the opt-in REAL Claude API tests, `tests/real/`, which need
+  `AIQ_RUN_REAL_LLM_TESTS=1` and a key). `ruff check src tests`: all checks passed. `aiq secret-scan`: 0 hits.
+- New: `tests/integration/test_ai_engine.py` (6, SIMULATED LLM provider + fixture literature),
+  `tests/security/test_sandbox.py` (13, real process isolation), `tests/security/test_credentials.py` (8),
+  gateway tests for pause/resume, escalation, per-agent accounting and atomic concurrent budget reservations.
+- Real runs: connector calls, sandbox isolation, no-key runtime (`docs/evidence/AI_RESEARCH_EVIDENCE.md`).
+
+## Previous run
 - Date: 2026-12-12 (Continuous Autonomous Research Loop), Python 3.13.18, PostgreSQL 16.15 (local), pytest 9.2.0
 - Command: `AIQ_TEST_DATABASE_URL=postgresql+psycopg://aiq:***@localhost:5432/aiq_test uv run pytest`
 - Result: **121 passed, 0 failed, 0 skipped** (about 46 s). `ruff check src tests`: all checks passed.

@@ -1,6 +1,6 @@
 # PROGRESS
 
-_Last updated: 2026-12-12 (Continuous Autonomous Research Loop)_
+_Last updated: 2026-12-12 (AI research engine, PR #3)_
 
 ## Completed (verified by tests or runs)
 - [x] Phase 0 discovery and architecture docs
@@ -17,6 +17,10 @@ _Last updated: 2026-12-12 (Continuous Autonomous Research Loop)_
 - [x] Continuous Autonomous Research Loop: strategy grammar, failure analysis, generator, cross-run DSR, budgets,
       agent state, restart recovery, champion–challenger, monitor, literature scan, Docker service; 121 tests green; real-data run
       with kill -9/restart documented in `docs/evidence/AUTONOMY_EVIDENCE.md`
+- [x] AI research engine (PR #3): 6 runtime agents, sandbox (real isolation), 5 literature connectors (4 verified
+      real), research memory, secure Claude API config, auto pause/resume, atomic budget reservations, per-agent costs,
+      dashboard, grammar extension registry, validation-reuse DSR; 155 tests green. Real-API runs: in progress
+      (separate session with the owner's key). Requirements audit: `docs/REQUIREMENTS_TRACEABILITY_MATRIX.md`
 
 ## Outstanding
 - [ ] CI (GitHub Actions) running tests on every PR

@@ -496,8 +496,9 @@ class AIResearchEngine:
         dev_sr = self._dev_trial_sharpes() + r["dev_trial_sharpes_ann"]
         arr = np.array(dev_sr)
         n_val, var_val = validation_selection_context(self.reg)
+        rule = f"AI code {row.code_hash[:16]} {d['symbol']} {d['timeframe']} | {h.get('entry_rule', '')}"[:900]
         jr = judge_and_record(self.reg, r, self.gates, len(arr), float(arr.var(ddof=1)) if len(arr) > 1 else 0.0,
-                              strategy_id=reg_id, rule=f"AI code {row.code_hash[:16]} {d['symbol']} {d['timeframe']} | {h.get('entry_rule', '')}"[:900],
+                              strategy_id=reg_id, rule=rule,
                               extra_contexts=[("validation_reuse", n_val, var_val)])
         if jr["verdict"] == "SKIPPED":
             self._set_strat(sid, status="FAILED", strategy_id=reg_id, metrics={"skipped": jr["reason"]})

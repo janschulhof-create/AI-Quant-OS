@@ -320,3 +320,15 @@ def test_probe_maps_401_to_auth_error():
     from aiq.agents.llm import AuthError
     with pytest.raises(AuthError):
         AnthropicProvider(client=SimpleNamespace(models=Models())).probe("claude-haiku-5-5")
+
+
+def test_invalid_output_on_every_model_does_not_pause_ai_research(sf):
+    # Regression (real run 2026-12-12 21:21 UTC): schema-invalid designs from both models were recorded as an outage
+    # and paused AI research for the provider cooldown.
+    from aiq.agents.llm import LLMOutputRejected, LLMUnavailable
+    bad = FatalProviderError("structured output failed schema validation", (100, 50, "m", "msg_a | req_a"))
+    g, _ = gw(sf, [bad, FatalProviderError("refusal: x", (10, 1, "m", "msg_b | req_b"))])
+    with pytest.raises(LLMOutputRejected) as ei:
+        run(g)
+    assert isinstance(ei.value, LLMUnavailable)  # callers keep retrying it like before
+    assert g.availability(probe=False)["status"] == "ACTIVE"

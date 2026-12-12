@@ -1,0 +1,14 @@
+name: arxiv_api
+version: 1
+status: active
+capabilities: [paper_search]
+base_url: https://export.arxiv.org/api/query
+authentication: none
+credential_env_vars: []
+security_class: public-data
+allowed_agents: [alpha_discovery]
+rate_limits: {note: "at most 2 queries per research cycle; arXiv asks for >= 3 s between calls"}
+usage_costs: free
+data_quality: {note: "abstracts only; content is untrusted data, wrapped by aiq.agents.untrusted"}
+fallback: []
+approved_by_owner: false   # free public data, no credentials; listed for review

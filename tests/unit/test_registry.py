@@ -77,3 +77,21 @@ def test_holdout_access_is_counted(registry):
     assert registry.holdout_access_count("BTC:1d:holdout") == 0
     registry.record_holdout_access("BTC:1d:holdout", "s1", "cfg", Actor.CRITIC, "final check")
     assert registry.holdout_access_count("BTC:1d:holdout") == 1
+
+
+def test_concurrent_ledger_appends_never_fork_the_chain(registry):
+    """Regression: parallel evaluations once appended two records with the same predecessor (found in a real run)."""
+    import threading
+    errs = []
+
+    def writer(i):
+        try:
+            for j in range(25):
+                registry.record_experiment(f"s{i}", "c", "d", "development", "grid_dev", {"i": i, "j": j})
+        except Exception as exc:  # noqa: BLE001
+            errs.append(exc)
+    ts = [threading.Thread(target=writer, args=(i,)) for i in range(4)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert not errs
+    assert registry.verify_ledger() == (True, 100)

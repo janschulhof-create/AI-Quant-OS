@@ -48,8 +48,19 @@ def _bt(df, strat, window, costs, cash):
 
 
 def research_one(job: Job, data_dir: str, research_cfg: dict) -> dict:
-    """Pure computation for one job (runs in a worker process). Returns evidence and trial records."""
+    """Library strategy job (runs in a worker process). Returns evidence and trial records."""
     cls = STRATEGIES[job.strategy]
+    meta = {"family": cls.family, "source": cls.source, "rationale": cls.rationale,
+            "weaknesses": cls.known_weaknesses, "code_hash": cls.code_hash()}
+    return evaluate_strategy(cls, cls.param_grid, job.__dict__, data_dir, research_cfg, meta)
+
+
+def evaluate_strategy(factory, param_grid: dict, job: dict, data_dir: str, research_cfg: dict, meta: dict,
+                      signature: bool = False) -> dict:
+    """Full validation evidence for ONE hypothesis: dev grid (plateau), anchored walk-forward, one OOS evaluation,
+    cost stress, benchmarks, look-ahead check. `factory(**params)` builds the strategy. Never touches the holdout."""
+    cls = factory
+    job = type("JobView", (), job)
     df, ds_id = load_dataset(Path(data_dir), job.symbol, job.timeframe)
     splits = ResearchSplits(research_cfg)
     costs = CostModel(**research_cfg["costs"])
@@ -72,7 +83,7 @@ def research_one(job: Job, data_dir: str, research_cfg: dict) -> dict:
                        "sharpe_ann": m["sharpe"]})
         return m["sharpe"]
 
-    best, opt_diag, scores = run_grid(cls.param_grid, dev_eval, GRID_BUDGET)
+    best, opt_diag, _scores = run_grid(param_grid, dev_eval, GRID_BUDGET)
     strat = cls(**best)
 
     # Anchored walk-forward inside development: select on data before each test year, test on that year.
@@ -82,7 +93,7 @@ def research_one(job: Job, data_dir: str, research_cfg: dict) -> dict:
         te = type(dev_w)(pd.Timestamp(f"{year}-01-01", tz="UTC"), pd.Timestamp(f"{year}-12-31 23:59:59", tz="UTC"))
         hist_tr = dev_df[dev_df.index <= tr_end]
         tr_w = type(dev_w)(dev_w.start, tr_end)
-        fold_best, _, _ = run_grid(cls.param_grid, lambda c, h=hist_tr, w=tr_w, y=year: dev_eval(c, h, w, f"wf{y}"), GRID_BUDGET)
+        fold_best, _, _ = run_grid(param_grid, lambda c, h=hist_tr, w=tr_w, y=year: dev_eval(c, h, w, f"wf{y}"), GRID_BUDGET)
         hist_te = dev_df[dev_df.index <= te.end]
         r = _bt(hist_te, cls(**fold_best), te, costs, cash).returns.iloc[1:]
         wf_returns.append(r)
@@ -116,9 +127,11 @@ def research_one(job: Job, data_dir: str, research_cfg: dict) -> dict:
 
     look = check_lookahead(strat, val_df)
     dev_sr_ann = [t["sharpe_ann"] for t in trials if t.get("kind") == "grid_dev" and t["status"] == "ok"]
-    return {"job": job.__dict__, "dataset_id": ds_id, "strategy_meta": {
-                "family": cls.family, "source": cls.source, "rationale": cls.rationale,
-                "weaknesses": cls.known_weaknesses, "code_hash": cls.code_hash()},
+    sig = None
+    if signature:  # behavioural signature: weekly mean dev exposure, for "substantially identical" detection
+        sig = strat.target_exposure(dev_df).loc[dev_w.start:].resample("7D").mean().round(4).tolist()
+    return {"job": {"strategy": getattr(job, "strategy", "composed"), "symbol": job.symbol,
+                    "timeframe": job.timeframe}, "dataset_id": ds_id, "strategy_meta": meta, "signature": sig,
             "selected_params": strat.params, "config_hash": strat.config_hash(), "optimization": opt_diag,
             "walk_forward": wf, "oos": oos, "cost_stress": stress, "benchmarks": benches, "lookahead": look,
             "dev_trial_sharpes_ann": dev_sr_ann, "trials": trials}
@@ -145,56 +158,7 @@ def run_research(data_dir: Path, config_dir: Path, database_url: str, reports_di
     all_sr = np.array([s for r in results for s in r["dev_trial_sharpes_ann"]])
     n_trials = len(all_sr)
     trial_var_ann = float(all_sr.var(ddof=1)) if n_trials > 1 else 0.0
-    summary = []
-    for r in results:
-        j = r["job"]
-        sid = f"{j['strategy']}:{j['symbol']}:{j['timeframe']}"
-        meta = r["strategy_meta"]
-        try:
-            reg.register_strategy(sid, meta["family"], f"{j['strategy']} {j['symbol']} {j['timeframe']}",
-                                  meta["source"], meta["rationale"], meta["weaknesses"])
-        except DuplicateHypothesis as exc:
-            summary.append({"strategy_id": sid, "verdict": "SKIPPED", "reason": str(exc)})
-            continue
-        if reg.get(sid).state != State.DISCOVERED.value:
-            summary.append({"strategy_id": sid, "verdict": "SKIPPED", "reason": f"already {reg.get(sid).state}"})
-            continue
-        vid = reg.add_version(sid, meta["code_hash"], r["config_hash"], r["selected_params"])
-        for st, why in ((State.SPECIFIED, "baseline specification from library"),
-                        (State.IMPLEMENTED, "implemented in aiq.strategies.library")):
-            reg.transition(sid, st, Actor.RESEARCH, why, version_id=vid)
-        for t in r["trials"]:
-            reg.record_experiment(sid, t.get("config_hash", "invalid"), r["dataset_id"],
-                                  "validation" if t["kind"] == "oos_validation" else "development", t["kind"],
-                                  {**t, "symbol": j["symbol"], "timeframe": j["timeframe"]})
-        reg.transition(sid, State.BACKTESTED, Actor.RESEARCH, "development grid + walk-forward completed",
-                       {"optimization": r["optimization"], "walk_forward": r["walk_forward"]}, vid)
-        o = r["oos"]
-        trial_var = trial_var_ann / BARS_PER_YEAR[j["timeframe"]]
-        r["deflated_sharpe"] = deflated_sharpe(o["sharpe_per_period"], o["bars"], o["skew"], o["kurtosis"],
-                                               n_trials, trial_var)
-        r["n_trials_run"] = n_trials
-        decision = evaluate_gates(r, gates)
-        evidence = {k: r[k] for k in ("oos", "cost_stress", "benchmarks", "lookahead", "walk_forward",
-                                      "optimization", "deflated_sharpe", "n_trials_run", "dataset_id")}
-        evidence["decision"] = decision
-        reg.record_experiment(sid, r["config_hash"], r["dataset_id"], "validation", "critic_verdict", evidence)
-        if decision["verdict"] == "APPROVED_FOR_PAPER":
-            reg.transition(sid, State.VALIDATED, Actor.CRITIC, "all gates passed", evidence, vid)
-        elif decision["verdict"] == "REJECTED":
-            reg.transition(sid, State.REJECTED, Actor.CRITIC, "failed hard gates: " + ", ".join(decision["failed_hard"]),
-                           evidence, vid)
-        summary.append({"strategy_id": sid, "verdict": decision["verdict"], "params": r["selected_params"],
-                        "failed_hard": decision["failed_hard"], "failed_soft": decision["failed_soft"],
-                        "oos_sharpe": o["sharpe"], "oos_sharpe_ci95": o.get("sharpe_ci95"),
-                        "oos_net_return": o["net_return"], "oos_max_dd": o["max_drawdown"],
-                        "oos_pf": o["profit_factor"], "oos_trades": o["n_trades"], "oos_exposure": o["exposure"],
-                        "cost_2x_net_return": r["cost_stress"]["2.0"]["net_return"],
-                        "dsr": r["deflated_sharpe"], "wf_sharpe": r["walk_forward"]["sharpe"],
-                        "param_stability": r["optimization"].get("neighbour_positive_share"),
-                        "bh_sharpe": r["benchmarks"]["bench_buy_and_hold"]["sharpe"],
-                        "bh_net_return": r["benchmarks"]["bench_buy_and_hold"]["net_return"],
-                        "lookahead_passed": r["lookahead"]["passed"], "dataset_id": r["dataset_id"][:12]})
+    summary = [judge_and_record(reg, r, gates, n_trials, trial_var_ann) for r in results]
     approved = [s for s in summary if s["verdict"] == "APPROVED_FOR_PAPER"]
     ok, n = reg.verify_ledger()
     out = {"run_started": started.isoformat(), "run_finished": datetime.now(UTC).isoformat(),
@@ -207,3 +171,63 @@ def run_research(data_dir: Path, config_dir: Path, database_url: str, reports_di
     path.write_text(json.dumps(out, indent=2, default=str))
     out["report_path"] = str(path)
     return out
+
+
+def judge_and_record(reg: Registry, r: dict, gates: dict, n_trials: int, trial_var_ann: float,
+                     strategy_id: str | None = None, rule: str | None = None) -> dict:
+    """Register (dedupe), ledger every trial, apply the Critic gates and move the lifecycle. Returns a summary row.
+
+    `n_trials` / `trial_var_ann` describe the multiple-testing context the deflated Sharpe must account for."""
+    j = r["job"]
+    sid = strategy_id or f"{j['strategy']}:{j['symbol']}:{j['timeframe']}"
+    meta = r["strategy_meta"]
+    try:
+        reg.register_strategy(sid, meta["family"], rule or f"{j['strategy']} {j['symbol']} {j['timeframe']}",
+                              meta["source"], meta["rationale"], meta["weaknesses"])
+    except DuplicateHypothesis as exc:
+        return {"strategy_id": sid, "verdict": "SKIPPED", "reason": str(exc)}
+    state = State(reg.get(sid).state)
+    if state not in (State.DISCOVERED, State.SPECIFIED, State.IMPLEMENTED, State.BACKTESTED):
+        return {"strategy_id": sid, "verdict": "SKIPPED", "reason": f"already {state.value}"}
+    vid = reg.add_version(sid, meta["code_hash"], r["config_hash"], r["selected_params"])
+    # Resumable after a crash: continue from the current state (re-ledgering only makes the DSR stricter).
+    if reg.get(sid).state == State.DISCOVERED.value:
+        reg.transition(sid, State.SPECIFIED, Actor.RESEARCH, "specification registered", version_id=vid)
+    if reg.get(sid).state == State.SPECIFIED.value:
+        reg.transition(sid, State.IMPLEMENTED, Actor.RESEARCH, "implementation available", version_id=vid)
+    for t in r["trials"]:
+        reg.record_experiment(sid, t.get("config_hash", "invalid"), r["dataset_id"],
+                              "validation" if t["kind"] == "oos_validation" else "development", t["kind"],
+                              {**t, "symbol": j["symbol"], "timeframe": j["timeframe"]})
+    if reg.get(sid).state == State.IMPLEMENTED.value:
+        reg.transition(sid, State.BACKTESTED, Actor.RESEARCH, "development grid + walk-forward completed",
+                       {"optimization": r["optimization"], "walk_forward": r["walk_forward"]}, vid)
+    o = r["oos"]
+    trial_var = trial_var_ann / BARS_PER_YEAR[j["timeframe"]]
+    r["deflated_sharpe"] = deflated_sharpe(o["sharpe_per_period"], o["bars"], o["skew"], o["kurtosis"],
+                                           n_trials, trial_var)
+    r["n_trials_run"] = n_trials
+    decision = evaluate_gates(r, gates)
+    evidence = {k: r[k] for k in ("oos", "cost_stress", "benchmarks", "lookahead", "walk_forward",
+                                  "optimization", "deflated_sharpe", "n_trials_run", "dataset_id")}
+    evidence["decision"] = decision
+    evidence["symbol"], evidence["timeframe"] = j["symbol"], j["timeframe"]
+    reg.record_experiment(sid, r["config_hash"], r["dataset_id"], "validation", "critic_verdict", evidence)
+    if decision["verdict"] == "APPROVED_FOR_PAPER":
+        reg.transition(sid, State.VALIDATED, Actor.CRITIC, "all gates passed", evidence, vid)
+    elif decision["verdict"] == "REJECTED":
+        reg.transition(sid, State.REJECTED, Actor.CRITIC, "failed hard gates: " + ", ".join(decision["failed_hard"]),
+                       evidence, vid)
+    return {"strategy_id": sid, "verdict": decision["verdict"], "params": r["selected_params"],
+            "failed_hard": decision["failed_hard"], "failed_soft": decision["failed_soft"],
+            "hard_gates": decision["hard_gates"],
+            "oos_sharpe": o["sharpe"], "oos_sharpe_ci95": o.get("sharpe_ci95"),
+            "oos_net_return": o["net_return"], "oos_max_dd": o["max_drawdown"],
+            "oos_pf": o["profit_factor"], "oos_trades": o["n_trades"], "oos_exposure": o["exposure"],
+            "cost_2x_net_return": r["cost_stress"]["2.0"]["net_return"],
+            "dsr": r["deflated_sharpe"], "wf_sharpe": r["walk_forward"]["sharpe"],
+            "param_stability": r["optimization"].get("neighbour_positive_share"),
+            "bh_sharpe": r["benchmarks"]["bench_buy_and_hold"]["sharpe"],
+            "bh_net_return": r["benchmarks"]["bench_buy_and_hold"]["net_return"],
+            "lookahead_passed": r["lookahead"]["passed"], "dataset_id": r["dataset_id"][:12],
+            "config_hash": r["config_hash"]}

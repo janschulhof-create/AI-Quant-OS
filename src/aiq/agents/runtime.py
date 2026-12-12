@@ -25,20 +25,39 @@ def load_permissions(config_dir: Path) -> dict[str, list[str]]:
 def build_tool_gateway(config_dir: Path, sf, registry: Registry) -> ToolGateway:
     gw = ToolGateway(load_permissions(config_dir), sf)
 
+    def queue_specs(h: Hypothesis) -> list[str]:
+        """Compile a grammar proposal into candidates for the next research cycle (one per symbol x timeframe)."""
+        from ..research.loop import queue_candidate
+        from ..research.spec import StrategySpec
+        queued = []
+        if h.grammar is None:
+            return queued
+        for sym in h.symbols:
+            for tf in h.timeframes:
+                try:
+                    spec = StrategySpec(**h.grammar.model_dump(), symbol=sym, timeframe=tf)
+                except ValueError:
+                    continue
+                if queue_candidate(sf, spec, "llm", f"{h.title} | source: {h.source_citation}"):
+                    queued.append(spec.strategy_id())
+        return queued
+
     def submit(h: Hypothesis) -> dict:
+        queued = queue_specs(h)
         rule = f"{h.entry_rule} || {h.exit_rule} || {sorted(h.symbols)} || {sorted(h.timeframes)}"
         sid = "hyp:" + hypothesis_fingerprint(h.family.value, rule)[:16]
         try:
             registry.get(sid)
-            return {"strategy_id": sid, "status": "DUPLICATE", "reason": "identical hypothesis already registered"}
+            return {"strategy_id": sid, "status": "DUPLICATE", "reason": "identical hypothesis already registered",
+                    "queued_candidates": queued}
         except KeyError:
             pass
         try:
             registry.register_strategy(sid, h.family.value, rule, h.source_citation, h.economic_rationale,
                                        h.known_weaknesses)
-            return {"strategy_id": sid, "status": "DISCOVERED"}
+            return {"strategy_id": sid, "status": "DISCOVERED", "queued_candidates": queued}
         except DuplicateHypothesis as exc:
-            return {"strategy_id": sid, "status": "DUPLICATE", "reason": str(exc)}
+            return {"strategy_id": sid, "status": "DUPLICATE", "reason": str(exc), "queued_candidates": queued}
 
     gw.register(Tool("hypothesis.submit", Hypothesis, submit))
     return gw
@@ -105,8 +124,17 @@ def build_handlers(settings: Settings, registry: Registry, llm: LLMGateway, tool
             ALPHA: alpha_discovery}
 
 
+def _arxiv_fetcher(config_dir: Path):
+    cfg = load_yaml(config_dir / "connectors" / "arxiv_api.yaml")
+    if cfg.get("status") != "active":
+        return None
+    from ..research.sources import fetch_arxiv
+    return fetch_arxiv
+
+
 def build_runtime(settings: Settings | None = None, provider: Provider | None = None,
-                  worker_id: str = "orchestrator-1", concurrency: int = 2):
+                  worker_id: str = "orchestrator-1", concurrency: int = 2, lease_seconds: int = 300,
+                  fetcher=None):
     settings = settings or Settings()
     sf = make_session_factory(settings.database_url)
     registry = Registry(sf)
@@ -114,6 +142,11 @@ def build_runtime(settings: Settings | None = None, provider: Provider | None = 
     llm = build_llm_gateway(settings.config_dir, sf, provider)
     tools = build_tool_gateway(settings.config_dir, sf, registry)
     handlers = build_handlers(settings, registry, llm, tools)
+    from ..research.loop import ResearchLoop
+    loop = ResearchLoop(settings, registry, store, llm=llm,
+                        fetcher=fetcher if fetcher is not None else _arxiv_fetcher(settings.config_dir))
+    handlers.update(loop.handlers())
     schedules = [Schedule(**s) for s in load_yaml(settings.config_dir / "schedules" / "default.yaml")["schedules"]]
-    return {"orchestrator": Orchestrator(store, handlers, worker_id, concurrency), "scheduler": Scheduler(store, schedules),
-            "store": store, "registry": registry, "llm": llm, "tools": tools}
+    return {"orchestrator": Orchestrator(store, handlers, worker_id, concurrency, lease_seconds),
+            "scheduler": Scheduler(store, schedules), "store": store, "registry": registry, "llm": llm,
+            "tools": tools, "loop": loop}

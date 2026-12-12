@@ -29,14 +29,28 @@ Sharpe (24/7 annualisation), Sortino, Calmar, max drawdown, profit factor, expec
 cost drag, VaR/CVaR, skew and kurtosis. Sharpe 95% CI uses a circular block bootstrap (block 168/42/10 bars for
 1h/4h/1d, 500 resamples, fixed seed). PSR/DSR follow Bailey & López de Prado (2012, 2014).
 
+## Continuous research loop (protocol v1, loop config v1)
+Each cycle: (1) failure analysis over every Critic verdict in the ledger (gate failure rates overall and by
+timeframe, near misses, component scores) producing explicit, logged planning adjustments; (2) planning of
+`candidates_per_cycle` untested grammar structures (25% uniform exploration, 75% weighted by component scores and
+adjustments; each pair in a cycle differs in at least two components); queued LLM proposals go first; (3) novelty
+check: weekly mean dev exposure correlation > 0.95 with an evaluated strategy = behavioural duplicate, recorded in the
+ledger and not evaluated further; (4) the full protocol above with a cross-run deflated Sharpe; (5) champion–challenger;
+(6) the next cycle. Structures are never re-tested (fingerprint), so the search cannot loop on the same idea.
+
 ## Holdout policy
-The holdout is not used in protocol v1 runs. Access requires the Critic or owner actor and a stated purpose, and it is
+The holdout is not used in protocol v1 library runs. In the loop, only a candidate that passed EVERY gate and beats
+the champion can trigger it: one Critic access per strategy, ledgered, threshold `holdout_min_sharpe`, never used
+to tune anything. The cycle report states the total number of holdout accesses. Access requires the Critic or owner actor and a stated purpose, and it is
 recorded in `holdout_access_ledger`. After any access the holdout is no longer "untouched" and future reports must say so.
 
 ## Known methodological limitations (v1)
 - One asset per strategy and no portfolio-level evaluation yet (Phase 3).
 - The validation window (2023–2024) is a single bull regime. Out-of-sample evidence is regime-specific.
 - No survivorship issue for BTC/ETH, but a broader universe will need delisting-aware data.
-- Multiple-testing control covers only trials within one run. A cross-run trial counter is planned with the ledger query.
+- Multiple-testing control: library runs count trials within one run; loop candidates count every dev trial ever
+  ledgered (cross-run). Trials are treated as independent, which overstates the effective number and is conservative.
+- An early loop candidate faces fewer prior trials than a later one; the strategy monitor re-checks approvals under the
+  current burden.
 - No intrabar modelling of stops. Stop-loss fills are not guaranteed.
 - Market-regime analysis and concentration analysis per regime are not yet implemented.

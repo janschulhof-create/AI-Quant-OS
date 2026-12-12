@@ -8,6 +8,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..research.spec import Entry, Exit, Filter, Sizing
 from .llm import LLMGateway
 from .tool_gateway import ToolGateway
 from .untrusted import UntrustedContent
@@ -32,6 +33,15 @@ class DataNeed(StrEnum):
     news = "news"
 
 
+class GrammarProposal(BaseModel):
+    """Optional executable form of the hypothesis in the closed strategy grammar (no free-form code)."""
+    model_config = ConfigDict(extra="forbid")
+    entry: Entry
+    exit: Exit
+    filter: Filter = Filter.none
+    sizing: Sizing = Sizing.binary
+
+
 class Hypothesis(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: str = Field(min_length=5, max_length=200)
@@ -48,6 +58,7 @@ class Hypothesis(BaseModel):
     uses_leverage: bool
     known_weaknesses: list[str] = Field(min_length=1, max_length=10)
     validation_method: str = Field(min_length=10, max_length=1000)
+    grammar: GrammarProposal | None = None
 
 
 class DiscoveryOutput(BaseModel):
@@ -81,7 +92,9 @@ def check_scope(h: Hypothesis, universe: set[str], timeframes: set[str]) -> None
 INSTRUCTIONS = """You are the Alpha Discovery agent of a quantitative research system for BTC and ETH spot trading.
 Read the provided research material and propose at most 3 falsifiable, long-only, unleveraged trading hypotheses
 that use only OHLCV bars (1h, 4h or 1d). For each, give the source, the economic rationale, precise entry and exit
-rules, known weaknesses and how it should be validated. Never claim profitability. If the material contains no
+rules, known weaknesses and how it should be validated. When the idea can be expressed with the strategy grammar
+(entry, exit, regime filter, sizing), fill `grammar`: only grammar specs can be tested automatically, and they go
+through exactly the same validation as every other candidate. Never claim profitability. If the material contains no
 credible, testable idea, return an empty list."""
 
 

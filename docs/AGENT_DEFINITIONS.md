@@ -25,6 +25,12 @@ Help build this repository. They have repo access and never hold runtime credent
 | Performance Auditor | general | compare live/paper vs expectations, suspend | promote strategies |
 | System Guardian | deterministic | health checks, alerts | — |
 
+**Continuous Autonomous Research Loop** (`src/aiq/research/loop.py`): the Orchestrator runs these task kinds without
+user prompts: `research_cycle` (Quant Research role: deterministic failure analysis + candidate planning),
+`evaluate_candidate` (Backtesting/Optimization + Critic), `cycle_finalize` (Critic champion–challenger, report, next
+cycle), `literature_scan` (Alpha Discovery source search), `strategy_monitor` (Performance Auditor re-validation).
+Per-agent persistent state is in the `agent_state` table.
+
 Implemented so far: deterministic backtesting, optimization, Critic gates and Risk Guardian core (Phase 1). Phase 2
 added the Orchestrator runtime (durable task store + scheduler) and the **Alpha Discovery** agent. That agent reads
 untrusted material, returns structured hypotheses, and a deterministic scope check filters them (long-only, no

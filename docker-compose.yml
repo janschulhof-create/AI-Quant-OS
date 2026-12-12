@@ -1,4 +1,4 @@
-# Local development stack. Phase 1: PostgreSQL only. API, scheduler and frontend services arrive in later phases.
+# Runtime stack: PostgreSQL + the always-on orchestrator (continuous research loop). Paper/live trading: not here.
 services:
   postgres:
     image: postgres:16.6-alpine
@@ -13,5 +13,16 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+  orchestrator:
+    build: .
+    restart: unless-stopped          # crash or host reboot -> restarted; tasks resume from the database
+    depends_on: {postgres: {condition: service_healthy}}
+    environment:
+      AIQ_DATABASE_URL: postgresql+psycopg://aiq:${AIQ_POSTGRES_PASSWORD}@postgres:5432/aiq
+      AIQ_LLM_ENABLED: ${AIQ_LLM_ENABLED:-false}
+      # ANTHROPIC_API_KEY only if the owner enables LLM agents; never commit it (.env is gitignored)
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    volumes: ["./data:/app/data", "./reports:/app/reports"]
+    stop_grace_period: 2m            # SIGTERM: finish in-flight tasks, claim nothing new
 volumes:
   pgdata:

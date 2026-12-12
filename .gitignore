@@ -11,3 +11,4 @@ reports/research_run_*.json
 .pytest_cache/
 .ruff_cache/
 frontend/node_modules/
+reports/cycles/

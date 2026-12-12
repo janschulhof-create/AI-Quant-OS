@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.0 — 2026-12-12 (Continuous Autonomous Research Loop)
+- Audit result: Phase 2 had a scheduler and restart recovery, but research was a weekly re-run of the fixed library
+  (a re-run skipped everything), with no failure analysis, no new strategy generation and no budgets beyond LLM caps.
+- Strategy grammar (`aiq.research.spec`): 2,448 executable, look-ahead-free structures; LLM proposals map onto it.
+- Research loop (`aiq.research.loop`): failure analysis → budgeted, diverse planning → evaluation with cross-run DSR →
+  champion–challenger with one ledgered holdout confirmation → next cycle, forever. Watchdog schedule, persistent
+  cycles/candidates/champions, behavioural de-duplication, strategy monitor (re-validation), literature scan (arXiv,
+  untrusted, defusedxml).
+- Orchestrator: lease heartbeat, immediate restart recovery for the same worker id, `Defer`, persistent `agent_state`.
+- CLI: `aiq orchestrator --lease --worker-id`; `aiq status` shows cycles and agents.
+- Validation thresholds and risk limits unchanged.
+
 ## 0.2.0 — 2026-12-12 (Phase 2: agent framework)
 - Durable task store (leases, fencing tokens, restart recovery, bounded attempts with backoff, idempotency keys,
   spawn-depth limit), orchestrator (bounded concurrency, safe shutdown) and period-idempotent scheduler.

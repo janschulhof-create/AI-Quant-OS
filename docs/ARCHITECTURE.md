@@ -76,6 +76,21 @@ None of these projects is evidence of profitability.
 - **ADR-011 Agents get capabilities, not credentials.** Agents return schema-validated objects (`extra="forbid"`)
   and act only through registered tools. A hard deny-list (execution, risk-limit changes, kill-switch release,
   deployment, live authorization, secrets, config writes, holdout) can't be granted by configuration.
+- **ADR-012 Continuous Autonomous Research Loop (CARL).** Research is a self-perpetuating chain of durable tasks:
+  `research_cycle` (failure analysis, budgeted planning) → `evaluate_candidate` × N + `literature_scan` →
+  `cycle_finalize` (champion–challenger, report) → the *next* `research_cycle`, enqueued top-level with a delay so the
+  spawn-depth limit never ends the chain. A NO TRADE outcome is just a cycle result. An hourly scheduled watchdog
+  restarts the chain if it is ever broken (no-op while a cycle runs or the next one is scheduled). All loop state
+  (`research_cycles`, `research_candidates`, `research_champions`, `agent_state`, `tasks`, the ledger) is in the
+  database, so a restart resumes mid-cycle; handlers are idempotent (unique cycle numbers, candidate fingerprints,
+  idempotency keys) and long tasks renew their lease with a heartbeat.
+- **ADR-013 Strategy grammar instead of generated code.** New hypotheses are data (`StrategySpec`: entry, exit,
+  regime filter, sizing, symbol, timeframe) compiled into `ComposedStrategy` from a closed set of causal, unit-tested
+  components. 2,448 structures, all pass the look-ahead check. LLM agents can propose grammar specs but never code, so
+  automatic research has no code-execution surface. Free-form code generation stays a sandboxed Phase 3+ item.
+- **ADR-014 Cross-run multiple-testing accounting.** The deflated Sharpe of every loop candidate uses ALL development
+  trials ever ledgered (library runs + every loop candidate), so the bar rises as the system searches more. The
+  strategy monitor re-applies the gates under the current burden, so an early approval can be withdrawn later.
 - **ADR-008 Package layout.** `src/aiq/<module>` instead of top-level `src/<module>` gives one importable package and
   avoids name clashes. Otherwise this follows §20.
 

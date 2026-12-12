@@ -1,6 +1,6 @@
 # PROGRESS
 
-_Last updated: 2026-12-12_
+_Last updated: 2026-12-12 (Phase 2)_
 
 ## Completed (verified by tests or runs)
 - [x] Phase 0 discovery and architecture docs
@@ -12,20 +12,23 @@ _Last updated: 2026-12-12_
 - [x] Risk Engine core + kill switch
 - [x] End-to-end research run (NO TRADE), reproducibility confirmed (two runs, identical results)
 - [x] 62 tests green (unit, integration incl. Postgres + real data, security hygiene)
+- [x] GitHub repo created; Phase 0-1 on `main`
+- [x] Phase 2 agent framework: task store, orchestrator, scheduler, LLM gateway with 2/30 USD caps, tool gateway, Alpha Discovery; 102 tests green
 
 ## Outstanding
-- [ ] GitHub repository for the project (owner action) and CI
-- [ ] Phase 2: durable task store/orchestrator, model-provider interface, budgets, tool gateway, injection defences
+- [ ] CI (GitHub Actions) running tests on every PR
+- [ ] Switch on real LLM calls (needs an Anthropic credential in the runtime environment)
 - [ ] Portfolio-level evaluation, cross-run trial accounting, regime analysis (Phase 3)
 - [ ] Paper trading execution + reconciliation (Phase 4)
 - [ ] Dashboard, reports, Telegram (Phase 5)
 - [ ] Deliverables still to write: OPERATIONS_RUNBOOK, PAPER_TRADING_GUIDE, DEPLOYMENT_GUIDE, CONNECTOR_REGISTRY,
-      INTEGRATION_ARCHITECTURE (in their phases)
+      INTEGRATION_ARCHITECTURE (in their phases); OPERATIONS_RUNBOOK covers Phase 2 only
 
 ## Known issues / limitations
 - Validation window 2023–2024 is a single bull regime. No strategy beat buy-and-hold's Sharpe there.
 - No alembic migrations yet: the schema is created via SQLAlchemy metadata, and Postgres guards come from idempotent SQL.
 - Development container can't reach exchange APIs (proxy allowlist). Only the S3 archive origin is reachable.
+- Datasets end 2026-11-30 (monthly archives only); daily archives are planned for Phase 3.
 - Operator jurisdiction / exchange accessibility not confirmed (assumption A8).
 
 ## Key decisions

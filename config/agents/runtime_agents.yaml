@@ -4,10 +4,10 @@ model_tiers:
   reasoning: {provider: anthropic, purpose: "complex research, auditing"}     # model ids verified at Phase 2
   general: {provider: anthropic, purpose: "routine agent tasks"}
   cheap: {provider: anthropic, purpose: "classification, extraction"}
-budgets: {daily_usd: 0, monthly_usd: 0}   # 0 = disabled until the owner approves a paid budget
+# Budgets, model ids and pricing live in config/agents/llm.yaml (owner-approved: 2 USD/day, 30 USD/month).
 agents:
   orchestrator:        {tier: general,   tools: [task_store.read, task_store.write, budget.read]}
-  alpha_discovery:     {tier: reasoning, tools: [web.search, arxiv.search, hypothesis.submit]}
+  alpha_discovery:     {tier: reasoning, tools: [hypothesis.submit]}   # web/arxiv fetchers: Phase 3
   quant_research:      {tier: reasoning, tools: [hypothesis.read, spec.submit]}
   strategy_developer:  {tier: general,   tools: [sandbox.write_strategy, sandbox.run_tests]}
   backtesting:         {tier: none,      tools: [research.run]}            # deterministic service

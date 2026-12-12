@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0 — 2026-12-12 (Phase 2: agent framework)
+- Durable task store (leases, fencing tokens, restart recovery, bounded attempts with backoff, idempotency keys,
+  spawn-depth limit), orchestrator (bounded concurrency, safe shutdown) and period-idempotent scheduler.
+- LLM gateway: owner-approved hard caps of 2 USD/day and 30 USD/month checked before sending, per-agent token budgets,
+  response cache, bounded retries, model fallback (Opus 5.5 → Sonnet 5.5 → Haiku 5.5 tiers), structured-output
+  validation, usage and latency ledger. Anthropic provider via the official SDK (`messages.parse`).
+- Tool gateway with per-agent allow-lists, an ungrantable hard deny-list and an audit log; untrusted-content wrapper.
+- Alpha Discovery agent producing scope-checked, deduplicated hypotheses.
+- CLI: `aiq orchestrator`, `aiq status`. Docs: OPERATIONS_RUNBOOK, ADR-009..011.
+- LLM use remains switched off until a runtime credential is provided.
+
 ## 0.1.0 — 2026-12-12 (Phases 0–1)
 - Phase 0: environment/connector discovery, reference project review, specification, architecture + ADRs, plans, policies.
 - Market data: Binance public archive downloader with SHA-256 verification, ms/µs timestamp normalisation, quality

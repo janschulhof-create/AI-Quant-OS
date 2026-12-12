@@ -25,5 +25,19 @@ Help build this repository. They have repo access and never hold runtime credent
 | Performance Auditor | general | compare live/paper vs expectations, suspend | promote strategies |
 | System Guardian | deterministic | health checks, alerts | — |
 
-Phase 1 implements the deterministic parts (backtesting, optimization, Critic gates, Risk Guardian core) as code.
-No LLM agent is running yet.
+Implemented so far: deterministic backtesting, optimization, Critic gates and Risk Guardian core (Phase 1). Phase 2
+added the Orchestrator runtime (durable task store + scheduler) and the **Alpha Discovery** agent. That agent reads
+untrusted material, returns structured hypotheses, and a deterministic scope check filters them (long-only, no
+leverage, universe and timeframes, OHLCV-only). It submits them through `hypothesis.submit` as DISCOVERED registry
+entries, deduplicated by fingerprint. Other LLM agents follow the same pattern in Phase 3.
+
+## Model tiers (config/agents/llm.yaml)
+| Tier | Primary → fallback | Used for |
+|---|---|---|
+| reasoning | claude-opus-5-5 → claude-sonnet-5-5 | discovery, research specs, critique |
+| general | claude-sonnet-5-5 → claude-haiku-5-5 | routine agent tasks |
+| cheap | claude-haiku-5-5 | classification, extraction |
+
+Budgets approved by the owner on 2026-12-12: **2 USD per day, 30 USD per month** (hard caps). LLM use additionally requires
+`enabled: true` in `config/agents/llm.yaml`, `AIQ_LLM_ENABLED=true` and an Anthropic credential in the runtime
+environment. All three are currently off or absent.

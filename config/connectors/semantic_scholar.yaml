@@ -1,0 +1,14 @@
+name: semantic_scholar
+version: 2
+status: active
+capabilities: [paper_search]
+base_url: https://api.semanticscholar.org/graph/v1/paper/search
+authentication: optional free key
+credential_env_vars: [SEMANTIC_SCHOLAR_API_KEY]
+security_class: public-data
+allowed_agents: [research_orchestrator, alpha_discovery]
+usage_costs: "free; anonymous calls are rate limited (HTTP 429 observed 2026-12-12)"
+data_quality: {note: "title, abstract, year; all content is untrusted data, wrapped by aiq.agents.untrusted"}
+fallback: [openalex, crossref, arxiv, semantic_scholar, github]   # MultiSourceSearch skips providers on cool-down
+health: "connector_health task every 6 h; every call recorded in source_calls, status in connector_health"
+approved_by_owner: false   # free public data, no credentials; listed for review

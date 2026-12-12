@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 
-from .config import Settings
+from .config import REPO_ROOT, Settings
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -26,7 +26,21 @@ def main(argv: list[str] | None = None) -> int:
     o.add_argument("--lease", type=int, default=300, help="task lease seconds (renewed by heartbeat)")
     o.add_argument("--worker-id", default="orchestrator-1")
     sub.add_parser("status", help="task counts, agent state, research cycles and LLM spend")
+    sub.add_parser("llm-check", help="real Claude API integration check: credential, probe, one tiny call, costs")
+    ar = sub.add_parser("ai-run", help="run one AI research run now (all stages) and print the evidence")
+    ar.add_argument("--timeout", type=int, default=3600)
+    ds = sub.add_parser("dashboard", help="read-only operations dashboard (LLM costs per agent, AI status)")
+    ds.add_argument("--host", default="127.0.0.1")
+    ds.add_argument("--port", type=int, default=8765)
+    cr = sub.add_parser("cost-report", help="write the dashboard as a static HTML file")
+    cr.add_argument("--out", default="reports/operations_dashboard.html")
+    sub.add_parser("secret-scan", help="scan git-tracked files for secret-shaped strings (exit 3 if any)")
     a = ap.parse_args(argv)
+    # Secrets: gitignored .env (never overrides real environment variables), then redact secrets in every log line.
+    from .agents.credentials import install_log_redaction, load_dotenv
+    load_dotenv(REPO_ROOT / ".env")
+    load_dotenv(".env")
+    install_log_redaction()
     s = Settings()
     if a.cmd == "data-build":
         from .market_data.store import build_dataset
@@ -82,6 +96,84 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"tasks": rt["store"].counts(), "agents": agents, "research_cycles": cycles,
                           "candidates_total": n_cand, "llm": rt["llm"].usage_summary(),
                           "llm_enabled": rt["llm"].enabled}, indent=2, default=str))
+    elif a.cmd == "llm-check":
+        return _llm_check(s)
+    elif a.cmd == "ai-run":
+        return _ai_run(s, a.timeout)
+    elif a.cmd in ("dashboard", "cost-report"):
+        from .agents.runtime import build_runtime
+        from .monitoring.dashboard import render_html, serve, snapshot
+        rt = build_runtime(s)
+        if a.cmd == "dashboard":
+            print(f"dashboard on http://{a.host}:{a.port}/  (JSON: /api/costs.json)")
+            serve(rt, a.host, a.port)
+        else:
+            from pathlib import Path
+            Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+            Path(a.out).write_text(render_html(snapshot(rt)))
+            print(a.out)
+    elif a.cmd == "secret-scan":
+        import subprocess
+        from pathlib import Path
+
+        from .agents.credentials import scan_for_secrets
+        files = subprocess.run(["git", "ls-files"], cwd=REPO_ROOT, capture_output=True, text=True).stdout.split()
+        hits = scan_for_secrets([REPO_ROOT / f for f in files if (REPO_ROOT / f).is_file()])
+        print(json.dumps({"files_scanned": len(files), "hits": hits}, indent=2))
+        return 3 if hits else 0
+    return 0
+
+
+def _llm_check(s: Settings) -> int:
+    """Real integration check. Spends at most a fraction of a cent (one cheap-tier call, cached afterwards)."""
+    from pydantic import BaseModel, ConfigDict
+
+    from .agents.llm import LLMError
+    from .agents.runtime import build_runtime
+
+    class Echo(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        ok: bool
+        model_family: str
+        one_line_summary: str
+
+    rt = build_runtime(s)
+    llm = rt["llm"]
+    out = {"credential_source": llm.credential_source, "enabled": llm.enabled, "availability": llm.availability()}
+    if out["availability"]["available"]:
+        try:
+            r = llm.run(agent="runtime_check", tier="cheap", schema=Echo, max_tokens=300, effort="low", use_cache=False,
+                        instructions="You are a health-check endpoint. Answer briefly.",
+                        task="Return ok=true, your model family name, and one sentence saying what a deflated Sharpe "
+                             "ratio corrects for.")
+            out["call"] = r.model_dump()
+        except LLMError as exc:
+            out["call_error"] = f"{type(exc).__name__}: {exc}"
+    out["usage_all_time"] = llm.usage_by_agent(None)
+    out["usage_summary"] = llm.usage_summary()
+    print(json.dumps(out, indent=2, default=str))
+    return 0 if "call" in out else 1
+
+
+def _ai_run(s: Settings, timeout: int) -> int:
+    import time
+    import uuid
+
+    from .agents.runtime import build_runtime
+    from .orchestration.orchestrator import Orchestrator
+    rt = build_runtime(s, worker_id="ai-run-cli")
+    store = rt["store"]
+    kinds = ["ai_research_cycle", "ai_develop", "ai_evaluate"]
+    orch = Orchestrator(store, {k: rt["orchestrator"].handlers[k] for k in kinds}, "ai-run-cli", 1, 900)
+    store.enqueue("ai_research_cycle", {"manual": True}, f"ai-manual:{uuid.uuid4().hex[:12]}", max_attempts=2)
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        orch.run_once()
+        if not store.active(kinds):
+            break
+        time.sleep(1)
+    print(json.dumps({"ai_engine": rt["ai"].status(), "usage": rt["llm"].usage_by_agent(None),
+                      "availability": rt["llm"].availability(probe=False)}, indent=2, default=str))
     return 0
 
 

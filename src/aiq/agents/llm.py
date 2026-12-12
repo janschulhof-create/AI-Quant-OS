@@ -39,6 +39,10 @@ class FatalProviderError(LLMError):
     """Not retryable on this model: auth, bad request, refusal."""
 
 
+class AuthError(FatalProviderError):
+    """Credential missing, invalid or revoked. Pauses all AI research until the credential changes."""
+
+
 class BudgetExceeded(LLMError):
     pass
 
@@ -68,6 +72,15 @@ class UsageRow(Base):
     detail: Mapped[str] = mapped_column(Text, default="")
 
 
+class LLMRuntimeEventRow(Base):
+    """Every change of AI availability (ACTIVE <-> PAUSED_*), with the reason. Append-only evidence."""
+    __tablename__ = "llm_runtime_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    status: Mapped[str] = mapped_column(String(32))
+    reason: Mapped[str] = mapped_column(Text, default="")
+
+
 class CacheRow(Base):
     __tablename__ = "llm_cache"
     request_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -91,13 +104,30 @@ class Provider(Protocol):
 
 
 class AnthropicProvider:
-    """Claude via the official Anthropic SDK, structured output through `messages.parse`."""
+    """Claude via the official Anthropic SDK, structured output through `messages.parse`.
 
-    def __init__(self, timeout_seconds: float = 120.0, client=None):
+    The credential object is revealed only here, straight into the SDK client; it is never logged or stored."""
+
+    def __init__(self, timeout_seconds: float = 120.0, client=None, credential=None):
         if client is None:
             import anthropic  # imported lazily: research/trading code must not need it
-            client = anthropic.Anthropic(max_retries=0, timeout=timeout_seconds)  # gateway owns retries
+            kw = {}
+            if credential is not None and credential.present:
+                key = "auth_token" if credential.name == "ANTHROPIC_AUTH_TOKEN" else "api_key"
+                kw[key] = credential.reveal()
+            client = anthropic.Anthropic(max_retries=0, timeout=timeout_seconds, **kw)  # gateway owns retries
         self.client = client
+
+    def probe(self, model: str) -> str:
+        """Free connectivity + authentication check (Models API, no tokens billed). Returns the resolved model id."""
+        import anthropic
+        try:
+            return self.client.models.retrieve(model).id
+        except (anthropic.RateLimitError, anthropic.APIConnectionError, anthropic.APITimeoutError,
+                anthropic.InternalServerError) as exc:
+            raise TransientProviderError(f"{type(exc).__name__}") from exc
+        except anthropic.APIStatusError as exc:
+            raise FatalProviderError(f"HTTP {exc.status_code}") from exc
 
     def complete(self, *, model, system, user, schema, max_tokens, effort):
         import anthropic
@@ -109,11 +139,13 @@ class AnthropicProvider:
             )
         except (anthropic.RateLimitError, anthropic.APIConnectionError, anthropic.APITimeoutError,
                 anthropic.InternalServerError) as exc:
-            raise TransientProviderError(f"{type(exc).__name__}: {exc}") from exc
+            raise TransientProviderError(f"{type(exc).__name__}") from exc
         except anthropic.APIStatusError as exc:
             if exc.status_code in (408, 409, 429) or exc.status_code >= 500:
                 raise TransientProviderError(f"HTTP {exc.status_code}") from exc
-            raise FatalProviderError(f"HTTP {exc.status_code}: {exc.message}") from exc
+            if exc.status_code in (401, 403):
+                raise AuthError(f"HTTP {exc.status_code}: authentication/permission failed") from exc
+            raise FatalProviderError(f"HTTP {exc.status_code}: {str(exc.message)[:300]}") from exc
         usage = resp.usage
         if resp.stop_reason == "refusal":
             raise FatalProviderError(f"refusal: {getattr(resp.stop_details, 'category', None)}")
@@ -128,6 +160,10 @@ class LLMPolicy(BaseModel):
     enabled: bool = False
     budgets: dict
     tiers: dict[str, list[str]]
+    agents: dict[str, dict] = {}          # agent -> {tier, effort, max_tokens}: model choice by task complexity
+    min_remaining_usd: float = 0.05       # below this remaining daily/monthly budget, AI research pauses
+    provider_cooldown_seconds: int = 900  # after the API was unreachable: wait, probe, then resume
+    auth_cooldown_seconds: int = 3600
     pricing_usd_per_mtok: dict[str, dict[str, float]]
     retries_per_model: int = 2
     cache_ttl_seconds: int = 86400
@@ -141,10 +177,93 @@ def estimate_tokens(text: str) -> int:
 
 class LLMGateway:
     def __init__(self, policy: LLMPolicy, provider: Provider, sf: sessionmaker[Session], *,
-                 runtime_enabled: bool, clock=lambda: datetime.now(UTC), sleep=time.sleep):
+                 runtime_enabled: bool, clock=lambda: datetime.now(UTC), sleep=time.sleep,
+                 credential_source: str = "unspecified"):
         self.p, self.provider, self.sf = policy, provider, sf
         self.enabled = policy.enabled and runtime_enabled
         self.clock, self.sleep = clock, sleep
+        self.credential_source = credential_source
+        self.reload = None  # optional: () -> (provider, credential_source) | None
+        Base.metadata.create_all(sf.kw["bind"], tables=[UsageRow.__table__, CacheRow.__table__,
+                                                        LLMRuntimeEventRow.__table__])
+
+    # ---- model choice by task complexity
+    def agent_profile(self, agent: str) -> dict:
+        prof = {"tier": "general", "effort": "medium", "max_tokens": 6000, **self.p.agents.get(agent, {})}
+        if prof["tier"] not in self.p.tiers:
+            raise FatalProviderError(f"agent {agent}: unknown tier {prof['tier']!r}")
+        return prof
+
+    # ---- availability: automatic pause and resume
+    def _last_event(self) -> LLMRuntimeEventRow | None:
+        with self.sf() as s:
+            return s.scalar(select(LLMRuntimeEventRow).order_by(LLMRuntimeEventRow.id.desc()).limit(1))
+
+    def _set_status(self, status: str, reason: str) -> None:
+        last = self._last_event()
+        if last is None or last.status != status or (status != "ACTIVE" and last.reason != reason):
+            with self.sf.begin() as s:
+                s.add(LLMRuntimeEventRow(ts=self.clock(), status=status, reason=reason[:1000]))
+            (log.info if status == "ACTIVE" else log.warning)("AI research %s: %s", status, reason)
+
+    def _recent_failure(self) -> tuple[str, datetime] | None:
+        """Most recent provider-level failure that has not been followed by a success."""
+        with self.sf() as s:
+            row = s.scalar(select(UsageRow).where(UsageRow.status.in_(["ok", "auth_error", "unavailable", "probe_ok"]))
+                           .order_by(UsageRow.id.desc()).limit(1))
+        if row is None or row.status in ("ok", "probe_ok"):
+            return None
+        ts = row.ts if row.ts.tzinfo else row.ts.replace(tzinfo=UTC)
+        return row.status, ts
+
+    def availability(self, probe: bool = True) -> dict:
+        """Decide whether paid AI research may run now. Every state change is recorded in llm_runtime_events.
+        Deterministic research never calls this and is never blocked by it."""
+        now = self.clock()
+        day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        b = self.p.budgets
+        spent_d, spent_m = self.spent_usd(day), self.spent_usd(day.replace(day=1))
+        status, reason = "ACTIVE", "API reachable, credential present, budget available"
+        if not self.enabled and self.credential_source == "missing" and self.reload is not None:
+            got = self.reload()  # a key provided while the process runs is picked up without a restart
+            if got is not None:
+                self.provider, self.credential_source = got
+                self.enabled = self.p.enabled
+        if not self.p.enabled:
+            status, reason = "PAUSED_DISABLED", "config/agents/llm.yaml enabled=false"
+        elif not self.enabled and self.credential_source == "missing":
+            status, reason = "PAUSED_NO_CREDENTIAL", ("no Anthropic credential (ANTHROPIC_API_KEY, ANTHROPIC_API_KEY_FILE "
+                                                      "or .env); resumes automatically once one is provided")
+        elif not self.enabled:
+            status, reason = "PAUSED_DISABLED", "kill switch AIQ_LLM_ENABLED=false"
+        elif b["daily_usd"] - spent_d < self.p.min_remaining_usd:
+            status, reason = "PAUSED_BUDGET", f"daily cap reached: {spent_d:.4f}/{b['daily_usd']} USD; resumes next UTC day"
+        elif b["monthly_usd"] - spent_m < self.p.min_remaining_usd:
+            status, reason = "PAUSED_BUDGET", (f"monthly cap reached: {spent_m:.4f}/{b['monthly_usd']} USD; "
+                                               "resumes next UTC month")
+        elif (fail := self._recent_failure()) is not None:
+            kind, ts = fail
+            wait = self.p.auth_cooldown_seconds if kind == "auth_error" else self.p.provider_cooldown_seconds
+            if now < ts + timedelta(seconds=wait):
+                status = "PAUSED_AUTH" if kind == "auth_error" else "PAUSED_PROVIDER"
+                reason = f"last API failure ({kind}) at {ts.isoformat()}; next probe after {wait}s cooldown"
+            elif probe and hasattr(self.provider, "probe"):
+                model = self.p.tiers["cheap"][0] if "cheap" in self.p.tiers else next(iter(self.p.tiers.values()))[0]
+                try:
+                    self.provider.probe(model)
+                    self._record(agent="runtime", model=model, status="probe_ok", request_hash="probe")
+                except AuthError as exc:
+                    self._record(agent="runtime", model=model, status="auth_error", request_hash="probe", detail=str(exc))
+                    status, reason = "PAUSED_AUTH", f"probe failed: {exc}"
+                except (TransientProviderError, FatalProviderError) as exc:
+                    self._record(agent="runtime", model=model, status="unavailable", request_hash="probe",
+                                 detail=str(exc))
+                    status, reason = "PAUSED_PROVIDER", f"probe failed: {exc}"
+        self._set_status(status, reason)
+        return {"status": status, "available": status == "ACTIVE", "reason": reason,
+                "spent_today_usd": round(spent_d, 6), "spent_month_usd": round(spent_m, 6),
+                "daily_cap_usd": b["daily_usd"], "monthly_cap_usd": b["monthly_usd"],
+                "credential_source": self.credential_source}
 
     # ---- accounting
     def cost(self, model: str, inp: int, out: int) -> float:
@@ -222,6 +341,10 @@ class LLMGateway:
                     if attempt < self.p.retries_per_model:
                         self.sleep(min(2 ** attempt, 30))
                     continue
+                except AuthError as exc:
+                    self._record(agent=agent, model=model, status="auth_error", request_hash=h,
+                                 latency_ms=int((time.monotonic() - t0) * 1000), detail=str(exc)[:500])
+                    raise LLMUnavailable(f"{model}: {exc}") from exc
                 except (FatalProviderError, ValidationError) as exc:
                     self._record(agent=agent, model=model, status="fatal_error", request_hash=h,
                                  latency_ms=int((time.monotonic() - t0) * 1000), detail=str(exc)[:500])
@@ -234,6 +357,8 @@ class LLMGateway:
                 if use_cache:
                     self._cache_put(h, model, parsed)
                 return parsed
+        self._record(agent=agent, model=models[0], status="unavailable", request_hash="-",
+                     detail="; ".join(errors)[:500])
         raise LLMUnavailable("; ".join(errors) or "no model available")
 
     def _cache_get(self, h: str, schema: type[T]) -> T | None:
@@ -252,6 +377,30 @@ class LLMGateway:
     def _cache_put(self, h: str, model: str, parsed: BaseModel) -> None:
         with self.sf.begin() as s:
             s.merge(CacheRow(request_hash=h, model=model, response_json=parsed.model_dump_json(), created_at=self.clock()))
+
+    def run_agent(self, agent: str, **kw):
+        """`run` with the agent's configured tier / effort / max_tokens (see config/agents/llm.yaml `agents`)."""
+        prof = self.agent_profile(agent)
+        kw.setdefault("tier", prof["tier"])
+        kw.setdefault("effort", prof["effort"])
+        kw.setdefault("max_tokens", int(prof["max_tokens"]))
+        return self.run(agent=agent, **kw)
+
+    def usage_by_agent(self, since: datetime | None = None) -> list[dict]:
+        q = select(UsageRow.agent, UsageRow.model, UsageRow.status, func.count(), func.sum(UsageRow.input_tokens),
+                   func.sum(UsageRow.output_tokens), func.sum(UsageRow.cost_usd), func.avg(UsageRow.latency_ms))
+        if since is not None:
+            q = q.where(UsageRow.ts >= since)
+        with self.sf() as s:
+            rows = s.execute(q.group_by(UsageRow.agent, UsageRow.model, UsageRow.status)).all()
+        return [{"agent": a, "model": m, "status": st, "calls": int(n), "input_tokens": int(i or 0),
+                 "output_tokens": int(o or 0), "cost_usd": round(float(c or 0), 6), "avg_latency_ms": int(lat or 0)}
+                for a, m, st, n, i, o, c, lat in rows]
+
+    def recent_events(self, limit: int = 20) -> list[dict]:
+        with self.sf() as s:
+            rows = s.scalars(select(LLMRuntimeEventRow).order_by(LLMRuntimeEventRow.id.desc()).limit(limit))
+            return [{"ts": r.ts.isoformat(), "status": r.status, "reason": r.reason} for r in rows]
 
     def usage_summary(self) -> dict:
         now = self.clock()

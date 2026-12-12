@@ -5,4 +5,9 @@ schedules:
   - {kind: research_cycle, every_seconds: 3600, payload: {}}
   - {kind: strategy_monitor, every_seconds: 86400, payload: {}}
   - {kind: system_health, every_seconds: 3600, payload: {}}
-  # alpha_discovery (LLM) is enqueued by each research cycle when LLM use is enabled; it is not scheduled directly.
+  # AI engine watchdog: starts an AI research run when the API, credential and budget allow it; otherwise the run is
+  # recorded as PAUSED and the next tick retries (automatic resume). Bounded by ai_engine.max_runs_per_day.
+  - {kind: ai_research_cycle, every_seconds: 10800, payload: {}}
+  # Connector health check: one real call per literature provider; results in connector_health / source_calls.
+  - {kind: connector_health, every_seconds: 21600, payload: {}}
+  # alpha_discovery (LLM) is also enqueued by deterministic cycles' literature scans when LLM use is enabled.

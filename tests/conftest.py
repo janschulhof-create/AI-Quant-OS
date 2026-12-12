@@ -40,3 +40,18 @@ def pg_url():
     if not url:
         pytest.skip("AIQ_TEST_DATABASE_URL not set")
     return url
+
+
+@pytest.fixture(autouse=True)
+def _no_real_llm_or_network(request, monkeypatch):
+    """Tests never spend money or depend on the network unless marked `real_llm` / `network`.
+    The real-API integration test (tests/real/) is opt-in and needs an explicit credential."""
+    if request.node.get_closest_marker("real_llm") is None:
+        for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY_FILE", "ANTHROPIC_AUTH_TOKEN_FILE"):
+            monkeypatch.delenv(k, raising=False)
+    if request.node.get_closest_marker("network") is None and request.node.get_closest_marker("real_llm") is None:
+        import aiq.research.sources as src
+
+        def offline(*a, **k):
+            raise src.SourceError("network disabled in tests (mark with @pytest.mark.network)")
+        monkeypatch.setattr(src, "_get", offline)

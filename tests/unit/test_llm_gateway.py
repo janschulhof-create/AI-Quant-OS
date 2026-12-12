@@ -67,9 +67,8 @@ def test_owner_budget_is_configured():
     assert p.budgets["daily_usd"] == 2.0 and p.budgets["monthly_usd"] == 30.0
 
 
-def test_disabled_by_default(sf):
-    g = LLMGateway(LLMPolicy(**load_yaml(REPO / "config" / "agents" / "llm.yaml")), FakeProvider([]), sf,
-                   runtime_enabled=True)
+def test_disabled_without_master_switch_or_runtime_flag(sf):
+    g = LLMGateway(policy(enabled=False), FakeProvider([]), sf, runtime_enabled=True)
     with pytest.raises(LLMDisabled):
         run(g)
     g2, prov = gw(sf, [{"value": 1}])
@@ -172,3 +171,79 @@ def test_anthropic_provider_maps_request_and_refusal():
     with pytest.raises(FatalProviderError, match="refusal"):
         AnthropicProvider(client=SimpleNamespace(messages=Msgs(refusal))).complete(
             model="m", system="s", user="u", schema=Answer, max_tokens=1, effort="low")
+
+
+# ---------------------------------------------------------------- availability: automatic pause / resume
+class Clock:
+    def __init__(self):
+        self.now = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
+
+    def __call__(self):
+        return self.now
+
+
+class ProbeProvider(FakeProvider):
+    def __init__(self, script, probe_ok=True):
+        super().__init__(script)
+        self.probe_ok, self.probes = probe_ok, 0
+
+    def probe(self, model):
+        self.probes += 1
+        if self.probe_ok is True:
+            return model
+        raise self.probe_ok
+
+
+def test_budget_pause_and_automatic_resume_next_day(sf):
+    clock = Clock()
+    g = LLMGateway(policy(), ProbeProvider([]), sf, runtime_enabled=True, clock=clock, sleep=lambda s: None)
+    assert g.availability()["status"] == "ACTIVE"
+    g._record(agent="critic", model="claude-opus-5-5", status="ok", request_hash="x", cost_usd=1.97)
+    a = g.availability()
+    assert a["status"] == "PAUSED_BUDGET" and not a["available"]
+    clock.now += timedelta(days=1)
+    assert g.availability()["status"] == "ACTIVE"
+    assert [e["status"] for e in reversed(g.recent_events())] == ["ACTIVE", "PAUSED_BUDGET", "ACTIVE"]
+
+
+def test_monthly_cap_pauses(sf):
+    clock = Clock()
+    g = LLMGateway(policy(), ProbeProvider([]), sf, runtime_enabled=True, clock=clock)
+    clock.now = clock.now.replace(day=2)
+    g._record(agent="critic", model="claude-opus-5-5", status="ok", request_hash="x", cost_usd=29.99)
+    clock.now = clock.now.replace(day=5)
+    assert g.availability()["status"] == "PAUSED_BUDGET"
+
+
+def test_provider_outage_pauses_then_probe_resumes(sf):
+    clock = Clock()
+    prov = ProbeProvider([TransientProviderError("overloaded")] * 6, probe_ok=TransientProviderError("down"))
+    g = LLMGateway(policy(), prov, sf, runtime_enabled=True, clock=clock, sleep=lambda s: None)
+    with pytest.raises(LLMUnavailable):
+        run(g)
+    assert g.availability()["status"] == "PAUSED_PROVIDER" and prov.probes == 0   # inside the cool-down
+    clock.now += timedelta(seconds=g.p.provider_cooldown_seconds + 1)
+    assert g.availability()["status"] == "PAUSED_PROVIDER" and prov.probes == 1   # probe failed -> new cool-down
+    clock.now += timedelta(seconds=g.p.provider_cooldown_seconds + 1)
+    prov.probe_ok = True
+    assert g.availability()["status"] == "ACTIVE" and prov.probes == 2
+
+
+def test_auth_error_pauses_without_retry_storm(sf):
+    from aiq.agents.llm import AuthError
+    clock = Clock()
+    prov = ProbeProvider([AuthError("HTTP 401")])
+    g = LLMGateway(policy(), prov, sf, runtime_enabled=True, clock=clock, sleep=lambda s: None)
+    with pytest.raises(LLMUnavailable):
+        run(g)
+    assert len(prov.calls) == 1                       # no retries, no fallback model on a bad key
+    assert g.availability()["status"] == "PAUSED_AUTH"
+
+
+def test_model_choice_by_agent_and_per_agent_accounting(sf):
+    g, prov = gw(sf, [{"value": 1}, {"value": 2}])
+    g.run_agent("strategy_developer", instructions="i", task="t1", schema=Answer)
+    g.run_agent("research_orchestrator", instructions="i", task="t2", schema=Answer)
+    assert prov.calls == ["claude-opus-5-5", "claude-haiku-5-5"]
+    by = {r["agent"]: r for r in g.usage_by_agent()}
+    assert by["strategy_developer"]["cost_usd"] > by["research_orchestrator"]["cost_usd"] > 0

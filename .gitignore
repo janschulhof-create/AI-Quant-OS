@@ -12,3 +12,5 @@ reports/research_run_*.json
 .ruff_cache/
 frontend/node_modules/
 reports/cycles/
+secrets/
+*.key

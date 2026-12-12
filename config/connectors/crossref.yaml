@@ -1,0 +1,14 @@
+name: crossref
+version: 2
+status: active
+capabilities: [paper_search]
+base_url: https://api.crossref.org/works
+authentication: none
+credential_env_vars: []
+security_class: public-data
+allowed_agents: [research_orchestrator, alpha_discovery]
+usage_costs: "free public API (polite pool)"
+data_quality: {note: "metadata + abstract when the publisher deposited one; all content is untrusted data, wrapped by aiq.agents.untrusted"}
+fallback: [openalex, crossref, arxiv, semantic_scholar, github]   # MultiSourceSearch skips providers on cool-down
+health: "connector_health task every 6 h; every call recorded in source_calls, status in connector_health"
+approved_by_owner: false   # free public data, no credentials; listed for review

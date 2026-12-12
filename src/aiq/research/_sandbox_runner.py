@@ -1,0 +1,74 @@
+"""Sandbox worker process (runs isolated; see sandbox.py). Protocol: one JSON request per stdin line,
+one JSON response per stdout line. Never imports aiq, never reads the environment for secrets."""
+import json
+import os
+import sys
+
+if os.environ.get("AIQ_SBX_DROP") == "1" and os.geteuid() == 0:
+    # Drop to nobody before any untrusted input is read (after the network namespace exists).
+    os.setgroups([])
+    os.setgid(65534)
+    os.setuid(65534)
+if os.geteuid() == 0 and os.environ.get("AIQ_SBX_DROP") == "1":
+    raise SystemExit("sandbox: failed to drop privileges")
+
+for p in os.environ.get("AIQ_SBX_SITE", "").split(os.pathsep):
+    if p:
+        sys.path.append(p)
+
+import builtins  # noqa: E402
+import math  # noqa: E402
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+ALLOWED = {"numpy": np, "pandas": pd, "math": math}
+SAFE = ["abs", "all", "any", "bool", "dict", "enumerate", "filter", "float", "int", "isinstance", "len", "list", "map",
+        "max", "min", "pow", "range", "reversed", "round", "set", "slice", "sorted", "sum", "tuple", "zip",
+        "ValueError", "ZeroDivisionError", "Exception", "True", "False", "None"]
+
+
+def _import(name, globals=None, locals=None, fromlist=(), level=0):  # noqa: A002
+    if level == 0 and name in ALLOWED:
+        return ALLOWED[name]
+    raise ImportError(f"import of {name} blocked by sandbox")
+
+
+def main(workdir: str) -> None:
+    out = sys.stdout
+    try:
+        import socket
+        try:
+            socket.create_connection(("1.1.1.1", 443), timeout=2).close()
+            probe = "network reachable"
+        except OSError as exc:
+            probe = f"network blocked ({type(exc).__name__})"
+        del socket
+        df = pd.read_parquet(os.path.join(workdir, "data.parquet"))
+        code = open(os.path.join(workdir, "code.py")).read()
+        safe = {k: getattr(builtins, k) for k in SAFE if hasattr(builtins, k)}
+        safe["__import__"] = _import
+        g = {"__builtins__": safe, "__name__": "strategy"}
+        exec(compile(code, "strategy.py", "exec"), g)  # noqa: S102 - contained by process isolation
+        signal = g["signal"]
+    except BaseException as exc:  # noqa: BLE001
+        out.write(json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"[:2000]}) + "\n")
+        out.flush()
+        return
+    out.write(json.dumps({"ok": True, "net_probe": probe}) + "\n")
+    out.flush()
+    for line in sys.stdin:
+        try:
+            req = json.loads(line)
+            part = df.iloc[: int(req["n"])].copy()
+            s = signal(part, **req["params"])
+            s = pd.Series(s, index=part.index) if not isinstance(s, pd.Series) else s.reindex(part.index)
+            v = s.astype(float).replace([np.inf, -np.inf], np.nan).fillna(0.0).clip(0.0, 1.0).to_numpy()
+            out.write(json.dumps({"ok": True, "values": [round(float(x), 10) for x in v]}) + "\n")
+        except BaseException as exc:  # noqa: BLE001
+            out.write(json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"[:2000]}) + "\n")
+        out.flush()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

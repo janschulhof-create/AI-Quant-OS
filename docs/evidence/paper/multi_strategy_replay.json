@@ -1,0 +1,141 @@
+{
+  "label": "ENGINEERING SIMULATION on real development-split data (2022). Probe strategies are NOT validated. Simulated fills. NOT a prospective paper trading result and NOT trading evidence.",
+  "generated_at": "2026-12-12T21:44:57.594160+00:00",
+  "datasets": {
+    "BTCUSDT:1d": "2e925ab2f7ece7ec5f90e3a181141e08092632ca26e5ba685e8d1e754f1e8b4b",
+    "ETHUSDT:1d": "f076828cdf0778f05f8618c2a948d09e36b47982e5ac15263cbc7c7f467c2b46",
+    "BTCUSDT:4h": "cff815ba8bc42761d17c4372630548c7fabd9f16855ce9cc9207a0e7d9f39ed0"
+  },
+  "window": [
+    "2022-01-01 00:00:00+00:00",
+    "2022-12-31 00:00:00+00:00"
+  ],
+  "latency_seconds_after_bar_close": 60,
+  "steps": 2183,
+  "elapsed_seconds": 282.9,
+  "scripted_scenarios": {
+    "process_restart_at": "2022-07-02 00:00:00+00:00",
+    "flatten_engaged": "2022-02-07 16:00:00+00:00",
+    "flatten_released": "2022-02-09 00:00:00+00:00"
+  },
+  "invariants": {
+    "reconciliation_ok_steps": 2183,
+    "unprotected_position_violations": [],
+    "unprotected_violation_count": 0,
+    "unprotected_dust_below_exchange_minimum": [],
+    "dust_step_count": 0,
+    "fills_before_acceptance": [],
+    "duplicate_client_order_ids": 0,
+    "duplicate_fill_ids": 0
+  },
+  "orders_by_status": {
+    "FILLED": 185,
+    "RISK_REJECTED": 127,
+    "CANCELED": 91
+  },
+  "fills": 185,
+  "account_SIMULATED": {
+    "equity": 96911.04031417382,
+    "return": -0.03088959685826176,
+    "max_drawdown": -0.0400610789782897,
+    "snapshots": 2183,
+    "since": "2022-01-01 04:01:00"
+  },
+  "strategies": {
+    "probe:btc-1d-ma50": {
+      "symbol": "BTCUSDT",
+      "timeframe": "1d",
+      "forward_start": "2022-01-02 00:00:00+00:00",
+      "paper_execution_SIMULATED": {
+        "source": "paper fills and portfolio snapshots (SIMULATED execution)",
+        "fills": 23,
+        "fees": 33.5712791444874,
+        "snapshots": 2183,
+        "return_on_allocation": -0.08031412138705782,
+        "sharpe": -2.174218619188132,
+        "max_drawdown_pct_of_allocation": 8.56703564214659,
+        "since": "2022-01-01 04:01:00"
+      },
+      "paper_fills_by_purpose": {
+        "rebalance": 22,
+        "protective_stop": 1
+      },
+      "theoretical_backtest_100pct_exposure": {
+        "net_return": -0.5050630993770978,
+        "sharpe": -2.3060719348947414,
+        "max_drawdown": -0.5102714650966371,
+        "n_trades": 11
+      }
+    },
+    "probe:eth-1d-ma50": {
+      "symbol": "ETHUSDT",
+      "timeframe": "1d",
+      "forward_start": "2022-01-02 00:00:00+00:00",
+      "paper_execution_SIMULATED": {
+        "source": "paper fills and portfolio snapshots (SIMULATED execution)",
+        "fills": 11,
+        "fees": 14.012732849409,
+        "snapshots": 2183,
+        "return_on_allocation": -0.04193623681467741,
+        "sharpe": -0.934660243027417,
+        "max_drawdown_pct_of_allocation": 5.716636434734921,
+        "since": "2022-01-01 04:01:00"
+      },
+      "paper_fills_by_purpose": {
+        "rebalance": 10,
+        "protective_stop": 1
+      },
+      "theoretical_backtest_100pct_exposure": {
+        "net_return": -0.3081931798664693,
+        "sharpe": -0.6651313915752199,
+        "max_drawdown": -0.36770754148156726,
+        "n_trades": 8
+      }
+    },
+    "probe:btc-4h-ma100": {
+      "symbol": "BTCUSDT",
+      "timeframe": "4h",
+      "forward_start": "2022-01-01 04:00:00+00:00",
+      "paper_execution_SIMULATED": {
+        "source": "paper fills and portfolio snapshots (SIMULATED execution)",
+        "fills": 151,
+        "fees": 366.1839740748655,
+        "snapshots": 2183,
+        "return_on_allocation": -0.03974153707568074,
+        "sharpe": -1.0023210201299264,
+        "max_drawdown_pct_of_allocation": 7.1427578202683835,
+        "since": "2022-01-01 04:01:00"
+      },
+      "paper_fills_by_purpose": {
+        "rebalance": 141,
+        "protective_stop": 9,
+        "flatten": 1
+      },
+      "theoretical_backtest_100pct_exposure": {
+        "net_return": -0.3371631539386346,
+        "sharpe": -1.0752687352742607,
+        "max_drawdown": -0.39642577360420916,
+        "n_trades": 44
+      }
+    }
+  },
+  "kill_switch_events": [
+    {
+      "ts": "2026-12-12 21:40:27.478718",
+      "mode": "FLATTEN",
+      "actor": "risk_guardian",
+      "reason": "SCRIPTED SCENARIO in scratch replay"
+    },
+    {
+      "ts": "2026-12-12 21:40:27.935041",
+      "mode": "NORMAL",
+      "actor": "owner",
+      "reason": "SCRIPTED SCENARIO in scratch replay (not a real owner action)"
+    }
+  ],
+  "incidents": [],
+  "notes": [
+    "Paper sizing is capped by the risk engine (0.25% planned risk per trade, 3xATR stops, inverse-volatility allocation, aggregate planned risk <= daily loss limit), so paper exposure is a fraction of the theoretical 100%-exposure backtest; returns are not expected to match.",
+    "Strict causality: decisions at bar close + latency fill at the open of the bar after next; the idealised backtester fills at the next open."
+  ]
+}

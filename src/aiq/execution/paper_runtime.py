@@ -37,7 +37,6 @@ def build_paper(settings: Settings, sf, registry: Registry, *, feed: BarFeed | N
     venue = PaperVenue(sf, rules, account=cfg["account"], fee_bps=fm["fee_bps"], half_spread_bps=fm["half_spread_bps"],
                        slippage_bps=fm["slippage_bps"], max_participation=fm["max_participation"],
                        buy_lock_buffer=fm["buy_lock_buffer"],
-                       market_fill_grace_seconds=fm.get("market_fill_grace_seconds", 300),
                        orders_per_second=rl.get("orders_per_second", 10),
                        clock=venue_clock, faults=faults)
     venue.fund(cfg["quote_asset"], float(cfg["initial_cash"]))
@@ -50,6 +49,7 @@ def build_paper(settings: Settings, sf, registry: Registry, *, feed: BarFeed | N
                            max_submit_retries=ex["max_submit_retries"], backoff_seconds=ex["backoff_seconds"],
                            client_orders_per_second=ex["client_orders_per_second"],
                            max_consecutive_venue_failures=ex["max_consecutive_venue_failures"],
+                           pending_recovery_seconds=float(ex.get("pending_recovery_seconds", 120)),
                            qty_tolerance=ex["reconcile_qty_tolerance"], cash_tolerance=ex["reconcile_cash_tolerance"],
                            limiter=limiter, **kw)
     engine = PaperTradingEngine(sf, registry, svc, feed or ArchiveBarFeed(settings.data_dir), cfg)

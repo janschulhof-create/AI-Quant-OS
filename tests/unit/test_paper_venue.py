@@ -110,36 +110,41 @@ def test_venue_rate_limit(p):
 
 
 # ---- execution service ----------------------------------------------------------------------------------------
-def _intent(coid, side="buy", qty=1.0, stop=97.0):
-    return OrderIntent(client_order_id=coid, strategy_id="s1", strategy_version=1, environment="paper",
-                       symbol="BTCUSDT", side=side, quantity=qty, stop_price=stop if side == "buy" else None,
-                       timeframe="1h")
+PX = {"BTCUSDT": 100.0}
 
 
-def _ctx(p, now=T0):
-    ps = p["tracker"].state({"BTCUSDT": 100.0}, now)
-    return ps, MarketState(last_bar_close_time={"BTCUSDT": now - timedelta(minutes=5)})
+def _intent(side="buy", qty=1.0):
+    return OrderIntent(client_order_id="assigned-by-service", strategy_id="s1", strategy_version=1,
+                       environment="paper", symbol="BTCUSDT", side=side, quantity=qty, timeframe="1h")
+
+
+def _ms(now=T0):
+    return MarketState(last_bar_close_time={"BTCUSDT": now - timedelta(minutes=5)})
+
+
+def sub(p, key, side="buy", qty=1.0, stop=97.0, now=T0, **kw):
+    """Submit through the execution service (buys carry a venue-attached protective stop)."""
+    return p["service"].submit(_intent(side, qty), PX, _ms(now), now, decision_key=key,
+                               attached_stop_price=stop if side == "buy" else None, **kw)
 
 
 def test_risk_rejected_intent_is_recorded_and_never_sent(p):
-    ps, ms = _ctx(p)
-    row = p["service"].submit(_intent("aiq-risk-0001", stop=None), ps, ms, T0)   # buy without stop
+    row = sub(p, "risk-1", stop=None)   # buy without stop
     assert row.status == "RISK_REJECTED" and "protective stop" in row.reason
     assert p["venue"].open_orders() == []
 
 
 def test_submit_is_idempotent_and_rounds_precision(p):
-    ps, ms = _ctx(p)
-    a = p["service"].submit(_intent("aiq-idem-0001", qty=1.234567), ps, ms, T0)
-    b = p["service"].submit(_intent("aiq-idem-0001", qty=1.234567), ps, ms, T0)
+    a = sub(p, "idem-1", qty=1.234567)
+    b = sub(p, "idem-1", qty=1.234567)
     assert a.status == "NEW" and b.status == "NEW" and a.quantity == pytest.approx(1.23456)
+    assert a.client_order_id == b.client_order_id and a.generation == 0
     assert len(p["venue"].open_orders()) == 1
 
 
 def test_lost_response_is_found_by_client_id_not_resent(p):
     p["venue"].faults.fail_after_accept = 1
-    ps, ms = _ctx(p)
-    row = p["service"].submit(_intent("aiq-lost-0001"), ps, ms, T0)
+    row = sub(p, "lost-1")
     assert row.status == "NEW" and row.attempts == 1
     assert len(p["venue"].open_orders()) == 1
     assert any(e["kind"] == "found_after_network_error" for e in p["service"].events())
@@ -147,30 +152,28 @@ def test_lost_response_is_found_by_client_id_not_resent(p):
 
 def test_network_errors_are_retried_with_bounded_backoff(p):
     p["venue"].faults.fail_before_accept = 2
-    ps, ms = _ctx(p)
-    row = p["service"].submit(_intent("aiq-retry-0001"), ps, ms, T0)
+    row = sub(p, "retry-1")
     assert row.status == "NEW" and row.attempts == 3 and len(p["venue"].open_orders()) == 1
     assert p["clock"].slept[:2] == [0.5, 1]
 
 
 def test_rate_limited_submit_waits_and_succeeds(p):
     p["venue"].faults.rate_limit = 1
-    ps, ms = _ctx(p)
-    row = p["service"].submit(_intent("aiq-rl-0001"), ps, ms, T0)
+    row = sub(p, "rl-1")
     assert row.status == "NEW" and 1.0 in p["clock"].slept
 
 
 def test_connectivity_loss_marks_unknown_engages_kill_switch_and_resolves(p):
     p["venue"].faults.unavailable = True
-    ps, ms = _ctx(p)
     svc = p["service"]
-    rows = [svc.submit(_intent(f"aiq-down-{i:04d}"), ps, ms, T0) for i in range(3)]
+    rows = [sub(p, f"down-{i}", qty=0.5) for i in range(3)]
     assert all(r.status == "SUBMIT_UNKNOWN" and r.attempts == 4 for r in rows)
     assert p["kill"].mode is Mode.HALT_NEW_ORDERS                # 3 consecutive venue failures
-    assert svc.submit(_intent("aiq-down-9999"), ps, ms, T0).status == "RISK_REJECTED"   # halted: nothing sent
+    assert sub(p, "down-9").status == "RISK_REJECTED"            # halted: nothing sent
     p["venue"].faults.unavailable = False
     svc.sync(T0)
-    assert all(svc.order(r.client_order_id).status == "REJECTED" for r in rows)   # confirmed absent at venue
+    assert all(svc.order(r.client_order_id).status == "NOT_SENT" for r in rows)   # confirmed absent, never resent
+    assert p["venue"].open_orders() == []
     with pytest.raises(PermissionError):
         p["kill"].release("execution_service", "auto")              # only the owner may release
     p["kill"].release("owner", "venue back")
@@ -178,23 +181,24 @@ def test_connectivity_loss_marks_unknown_engages_kill_switch_and_resolves(p):
 
 
 def test_partial_fill_then_cancel_keeps_fills_and_releases_funds(p):
-    ps, ms = _ctx(p)
     svc, v = p["service"], p["venue"]
-    svc.submit(_intent("aiq-part-0001", qty=3.0, stop=99.0), ps, ms, T0)
+    sub(p, "part-1", qty=3.0, stop=97.0)
     v.process_bar(bar(0, qv=15000))
     svc.sync(T0 + timedelta(hours=1))
-    o = svc.order("aiq-part-0001")
+    o = svc.order(client_order_id(p["service"].account, "part-1", 0))
     assert o.status == "PARTIALLY_FILLED" and 0 < o.filled_qty < 3
-    o = svc.cancel("aiq-part-0001", T0 + timedelta(hours=1), "test")
+    o = svc.cancel(o.client_order_id, T0 + timedelta(hours=1), "test")
     assert o.status == "CANCELED" and o.filled_qty == pytest.approx(1.5)
     assert v.balances()["USDT"][1] == pytest.approx(0.0)
+    # the filled part stays protected by the venue-attached child stop
+    stops = [x for x in svc.orders({"NEW"}) if x.type == "STOP_MARKET"]
+    assert len(stops) == 1 and stops[0].quantity == pytest.approx(1.5) and stops[0].stop_price == 97.0
     assert svc.reconcile(T0 + timedelta(hours=1))["ok"]
 
 
 def test_fills_are_copied_once_and_reconcile(p):
-    ps, ms = _ctx(p)
     svc, v = p["service"], p["venue"]
-    svc.submit(_intent("aiq-fill-0001", qty=2.0, stop=99.0), ps, ms, T0)
+    sub(p, "fill-1", qty=2.0, stop=97.0)
     v.process_bar(bar(0))
     svc.sync(T0)
     svc.sync(T0)                                   # idempotent
@@ -211,22 +215,6 @@ def test_reconciliation_mismatch_is_incident_and_halts(p):
     assert not r["ok"] and r["diffs"][0]["asset"] == "USDT"
     assert p["kill"].mode is Mode.HALT_NEW_ORDERS
     assert any(e["severity"] == "incident" for e in p["service"].events(["reconciliation"]))
-
-
-def test_pending_submit_after_crash_is_sent_or_expired(p):
-    from aiq.execution.service import ExecOrderRow
-    svc = p["service"]
-    for coid, age in (("aiq-crash-young", 60), ("aiq-crash-old0", 3600)):
-        with p["sf"].begin() as s:
-            s.add(ExecOrderRow(client_order_id=coid, account="paper-default", environment="paper", strategy_id="s1",
-                               strategy_version=1, purpose="rebalance", symbol="BTCUSDT", side="buy", type="MARKET",
-                               requested_qty=1.0, quantity=1.0, status="PENDING_SUBMIT",
-                               decision_ts=T0 - timedelta(seconds=age), created_at=T0 - timedelta(seconds=age),
-                               updated_at=T0))
-    svc.sync(T0)
-    assert svc.order("aiq-crash-young").status == "NEW"
-    assert svc.order("aiq-crash-old0").status == "EXPIRED"
-    assert len(p["venue"].open_orders()) == 1
 
 
 def test_client_order_ids_are_deterministic_and_exchange_compatible():

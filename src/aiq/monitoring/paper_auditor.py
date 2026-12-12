@@ -2,7 +2,12 @@
 
 Per strategy it measures realised implementation shortfall (fill vs decision close, against the cost assumption),
 paper P&L and drawdown on its allocated capital, and runs prospective forward validation of the frozen
-configuration. It may SUSPEND a strategy (lifecycle actor `performance_auditor`); it NEVER promotes anything to
+configuration. Two result families are reported SEPARATELY and labelled:
+- `paper_execution`: computed only from the paper fill ledger and portfolio snapshots (what the simulated paper
+  account actually did, incl. causal fill delay, partial fills, fees and stops);
+- `theoretical_forward_backtest`: the idealised backtest of the frozen configuration on the same forward bars.
+Neither is ever fed back into research or optimisation.
+The auditor may SUSPEND a strategy (lifecycle actor `performance_auditor`); it NEVER promotes anything to
 LIVE_CANDIDATE or live. A forward PASS only marks the strategy as eligible for an owner review."""
 from __future__ import annotations
 
@@ -43,6 +48,23 @@ class PaperAuditor:
         return pd.Series({r.ts: (r.by_strategy.get(sid, {}).get("cash_flow", 0.0)
                                  + r.by_strategy.get(sid, {}).get("value", 0.0)) for r in rows}, dtype=float)
 
+    def _paper_execution(self, sid: str, weight: float) -> dict:
+        pnl = self._strategy_pnl(sid)
+        fills = self.e.tracker.fills(sid)
+        capital = max(weight, 1e-9) * self.e.tracker.initial_cash
+        out: dict = {"source": "paper fills and portfolio snapshots (SIMULATED execution)", "fills": len(fills),
+                     "fees": float(sum(f.fee for f in fills)), "snapshots": int(len(pnl))}
+        if len(pnl) < 2 or weight <= 0:
+            return {**out, "return_on_allocation": None, "sharpe": None, "max_drawdown_pct_of_allocation": None}
+        eq = capital + pnl
+        rets = eq.pct_change().dropna()
+        step = pd.Series(pnl.index).diff().median()
+        ppy = pd.Timedelta("365D") / step if step and step > pd.Timedelta(0) else None
+        sharpe = float(rets.mean() / rets.std() * np.sqrt(ppy)) if ppy and rets.std() > 0 else None
+        return {**out, "return_on_allocation": float(pnl.iloc[-1] / capital), "sharpe": sharpe,
+                "max_drawdown_pct_of_allocation": float(((pnl.cummax() - pnl).max() / capital) * 100),
+                "since": str(pnl.index[0])}
+
     def audit(self, now: datetime | None = None) -> dict:
         now = now or datetime.now(UTC)
         a = self.cfg["auditor"]
@@ -63,14 +85,18 @@ class PaperAuditor:
             dd_pct = float(((pnl.cummax() - pnl).max() / capital) * 100) if len(pnl) and r.weight > 0 else 0.0
             res["paper_pnl"] = float(pnl.iloc[-1]) if len(pnl) else 0.0
             res["paper_drawdown_pct_of_allocation"] = dd_pct
+            res["paper_execution"] = self._paper_execution(r.strategy_id, r.weight)
             try:
                 df = self.e._bars(r.symbol, r.timeframe, now)
                 strat = ComposedStrategy(StrategySpec(**r.spec), **r.params)
                 res["forward_validation"] = forward_validate(
                     strat, df, r.timeframe, pd.Timestamp(_aware(r.forward_start)),
-                    self.cfg["forward_validation"], self.costs, validation_max_drawdown=r.validation_max_drawdown)
+                    self.cfg["forward_validation"], self.costs, validation_max_drawdown=r.validation_max_drawdown,
+                    now=pd.Timestamp(now))
             except FeedUnavailable as exc:
-                res["forward_validation"] = {"status": "DATA_UNAVAILABLE", "reasons": [str(exc)]}
+                res["forward_validation"] = {"status": "DATA_UNAVAILABLE", "reasons": [str(exc)],
+                                             "source": "idealised backtest (data unavailable)"}
+            res["theoretical_forward_backtest"] = res["forward_validation"]
             reasons = []
             if r.status == "ACTIVE":
                 if sf_bps is not None and n >= a["min_fills_for_shortfall"] and \
@@ -83,7 +109,8 @@ class PaperAuditor:
                     reasons.append("forward validation FAIL: " + "; ".join(res["forward_validation"]["reasons"]))
             if reasons:
                 self.e.reg.transition(r.strategy_id, State.SUSPENDED, Actor.AUDITOR, "; ".join(reasons),
-                                      {"audit": {k: v for k, v in res.items() if k != "forward_validation"}})
+                                      {"audit": {k: v for k, v in res.items()
+                                                if k not in ("forward_validation", "theoretical_forward_backtest")}})
                 with self.e.sf.begin() as s:
                     row = s.get(PaperEnrollmentRow, r.strategy_id)
                     row.status, row.status_reason = "SUSPENDED", "; ".join(reasons)

@@ -1,6 +1,21 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-12 (Phase 4 execution audit / hardening), Python 3.13, pytest 9.2.0
+- `AIQ_TEST_DATABASE_URL=postgresql+psycopg://aiq:***@localhost:5432/aiq_test uv run pytest` (PostgreSQL 16, local):
+  **231 passed, 2 skipped** (the 2 opt-in real Claude API tests).
+- `uv run pytest` (SQLite only): **219 passed, 14 skipped** (12 PostgreSQL tests, 2 real-API tests).
+- `ruff check src tests scripts`: only the pre-existing E501 in `agents/credentials.py`.
+- New: `tests/unit/test_execution_hardening.py` (17), `tests/integration/test_paper_hardening.py` (18),
+  `tests/integration/test_postgres_execution.py` (10, PostgreSQL: concurrency, crash recovery, constraints, rollback,
+  kill switch, frozen-config trigger). Existing paper tests migrated to the new `submit` API; three expectations
+  changed on purpose: crashed unsent orders become NOT_SENT instead of being sent, connectivity-loss orders become
+  NOT_SENT instead of REJECTED, and fills are strictly causal.
+- Mutation check: with the account lock disabled, 2 PostgreSQL concurrency tests fail (double spend, double fill).
+- Real data (engineering simulations): parity and multi-strategy replays, pre-fix reproduction
+  (`docs/evidence/PHASE4_EXECUTION_AUDIT.md`).
+
+## Previous run (Phase 4 paper trading)
 - Date: 2026-12-12 (Phase 4 paper trading), Python 3.13, SQLite, pytest 9.2.0
 - Command: `uv run pytest`. Result: **187 passed, 4 skipped** (2 PostgreSQL tests: `AIQ_TEST_DATABASE_URL` not set in
   this container; 2 opt-in real Claude API tests). `ruff check src tests scripts`: 1 pre-existing E501 in

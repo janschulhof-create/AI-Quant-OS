@@ -1,0 +1,79 @@
+import pytest
+from sqlalchemy import text
+
+from aiq.registry.db import DuplicateHypothesis, ExperimentRow
+from aiq.registry.lifecycle import Actor, State, TransitionError
+
+
+def _reg(registry, sid="s1"):
+    registry.register_strategy(sid, "trend", f"rule {sid}", "paper", "why", ["w"])
+    return registry.add_version(sid, "code", "cfg", {"a": 1})
+
+
+def test_registration_and_logged_transitions(registry):
+    vid = _reg(registry)
+    for st in (State.SPECIFIED, State.IMPLEMENTED, State.BACKTESTED):
+        registry.transition("s1", st, Actor.RESEARCH, "step", {"e": 1}, vid)
+    registry.transition("s1", State.VALIDATED, Actor.CRITIC, "gates", {"verdict": "ok"}, vid)
+    hist = registry.history("s1")
+    assert [h.to_state for h in hist] == ["DISCOVERED", "SPECIFIED", "IMPLEMENTED", "BACKTESTED", "VALIDATED"]
+    assert all(h.ts and h.actor and h.reason for h in hist)
+
+
+def test_illegal_and_unauthorized_transitions(registry):
+    vid = _reg(registry)
+    with pytest.raises(TransitionError):
+        registry.transition("s1", State.ACTIVE, Actor.RESEARCH, "skip", version_id=vid)
+    for st in (State.SPECIFIED, State.IMPLEMENTED, State.BACKTESTED):
+        registry.transition("s1", st, Actor.RESEARCH, "step", version_id=vid)
+    with pytest.raises(TransitionError):  # research cannot validate its own work
+        registry.transition("s1", State.VALIDATED, Actor.RESEARCH, "self-approve", version_id=vid)
+
+
+def test_unauthorized_live_activation_is_blocked(registry):
+    vid = _reg(registry)
+    for st in (State.SPECIFIED, State.IMPLEMENTED, State.BACKTESTED):
+        registry.transition("s1", st, Actor.RESEARCH, "x", version_id=vid)
+    registry.transition("s1", State.VALIDATED, Actor.CRITIC, "x", version_id=vid)
+    registry.transition("s1", State.PAPER_TRADING, Actor.CRITIC, "x", version_id=vid)
+    registry.transition("s1", State.LIVE_CANDIDATE, Actor.AUDITOR, "x", version_id=vid)
+    with pytest.raises(TransitionError):
+        registry.transition("s1", State.LIVE_APPROVED, Actor.CRITIC, "x", version_id=vid)
+    with pytest.raises(TransitionError):  # owner without an authorization record for this version
+        registry.transition("s1", State.LIVE_APPROVED, Actor.OWNER, "x", version_id=vid)
+    with pytest.raises(TransitionError):
+        registry.authorize_live("s1", vid, {"capital": 100}, "agent", Actor.RESEARCH)
+    registry.authorize_live("s1", vid, {"capital": 100}, "owner", Actor.OWNER)
+    registry.transition("s1", State.LIVE_APPROVED, Actor.OWNER, "authorized", version_id=vid)
+    assert registry.get("s1").state == "LIVE_APPROVED"
+
+
+def test_duplicate_and_failed_hypotheses_are_blocked(registry):
+    _reg(registry)
+    with pytest.raises(DuplicateHypothesis):
+        registry.register_strategy("s2", "trend", "  RULE   s1 ", "p", "r", [])
+    registry.transition("s1", State.REJECTED, Actor.CRITIC, "bad")
+    with pytest.raises(DuplicateHypothesis, match="new evidence"):
+        registry.register_strategy("s3", "trend", "rule s1", "p", "r", [])
+
+
+def test_experiment_ledger_is_tamper_evident(registry):
+    _reg(registry)
+    for i in range(5):
+        registry.record_experiment("s1", "cfg", "ds", "development", "grid", {"i": i, "sharpe": 0.1 * i})
+    assert registry.verify_ledger() == (True, 5)
+    with registry.sf() as s:
+        row = s.get(ExperimentRow, 3)
+        row.payload = '{"i":2,"sharpe":9.9}'
+        with pytest.raises(PermissionError):
+            s.commit()
+    with registry.sf.begin() as s:  # bypass ORM guard with raw SQL to simulate tampering
+        s.execute(text("UPDATE experiments SET payload=:p WHERE seq=3"), {"p": '{"i":2,"sharpe":9.9}'})
+    ok, bad = registry.verify_ledger()
+    assert not ok and bad == 3
+
+
+def test_holdout_access_is_counted(registry):
+    assert registry.holdout_access_count("BTC:1d:holdout") == 0
+    registry.record_holdout_access("BTC:1d:holdout", "s1", "cfg", Actor.CRITIC, "final check")
+    assert registry.holdout_access_count("BTC:1d:holdout") == 1

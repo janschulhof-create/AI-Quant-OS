@@ -1,0 +1,16 @@
+# Risk limits v1 — illustrative conservative SIMULATION defaults. Must be reviewed before any real money.
+# Changes require a new version file and owner approval; research agents have no write access.
+version: 1
+max_risk_per_trade_pct: 0.25        # planned loss to stop incl. fees+slippage, % of equity
+max_daily_loss_pct: 1.0             # blocks new risk-increasing orders for the rest of the UTC day
+drawdown_suspension_pct: 10.0       # suspends new orders; existing positions managed by policy
+max_position_pct: 50.0              # per symbol, % of equity
+max_aggregate_exposure_pct: 100.0   # long-only spot, no leverage
+max_correlated_exposure_pct: 75.0   # sum of exposure within a correlation group
+correlation_groups: {crypto_majors: [BTCUSDT, ETHUSDT]}
+max_data_age_seconds: {1h: 5400, 4h: 18000, 1d: 108000}
+allow_leverage: false
+allow_short: false
+fee_bps: 10.0
+slippage_allowance_bps: 5.0
+min_notional: 10.0

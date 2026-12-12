@@ -1,0 +1,283 @@
+"""Persistent registry: strategies, versions, lifecycle log, tamper-evident experiment ledger,
+holdout access ledger and hypothesis de-duplication. PostgreSQL in deployment; SQLite for local tests."""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import (
+    JSON,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    create_engine,
+    event,
+    select,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
+
+from .lifecycle import Actor, State, TransitionError, check_transition
+
+GENESIS = "0" * 64
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+def _clean(obj: Any) -> Any:
+    """Make metrics JSON-safe and canonical (NaN/inf -> None)."""
+    if isinstance(obj, float):
+        return None if math.isnan(obj) or math.isinf(obj) else obj
+    if isinstance(obj, dict):
+        return {str(k): _clean(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_clean(v) for v in obj]
+    return obj
+
+
+def canonical(obj: Any) -> str:
+    return json.dumps(_clean(obj), sort_keys=True, separators=(",", ":"), default=str)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class StrategyRow(Base):
+    __tablename__ = "strategies"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    family: Mapped[str] = mapped_column(String(64))
+    hypothesis_fingerprint: Mapped[str] = mapped_column(String(64), unique=True)
+    research_source: Mapped[str] = mapped_column(Text)
+    economic_rationale: Mapped[str] = mapped_column(Text)
+    known_weaknesses: Mapped[list] = mapped_column(JSON, default=list)
+    state: Mapped[str] = mapped_column(String(32), default=State.DISCOVERED.value)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class StrategyVersionRow(Base):
+    __tablename__ = "strategy_versions"
+    __table_args__ = (UniqueConstraint("strategy_id", "config_hash"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    strategy_id: Mapped[str] = mapped_column(ForeignKey("strategies.id"))
+    code_hash: Mapped[str] = mapped_column(String(64))
+    config_hash: Mapped[str] = mapped_column(String(64))
+    params: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class TransitionRow(Base):
+    __tablename__ = "lifecycle_transitions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    strategy_id: Mapped[str] = mapped_column(ForeignKey("strategies.id"))
+    version_id: Mapped[int | None] = mapped_column(ForeignKey("strategy_versions.id"), nullable=True)
+    from_state: Mapped[str] = mapped_column(String(32))
+    to_state: Mapped[str] = mapped_column(String(32))
+    actor: Mapped[str] = mapped_column(String(32))
+    reason: Mapped[str] = mapped_column(Text)
+    evidence: Mapped[dict] = mapped_column(JSON, default=dict)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ExperimentRow(Base):
+    """Append-only, hash-chained experiment ledger (tamper-evident)."""
+    __tablename__ = "experiments"
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    strategy_id: Mapped[str] = mapped_column(String(64))
+    config_hash: Mapped[str] = mapped_column(String(64))
+    dataset_id: Mapped[str] = mapped_column(String(64))
+    split: Mapped[str] = mapped_column(String(32))
+    kind: Mapped[str] = mapped_column(String(32))
+    payload: Mapped[str] = mapped_column(Text)  # canonical JSON: params, symbol, timeframe, metrics, status
+    prev_hash: Mapped[str] = mapped_column(String(64))
+    record_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    ts: Mapped[str] = mapped_column(String(40))
+
+
+class HoldoutAccessRow(Base):
+    __tablename__ = "holdout_access_ledger"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    dataset_key: Mapped[str] = mapped_column(String(128))
+    strategy_id: Mapped[str] = mapped_column(String(64))
+    config_hash: Mapped[str] = mapped_column(String(64))
+    actor: Mapped[str] = mapped_column(String(32))
+    purpose: Mapped[str] = mapped_column(Text)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class LiveAuthorizationRow(Base):
+    __tablename__ = "live_authorizations"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    strategy_id: Mapped[str] = mapped_column(String(64))
+    version_id: Mapped[int] = mapped_column(Integer)
+    mandate: Mapped[dict] = mapped_column(JSON)
+    authorized_by: Mapped[str] = mapped_column(String(128))
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+@event.listens_for(ExperimentRow, "before_update")
+@event.listens_for(ExperimentRow, "before_delete")
+def _immutable(*_):
+    raise PermissionError("experiment records are append-only")
+
+
+@event.listens_for(TransitionRow, "before_update")
+@event.listens_for(TransitionRow, "before_delete")
+def _immutable_log(*_):
+    raise PermissionError("lifecycle log is append-only")
+
+
+POSTGRES_GUARDS = [
+    """CREATE OR REPLACE FUNCTION aiq_append_only() RETURNS trigger AS $$
+       BEGIN RAISE EXCEPTION 'append-only table %%', TG_TABLE_NAME; END; $$ LANGUAGE plpgsql""",
+    *[f"""DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='{t}_append_only') THEN
+          CREATE TRIGGER {t}_append_only BEFORE UPDATE OR DELETE ON {t}
+          FOR EACH ROW EXECUTE FUNCTION aiq_append_only(); END IF; END $$"""
+      for t in ("experiments", "lifecycle_transitions", "holdout_access_ledger")],
+]
+
+
+def make_session_factory(url: str) -> sessionmaker[Session]:
+    engine = create_engine(url, future=True)
+    Base.metadata.create_all(engine)
+    if engine.dialect.name == "postgresql":
+        with engine.begin() as con:
+            for stmt in POSTGRES_GUARDS:
+                con.exec_driver_sql(stmt)
+    return sessionmaker(engine, expire_on_commit=False)
+
+
+class DuplicateHypothesis(ValueError):
+    pass
+
+
+def hypothesis_fingerprint(family: str, rule_description: str) -> str:
+    norm = " ".join(rule_description.lower().split())
+    return hashlib.sha256(f"{family}|{norm}".encode()).hexdigest()
+
+
+class Registry:
+    def __init__(self, sf: sessionmaker[Session]):
+        self.sf = sf
+
+    # ---- strategies -------------------------------------------------------------------------
+    def register_strategy(self, strategy_id: str, family: str, rule_description: str, source: str,
+                          rationale: str, weaknesses: list[str]) -> StrategyRow:
+        fp = hypothesis_fingerprint(family, rule_description)
+        with self.sf.begin() as s:
+            existing = s.scalar(select(StrategyRow).where(StrategyRow.hypothesis_fingerprint == fp))
+            if existing is not None:
+                if existing.id == strategy_id:
+                    return existing
+                if existing.state in (State.REJECTED.value, State.FAILED.value):
+                    raise DuplicateHypothesis(f"hypothesis already {existing.state} as {existing.id}; "
+                                              "new evidence required to re-test")
+                raise DuplicateHypothesis(f"duplicate of {existing.id}")
+            row = StrategyRow(id=strategy_id, family=family, hypothesis_fingerprint=fp, research_source=source,
+                              economic_rationale=rationale, known_weaknesses=weaknesses)
+            s.add(row)
+            s.add(TransitionRow(strategy_id=strategy_id, from_state="", to_state=State.DISCOVERED.value,
+                                actor=Actor.RESEARCH.value, reason="registered", evidence={"source": source}))
+            return row
+
+    def get(self, strategy_id: str) -> StrategyRow:
+        with self.sf() as s:
+            row = s.get(StrategyRow, strategy_id)
+            if row is None:
+                raise KeyError(strategy_id)
+            return row
+
+    def add_version(self, strategy_id: str, code_hash: str, config_hash: str, params: dict) -> int:
+        with self.sf.begin() as s:
+            row = s.scalar(select(StrategyVersionRow).where(StrategyVersionRow.strategy_id == strategy_id,
+                                                            StrategyVersionRow.config_hash == config_hash))
+            if row is None:
+                row = StrategyVersionRow(strategy_id=strategy_id, code_hash=code_hash, config_hash=config_hash,
+                                         params=_clean(params))
+                s.add(row)
+                s.flush()
+            return row.id
+
+    def transition(self, strategy_id: str, target: State, actor: Actor, reason: str,
+                   evidence: dict | None = None, version_id: int | None = None) -> None:
+        with self.sf.begin() as s:
+            row = s.get(StrategyRow, strategy_id, with_for_update=True)
+            if row is None:
+                raise KeyError(strategy_id)
+            current = State(row.state)
+            check_transition(current, target, actor)
+            if target in (State.LIVE_APPROVED, State.ACTIVE):
+                auth = s.scalar(select(LiveAuthorizationRow).where(
+                    LiveAuthorizationRow.strategy_id == strategy_id,
+                    LiveAuthorizationRow.version_id == version_id))
+                if auth is None:
+                    raise TransitionError("live activation requires an owner authorization for this exact version")
+            row.state = target.value
+            s.add(TransitionRow(strategy_id=strategy_id, version_id=version_id, from_state=current.value,
+                                to_state=target.value, actor=actor.value, reason=reason,
+                                evidence=_clean(evidence or {})))
+
+    def history(self, strategy_id: str) -> list[TransitionRow]:
+        with self.sf() as s:
+            return list(s.scalars(select(TransitionRow).where(TransitionRow.strategy_id == strategy_id)
+                                  .order_by(TransitionRow.id)))
+
+    # ---- experiments (hash chain) -----------------------------------------------------------
+    def record_experiment(self, strategy_id: str, config_hash: str, dataset_id: str, split: str, kind: str,
+                          payload: dict) -> str:
+        with self.sf.begin() as s:
+            last = s.scalar(select(ExperimentRow).order_by(ExperimentRow.seq.desc()).limit(1))
+            prev = last.record_hash if last else GENESIS
+            ts = utcnow().isoformat()
+            body = canonical(payload)
+            h = hashlib.sha256("|".join([prev, strategy_id, config_hash, dataset_id, split, kind, body, ts])
+                               .encode()).hexdigest()
+            s.add(ExperimentRow(strategy_id=strategy_id, config_hash=config_hash, dataset_id=dataset_id,
+                                split=split, kind=kind, payload=body, prev_hash=prev, record_hash=h, ts=ts))
+            return h
+
+    def verify_ledger(self) -> tuple[bool, int]:
+        prev = GENESIS
+        with self.sf() as s:
+            rows = list(s.scalars(select(ExperimentRow).order_by(ExperimentRow.seq)))
+        for r in rows:
+            h = hashlib.sha256("|".join([prev, r.strategy_id, r.config_hash, r.dataset_id, r.split, r.kind,
+                                         r.payload, r.ts]).encode()).hexdigest()
+            if r.prev_hash != prev or r.record_hash != h:
+                return False, r.seq
+            prev = h
+        return True, len(rows)
+
+    def count_trials(self, kind: str | None = None) -> int:
+        with self.sf() as s:
+            q = select(ExperimentRow)
+            if kind:
+                q = q.where(ExperimentRow.kind == kind)
+            return len(list(s.scalars(q)))
+
+    # ---- holdout ledger ---------------------------------------------------------------------
+    def record_holdout_access(self, dataset_key: str, strategy_id: str, config_hash: str, actor: Actor,
+                              purpose: str) -> int:
+        with self.sf.begin() as s:
+            s.add(HoldoutAccessRow(dataset_key=dataset_key, strategy_id=strategy_id, config_hash=config_hash,
+                                   actor=actor.value, purpose=purpose))
+        return self.holdout_access_count(dataset_key)
+
+    def holdout_access_count(self, dataset_key: str) -> int:
+        with self.sf() as s:
+            return len(list(s.scalars(select(HoldoutAccessRow).where(HoldoutAccessRow.dataset_key == dataset_key))))
+
+    def authorize_live(self, strategy_id: str, version_id: int, mandate: dict, authorized_by: str,
+                       actor: Actor) -> None:
+        if actor is not Actor.OWNER:
+            raise TransitionError("only the owner can authorize live trading")
+        with self.sf.begin() as s:
+            s.add(LiveAuthorizationRow(strategy_id=strategy_id, version_id=version_id, mandate=mandate,
+                                       authorized_by=authorized_by))

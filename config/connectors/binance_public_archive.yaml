@@ -1,0 +1,12 @@
+name: binance_public_archive
+version: 1
+status: active
+capabilities: [historical_ohlcv]
+base_url: https://s3-ap-northeast-1.amazonaws.com/data.binance.vision
+authentication: none
+security_class: public-data
+allowed_agents: [backtesting, optimization, critic, market_regime]
+rate_limits: {note: "S3 static files; client uses bounded retries (4) with backoff"}
+usage_costs: free
+data_quality: {checksum: sha256 per archive, validation: aiq.market_data.quality}
+fallback: [ccxt_public]

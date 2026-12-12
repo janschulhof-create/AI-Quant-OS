@@ -1,0 +1,74 @@
+# ARCHITECTURE
+
+## 1. Overview
+```
+                ┌──────────────── Research plane (sandbox, no trading credentials) ────────────────┐
+ external data  │ Runtime agents (Phase 2+, LLM)  ──►  structured hypotheses / specs (validated)    │
+ (untrusted) ──►│        │ tool gateway (allow-listed)                                              │
+                │        ▼                                                                          │
+                │ Deterministic research core (Phase 1, done): market_data → strategies →           │
+                │ backtesting → optimization (dev split) → validation/Critic → registry + ledger    │
+                └───────────────────────────────┬──────────────────────────────────────────────────┘
+                                                │ only VALIDATED strategy versions
+                ┌───────────────────────────────▼──────────────── Trading plane ───────────────────┐
+                │ portfolio (proposals) → RISK ENGINE (deterministic, versioned limits, kill switch)│
+                │        → execution service (paper first; live only with owner authorization)     │
+                │ monitoring: performance auditor, system guardian, alerts                         │
+                └──────────────────────────────────────────────────────────────────────────────────┘
+ UI (Phase 5): FastAPI read models + Next.js dashboard. Live and paper shown separately.
+```
+
+## 2. Module map (`src/aiq/`)
+| Module | Status | Responsibility |
+|---|---|---|
+| `config.py` | done | Environment settings; fail-closed live checks |
+| `market_data/` | done | Binance archive download + SHA-256 verification, normalisation (ms/µs), quality checks, quarantine, content-hashed datasets, DuckDB queries |
+| `strategies/` | done | `Strategy` interface (target exposure at bar close), 7 baseline strategies, 4 benchmarks |
+| `backtesting/` | done | Deterministic bar engine (next-open fills, fees/spread/slippage, lot/min-notional, participation cap, delay), metrics incl. block-bootstrap CI, PSR and DSR |
+| `optimization/` | done | Budgeted grid with plateau selection (median + worst neighbour) |
+| `validation/` | done | Chronological splits, ledgered holdout guard, look-ahead detection, Critic gates and verdicts |
+| `registry/` | done | Strategies, versions, lifecycle state machine with actor permissions, hash-chained experiment ledger, holdout ledger, live authorizations, hypothesis dedup; append-only enforced by ORM and Postgres triggers |
+| `risk/` | core done | Deterministic Risk Engine, versioned limits, kill switch modes |
+| `orchestration/` | partial | Deterministic research pipeline. Durable agent workflow engine is Phase 2. |
+| `agents/`, `connectors/`, `portfolio/`, `execution/`, `monitoring/`, `api/`, `machine_learning/` | planned | Phases 2–5 |
+
+## 3. Reference project review (Phase 0)
+Licences were read from each repository's LICENSE file on 2026-12-12. Release status comes from PyPI.
+
+| Project | Licence | Status (latest release) | What we take | Why not adopt wholesale |
+|---|---|---|---|---|
+| Freqtrade | GPL-3.0 | 2026.11 (2026-11-30), active | Dry-run/paper execution with exchange adapters, reconciliation (Phase 4 candidate, run as a separate process) | GPL obligations if linked into our code; research workflow is indicator/hyperopt-centric with weak overfitting controls |
+| NautilusTrader | LGPL-3.0 | 1.231.0 (2026-08), active | Future execution engine (event-driven, Rust core, realistic order book sim) | Operational complexity is not justified for 1h–1d long-only spot MVP |
+| Qlib | MIT | 0.9.7 (2025-08), slower cadence | Ideas: dataset/feature layer, model zoo, workflow recorder | Equity-cross-section oriented; heavy; release cadence slowed |
+| RD-Agent | MIT | 1.0.0 (2026-09), active | Pattern: LLM research → code → evaluate loop with feedback; useful for Phase 3 design | Tightly coupled to Qlib and its own runtime; we need hard permission boundaries |
+| TradingAgents | Apache-2.0 | active | Pattern: role-specialised analyst/debate agents | LLM agents decide trades directly, which conflicts with §4 |
+| ai-hedge-fund | MIT | educational | Pattern: persona agents + risk manager node | Explicitly educational; no realistic execution/validation |
+| FinRL-Trading | Apache-2.0 | active | RL environments for later experimental work (§9) | RL is explicitly deferred until simpler baselines are evaluated |
+| AlgoOperator (algooperator.io) | Commercial course, closed | waitlist | Validates our shape: Scout/Backtester/Critic/Guardian agents, registry, holdout ledger | Not software we can use; its performance figures are self-reported marketing |
+
+None of these projects is evidence of profitability.
+
+## 4. Architecture decisions (ADRs)
+- **ADR-001 Smallest stack.** Python 3.13, uv, pandas/numpy/scipy, DuckDB + Parquet (market data), SQLAlchemy +
+  PostgreSQL (state), pytest. Redis, workflow platforms and distributed workers are excluded until measured need.
+- **ADR-002 Own research backtester, external engines for execution.** Research needs full control of timing,
+  costs, splits, holdout access and ledgering, and that core is small (about 150 lines) and fully tested. Freqtrade is
+  evaluated in Phase 4 as an *isolated* paper-execution process (GPL kept at a process boundary). NautilusTrader stays
+  a future option.
+- **ADR-003 Target-exposure strategy interface.** Strategies emit exposure in [0, 1] at bar close. This is structurally
+  long-only and no-leverage, makes look-ahead testable through prefix invariance, and maps cleanly to order intents later.
+- **ADR-004 Content-addressed datasets.** The dataset id is the SHA-256 of the processed arrays. Experiments store it, and
+  loading re-verifies it.
+- **ADR-005 Tamper-evident ledger.** Experiments form a hash chain. Updates and deletes are blocked by an ORM guard and by
+  PostgreSQL triggers. `aiq verify-ledger` recomputes the chain.
+- **ADR-006 Deterministic Critic.** Verdicts come from versioned gate thresholds. An LLM Critic (Phase 3) may *add*
+  qualitative review but can never override a failed deterministic gate.
+- **ADR-007 LLM-independent trading plane.** Risk, execution and monitoring never call an LLM. If the provider is
+  down, research pauses and trading continues within its mandate, or halts if safety can't be verified.
+- **ADR-008 Package layout.** `src/aiq/<module>` instead of top-level `src/<module>` gives one importable package and
+  avoids name clashes. Otherwise this follows §20.
+
+## 5. Environments (§19)
+`development` → `research` (default) → `backtest` → `paper` → `live`. `AIQ_ENVIRONMENT=live` refuses to start without
+`AIQ_LIVE_TRADING_ENABLED=true`. Live strategy activation also needs an owner authorization record for the exact
+strategy version (`registry.authorize_live`, owner actor only).

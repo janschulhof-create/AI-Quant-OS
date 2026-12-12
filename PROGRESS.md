@@ -1,0 +1,32 @@
+# PROGRESS
+
+_Last updated: 2026-12-12_
+
+## Completed (verified by tests or runs)
+- [x] Phase 0 discovery and architecture docs
+- [x] Repository skeleton, pinned dependencies, CLAUDE.md, development subagents
+- [x] Market data pipeline on real Binance data (6 datasets, checksums verified)
+- [x] 7 baseline strategies + 4 benchmark families; look-ahead check passes for all
+- [x] Deterministic backtester with realistic costs/constraints
+- [x] Optimiser, walk-forward, Critic gates, registry, ledgers
+- [x] Risk Engine core + kill switch
+- [x] End-to-end research run (NO TRADE), reproducibility confirmed (two runs, identical results)
+- [x] 62 tests green (unit, integration incl. Postgres + real data, security hygiene)
+
+## Outstanding
+- [ ] GitHub repository for the project (owner action) and CI
+- [ ] Phase 2: durable task store/orchestrator, model-provider interface, budgets, tool gateway, injection defences
+- [ ] Portfolio-level evaluation, cross-run trial accounting, regime analysis (Phase 3)
+- [ ] Paper trading execution + reconciliation (Phase 4)
+- [ ] Dashboard, reports, Telegram (Phase 5)
+- [ ] Deliverables still to write: OPERATIONS_RUNBOOK, PAPER_TRADING_GUIDE, DEPLOYMENT_GUIDE, CONNECTOR_REGISTRY,
+      INTEGRATION_ARCHITECTURE (in their phases)
+
+## Known issues / limitations
+- Validation window 2023–2024 is a single bull regime. No strategy beat buy-and-hold's Sharpe there.
+- No alembic migrations yet: the schema is created via SQLAlchemy metadata, and Postgres guards come from idempotent SQL.
+- Development container can't reach exchange APIs (proxy allowlist). Only the S3 archive origin is reachable.
+- Operator jurisdiction / exchange accessibility not confirmed (assumption A8).
+
+## Key decisions
+See `docs/ARCHITECTURE.md` ADR-001…008.

@@ -1,0 +1,17 @@
+# Local development stack. Phase 1: PostgreSQL only. API, scheduler and frontend services arrive in later phases.
+services:
+  postgres:
+    image: postgres:16.6-alpine
+    environment:
+      POSTGRES_USER: aiq
+      POSTGRES_PASSWORD: ${AIQ_POSTGRES_PASSWORD:?set AIQ_POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: aiq
+    ports: ["127.0.0.1:5432:5432"]   # bound to localhost only
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aiq -d aiq"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+volumes:
+  pgdata:

@@ -1,0 +1,16 @@
+# Research protocol v1. Changing these values creates a new protocol version; never edit to promote a strategy.
+protocol_version: 1
+universe:
+  exchange: binance_spot_public_archive
+  symbols: [BTCUSDT, ETHUSDT]
+  timeframes: [1h, 4h, 1d]
+splits:            # chronological, inclusive; UTC
+  development: {start: "2018-01-01", end: "2022-12-31 23:59:59"}
+  validation:  {start: "2023-01-01", end: "2024-12-31 23:59:59"}
+  holdout:     {start: "2025-01-01", end: null}   # locked; access is ledgered, never an optimisation target
+walk_forward:      # anchored, inside development only
+  test_years: [2020, 2021, 2022]
+costs: {fee_bps: 10.0, half_spread_bps: 2.0, slippage_bps: 3.0}
+cost_stress_multipliers: [2.0, 3.0]
+initial_cash: 100000.0
+bootstrap_block_bars: {1h: 168, 4h: 42, 1d: 10}

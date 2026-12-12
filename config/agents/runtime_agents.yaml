@@ -1,0 +1,21 @@
+# Runtime agent specifications (Phase 2 implementation target). Not active in Phase 1.
+# Tools are granted explicitly; anything not listed is denied. No agent receives exchange credentials.
+model_tiers:
+  reasoning: {provider: anthropic, purpose: "complex research, auditing"}     # model ids verified at Phase 2
+  general: {provider: anthropic, purpose: "routine agent tasks"}
+  cheap: {provider: anthropic, purpose: "classification, extraction"}
+budgets: {daily_usd: 0, monthly_usd: 0}   # 0 = disabled until the owner approves a paid budget
+agents:
+  orchestrator:        {tier: general,   tools: [task_store.read, task_store.write, budget.read]}
+  alpha_discovery:     {tier: reasoning, tools: [web.search, arxiv.search, hypothesis.submit]}
+  quant_research:      {tier: reasoning, tools: [hypothesis.read, spec.submit]}
+  strategy_developer:  {tier: general,   tools: [sandbox.write_strategy, sandbox.run_tests]}
+  backtesting:         {tier: none,      tools: [research.run]}            # deterministic service
+  optimization:        {tier: none,      tools: [research.run]}            # development split only
+  critic:              {tier: reasoning, tools: [registry.read, ledger.read, validation.run]}  # cannot edit strategies
+  market_intelligence: {tier: cheap,     tools: [news.read]}               # every item needs source + timestamp
+  market_regime:       {tier: none,      tools: [market_data.read]}
+  portfolio:           {tier: general,   tools: [registry.read, portfolio.propose]}
+  risk_guardian:       {tier: none,      tools: [risk.evaluate, kill_switch.engage]}   # deterministic
+  performance_auditor: {tier: general,   tools: [paper.read, registry.suspend]}
+  system_guardian:     {tier: none,      tools: [health.read, alerts.send]}

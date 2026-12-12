@@ -1,0 +1,15 @@
+# Copy for a new connector. Secrets are referenced by ENV VAR NAME only, never by value.
+name: example
+version: 1
+status: proposed            # proposed | testing | active | disabled
+capabilities: []
+base_url: ""
+authentication: none        # none | api_key_env | oauth
+credential_env_vars: []
+security_class: public-data # public-data | research | notify | trading-paper | trading-live
+allowed_agents: []
+rate_limits: {}
+usage_costs: ""
+data_quality: {}
+fallback: []
+approved_by_owner: false

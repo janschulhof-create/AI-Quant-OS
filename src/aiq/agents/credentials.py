@@ -22,7 +22,8 @@ from pathlib import Path
 # sessions, which run on their own Anthropic auth): set AIQ_ANTHROPIC_API_KEY there instead.
 ANTHROPIC_KEY_NAMES = ("ANTHROPIC_API_KEY", "AIQ_ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 SECRET_NAMES = ("ANTHROPIC_API_KEY", "AIQ_ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENALEX_API_KEY",
-                "SEMANTIC_SCHOLAR_API_KEY", "TELEGRAM_BOT_TOKEN", "EXCHANGE_API_KEY", "EXCHANGE_API_SECRET", "AIQ_POSTGRES_PASSWORD")
+                "SEMANTIC_SCHOLAR_API_KEY", "TELEGRAM_BOT_TOKEN", "EXCHANGE_API_KEY", "EXCHANGE_API_SECRET",
+                "AIQ_POSTGRES_PASSWORD")
 # Patterns of well-known secret formats, used by the log filter and the repository secret scan.
 SECRET_PATTERNS = [
     re.compile(r"sk-ant-[A-Za-z0-9_\-]{10,}"),          # Anthropic keys (api03, admin, oat ...)

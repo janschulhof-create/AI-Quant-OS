@@ -1,9 +1,13 @@
 # TEST_REPORT
 
 ## Latest run
-- Date: 2026-12-12 (Phase 2), Python 3.13.18, PostgreSQL 16.15 (local), pytest 9.2.0
+- Date: 2026-12-12 (Continuous Autonomous Research Loop), Python 3.13.18, PostgreSQL 16.15 (local), pytest 9.2.0
 - Command: `AIQ_TEST_DATABASE_URL=postgresql+psycopg://aiq:***@localhost:5432/aiq_test uv run pytest`
-- Result: **102 passed, 0 failed, 0 skipped** (about 14 s). `ruff check src tests scripts`: all checks passed.
+- Result: **121 passed, 0 failed, 0 skipped** (about 46 s). `ruff check src tests`: all checks passed.
+- New: `tests/integration/test_research_loop.py` (10 tests, SYNTHETIC data, software behaviour only),
+  `tests/unit/test_research_generator.py` (7 tests) and two ledger concurrency regression tests (SQLite, PostgreSQL)
+  for a hash-chain fork found during the first real-data run.
+- Real-data evidence of the loop running on its own, including a `kill -9` and restart: `docs/evidence/AUTONOMY_EVIDENCE.md`.
 - No test calls the real Claude API. LLM behaviour is tested with scripted fake providers.
 - Orchestrator smoke run (scheduler → tasks → handlers): `system_health` succeeded. `alpha_discovery` with the LLM
   disabled ended DEAD (permanent: "LLM use is disabled") after one attempt, with no retries and no spend.
@@ -27,9 +31,15 @@
 | Emergency trading suspension | ✅ | `test_kill_switch_modes` |
 | Prevention of unauthorized live activation | ✅ | `test_unauthorized_live_activation_is_blocked`, `test_live_mode_fails_closed` |
 | Resistance to malicious external instructions | ✅ (structural) | `tests/security/test_prompt_injection.py`: tag spoofing, extra action fields rejected, out-of-scope ideas rejected, dangerous tools ungrantable, audit of denials. LLM-side resistance with a real model is not yet measured. |
-| Tamper-evident experiment records | ✅ | `test_experiment_ledger_is_tamper_evident`, `test_postgres_append_only_triggers` |
-| Holdout protection | ✅ | `test_holdout_requires_ledgered_access` |
+| Tamper-evident experiment records | ✅ | `test_experiment_ledger_is_tamper_evident`, `test_postgres_append_only_triggers`, `test_concurrent_ledger_appends_never_fork_the_chain`, `test_postgres_concurrent_ledger_appends_never_fork` |
+| Holdout protection | ✅ | `test_holdout_requires_ledgered_access`, `test_champion_challenger_uses_holdout_once_and_ledgers_it`, holdout untouched in `test_no_trade_does_not_stop_research_next_cycle_starts_automatically` |
+| NO TRADE does not end research; next cycle starts automatically | ✅ | `test_no_trade_does_not_stop_research_next_cycle_starts_automatically` (3 cycles, no user input, watchdog no-op while the next cycle is scheduled) |
+| Failure analysis drives new, distinct candidates | ✅ | `test_failure_analysis_derives_explicit_adjustments`, `test_generator_plans_untested_diverse_and_reproducible_candidates`, `test_behavioural_duplicate_detection` |
+| Restart recovery mid-cycle, idempotent handlers | ✅ | `test_restart_recovery_resumes_a_cycle_after_a_crash`, `test_crash_inside_research_cycle_handler_is_idempotent`, `test_watchdog_repairs_a_cycle_whose_tasks_all_died` |
+| Research budgets | ✅ | `test_research_budget_exhaustion_pauses_exploration_but_not_the_loop`, `test_daily_cycle_cap_defers_the_chained_cycle` |
+| Monitoring / replacement of existing strategies | ✅ | `test_monitor_rejects_validated_strategy_that_no_longer_passes`, `test_champion_challenger_uses_holdout_once_and_ledgers_it` |
+| External sources and LLM proposals (untrusted) | ✅ | `test_llm_grammar_proposals_join_the_next_cycle_through_the_same_validation`, `test_literature_material_is_stored_untrusted_and_outages_do_not_stop_the_loop`, `test_arxiv_parser_refuses_xml_entity_attacks` |
 
 ## Files
-`tests/unit/` 81, `tests/integration/` 2, `tests/security/` 19 (counts include parametrised cases). Tests that use synthetic
+`tests/unit/` 89, `tests/integration/` 13, `tests/security/` 19 (counts include parametrised cases). Tests that use synthetic
 data label it as such (`tests/conftest.py::synthetic_ohlcv`). Synthetic data is never used for research results.

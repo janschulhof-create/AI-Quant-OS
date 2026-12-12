@@ -1,0 +1,16 @@
+# Continuous Autonomous Research Loop v1. Budgets bound compute and multiple testing, not just money.
+# Changing these values does NOT change any validation threshold (config/validation.yaml) or risk limit.
+version: 1
+cycle_interval_seconds: 21600        # next cycle is planned this long after the previous one is finalized
+max_cycles_per_day: 4
+candidates_per_cycle: 6
+max_total_trials: 50000              # dev-grid configurations across ALL runs; beyond this, exploration pauses
+exploration_epsilon: 0.25            # share of candidates drawn uniformly from untested structures
+signature_corr_threshold: 0.95       # dev-exposure correlation above this = "substantially identical"
+finalize_poll_seconds: 30
+max_finalize_defers: 2000
+champion_margin_sharpe: 0.2          # a challenger must beat the champion's OOS Sharpe by this much
+holdout_min_sharpe: 0.0              # one-time, ledgered holdout confirmation before PAPER_TRADING
+evaluation_max_attempts: 2
+seed: 7
+literature: {enabled: true, max_queries: 2, max_results: 5}

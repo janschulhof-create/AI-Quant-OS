@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import threading
 from datetime import UTC, datetime
 from typing import Any
 
@@ -19,12 +20,16 @@ from sqlalchemy import (
     create_engine,
     event,
     select,
+    text,
 )
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 from .lifecycle import Actor, State, TransitionError, check_transition
 
 GENESIS = "0" * 64
+LEDGER_LOCK_ID = 727_001          # PostgreSQL advisory lock serialising ledger appends across processes
+_LEDGER_LOCK = threading.Lock()   # ... and across threads of one process (SQLite has no advisory locks)
 
 
 def utcnow() -> datetime:
@@ -96,7 +101,7 @@ class ExperimentRow(Base):
     split: Mapped[str] = mapped_column(String(32))
     kind: Mapped[str] = mapped_column(String(32))
     payload: Mapped[str] = mapped_column(Text)  # canonical JSON: params, symbol, timeframe, metrics, status
-    prev_hash: Mapped[str] = mapped_column(String(64))
+    prev_hash: Mapped[str] = mapped_column(String(64), unique=True)  # a chain has no forks: one successor per record
     record_hash: Mapped[str] = mapped_column(String(64), unique=True)
     ts: Mapped[str] = mapped_column(String(40))
 
@@ -141,6 +146,10 @@ POSTGRES_GUARDS = [
           CREATE TRIGGER {t}_append_only BEFORE UPDATE OR DELETE ON {t}
           FOR EACH ROW EXECUTE FUNCTION aiq_append_only(); END IF; END $$"""
       for t in ("experiments", "lifecycle_transitions", "holdout_access_ledger")],
+    # Schema upgrade for databases created before prev_hash became unique. A ledger that already forked keeps
+    # failing `verify-ledger` (correctly) and gets a warning instead of the index.
+    """DO $$ BEGIN CREATE UNIQUE INDEX IF NOT EXISTS experiments_prev_hash_key ON experiments (prev_hash);
+       EXCEPTION WHEN unique_violation THEN RAISE WARNING 'experiment ledger has forks; see verify-ledger'; END $$""",
 ]
 
 
@@ -232,16 +241,26 @@ class Registry:
     # ---- experiments (hash chain) -----------------------------------------------------------
     def record_experiment(self, strategy_id: str, config_hash: str, dataset_id: str, split: str, kind: str,
                           payload: dict) -> str:
-        with self.sf.begin() as s:
-            last = s.scalar(select(ExperimentRow).order_by(ExperimentRow.seq.desc()).limit(1))
-            prev = last.record_hash if last else GENESIS
-            ts = utcnow().isoformat()
-            body = canonical(payload)
-            h = hashlib.sha256("|".join([prev, strategy_id, config_hash, dataset_id, split, kind, body, ts])
-                               .encode()).hexdigest()
-            s.add(ExperimentRow(strategy_id=strategy_id, config_hash=config_hash, dataset_id=dataset_id,
-                                split=split, kind=kind, payload=body, prev_hash=prev, record_hash=h, ts=ts))
-            return h
+        """Append to the hash chain. Appends are serialised (thread lock + PostgreSQL advisory transaction lock) and
+        `prev_hash` is unique, so concurrent writers can never fork the chain; a lost race is retried."""
+        body = canonical(payload)
+        for attempt in range(5):
+            try:
+                with _LEDGER_LOCK, self.sf.begin() as s:
+                    if s.bind.dialect.name == "postgresql":
+                        s.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": LEDGER_LOCK_ID})
+                    last = s.scalar(select(ExperimentRow).order_by(ExperimentRow.seq.desc()).limit(1))
+                    prev = last.record_hash if last else GENESIS
+                    ts = utcnow().isoformat()
+                    h = hashlib.sha256("|".join([prev, strategy_id, config_hash, dataset_id, split, kind, body, ts])
+                                       .encode()).hexdigest()
+                    s.add(ExperimentRow(strategy_id=strategy_id, config_hash=config_hash, dataset_id=dataset_id,
+                                        split=split, kind=kind, payload=body, prev_hash=prev, record_hash=h, ts=ts))
+                return h
+            except IntegrityError:
+                if attempt == 4:
+                    raise
+        raise RuntimeError("unreachable")
 
     def verify_ledger(self) -> tuple[bool, int]:
         prev = GENESIS

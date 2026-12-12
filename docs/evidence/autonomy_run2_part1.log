@@ -1,0 +1,106 @@
+2026-12-12 18:47:55,859 INFO aiq.orchestrator: orchestrator orchestrator-1 started: concurrency=2 lease=120s poll=2.0s
+2026-12-12 18:47:55,884 INFO aiq.orchestrator: task 0462faf8 kind=research_cycle started (attempt 1)
+2026-12-12 18:47:55,897 INFO aiq.orchestrator: task 33c07b66 kind=strategy_monitor started (attempt 1)
+2026-12-12 18:47:55,897 INFO aiq.research_loop: cycle 1 started (watchdog/manual)
+2026-12-12 18:47:55,901 INFO aiq.research_loop: strategy monitor: {'checked': 0, 'still_valid': 0, 'rejected': 0, 'suspended': 0, 'reoptimised': 0}
+2026-12-12 18:47:55,918 INFO aiq.orchestrator: task 33c07b66 kind=strategy_monitor -> SUCCEEDED 
+2026-12-12 18:47:56,055 INFO aiq.research_loop: cycle 1 planned 6 candidates; dominant failure causes: [('deflated_sharpe', 1.0), ('oos_sharpe', 0.643), ('trade_concentration', 0.595)]; adjustments: 6
+2026-12-12 18:47:56,061 INFO aiq.orchestrator: task 0462faf8 kind=research_cycle -> SUCCEEDED 
+2026-12-12 18:47:56,073 INFO aiq.orchestrator: task 42f1a218 kind=system_health started (attempt 1)
+2026-12-12 18:47:56,073 INFO aiq.orchestrator: task 84698b9a kind=evaluate_candidate started (attempt 1)
+2026-12-12 18:47:56,163 INFO aiq.orchestrator: task 42f1a218 kind=system_health -> SUCCEEDED 
+2026-12-12 18:48:02,328 INFO aiq.research_loop: candidate gen:a6e72869612a71e5 [entry=ma_cross exit=ma_exit filter=trend sizing=vol_target on BTCUSDT 1h] -> REJECTED (OOS SR -0.25, DSR 0.000, failed: oos_sharpe,oos_profit_factor,oos_net_return,net_return_2x_costs,deflated_sharpe,param_stability,walk_forward)
+2026-12-12 18:48:02,334 INFO aiq.orchestrator: task 84698b9a kind=evaluate_candidate -> SUCCEEDED 
+2026-12-12 18:48:02,345 INFO aiq.orchestrator: task 5b984cf9 kind=evaluate_candidate started (attempt 1)
+2026-12-12 18:48:02,348 INFO aiq.orchestrator: task cd2bac2a kind=evaluate_candidate started (attempt 1)
+2026-12-12 18:48:03,287 INFO aiq.research_loop: candidate gen:3cb8f6600effb6a5 [entry=tsmom exit=time_stop filter=low_vol sizing=binary on ETHUSDT 1d] -> REJECTED (OOS SR 0.40, DSR 0.002, failed: oos_sharpe,deflated_sharpe,trade_concentration)
+2026-12-12 18:48:03,309 INFO aiq.orchestrator: task cd2bac2a kind=evaluate_candidate -> SUCCEEDED 
+2026-12-12 18:48:04,086 INFO aiq.research_loop: candidate gen:fee20bc45a0a111b [entry=atr_breakout exit=ma_exit filter=trend_and_low_vol sizing=vol_target on ETHUSDT 4h] -> REJECTED (OOS SR -0.09, DSR 0.000, failed: oos_sharpe,oos_profit_factor,oos_net_return,net_return_2x_costs,deflated_sharpe,trade_concentration)
+2026-12-12 18:48:04,093 INFO aiq.orchestrator: task 5b984cf9 kind=evaluate_candidate -> SUCCEEDED 
+2026-12-12 18:48:04,105 INFO aiq.orchestrator: task bd745800 kind=evaluate_candidate started (attempt 1)
+2026-12-12 18:48:04,108 INFO aiq.orchestrator: task f83b9e2c kind=evaluate_candidate started (attempt 1)
+2026-12-12 18:48:05,295 INFO aiq.research_loop: candidate gen:5531e5bb64f84c23 [entry=tsmom exit=time_stop filter=trend_and_low_vol sizing=vol_target on ETHUSDT 1d] -> REJECTED (OOS SR 0.87, DSR 0.010, failed: oos_sharpe,deflated_sharpe)
+2026-12-12 18:48:05,305 INFO aiq.orchestrator: task f83b9e2c kind=evaluate_candidate -> SUCCEEDED 
+2026-12-12 18:48:05,713 INFO aiq.research_loop: candidate gen:d69081bf4b9d1a06 [entry=bollinger_low exit=time_stop filter=low_vol sizing=binary on ETHUSDT 4h] -> REJECTED (OOS SR -2.03, DSR 0.000, failed: oos_sharpe,oos_profit_factor,oos_net_return,net_return_2x_costs,deflated_sharpe,param_stability,trade_concentration)
+2026-12-12 18:48:05,718 INFO aiq.orchestrator: task bd745800 kind=evaluate_candidate -> SUCCEEDED 
+2026-12-12 18:48:05,730 INFO aiq.orchestrator: task 9d3d489a kind=evaluate_candidate started (attempt 1)
+2026-12-12 18:48:05,732 INFO aiq.orchestrator: task b71c0c3d kind=literature_scan started (attempt 1)
+2026-12-12 18:48:06,073 INFO aiq.research_loop: literature scan cycle 1: 2 queries, 0 new items, 2 errors, llm=off
+2026-12-12 18:48:06,094 INFO aiq.orchestrator: task b71c0c3d kind=literature_scan -> SUCCEEDED 
+2026-12-12 18:48:06,925 INFO aiq.research_loop: candidate gen:e9a5fdb079b4647b [entry=vol_squeeze_breakout exit=time_stop filter=trend_and_low_vol sizing=binary on ETHUSDT 4h] -> REJECTED (OOS SR 0.98, DSR 0.017, failed: oos_sharpe,deflated_sharpe)
+2026-12-12 18:48:06,931 INFO aiq.orchestrator: task 9d3d489a kind=evaluate_candidate -> SUCCEEDED 
+2026-12-12 18:48:06,943 INFO aiq.orchestrator: task 8c686d95 kind=cycle_finalize started (attempt 1)
+2026-12-12 18:48:06,992 INFO aiq.research_loop: cycle 1 finalized: outcomes={'REJECTED': 6} -> NO TRADE; next cycle 2 scheduled at 2026-12-12T18:49:36.980718+00:00 (report cycle_0001.json)
+2026-12-12 18:48:06,997 INFO aiq.orchestrator: task 8c686d95 kind=cycle_finalize -> SUCCEEDED 
+2026-12-12 18:49:37,367 INFO aiq.orchestrator: task b8a68f35 kind=research_cycle started (attempt 1)
+2026-12-12 18:49:37,373 INFO aiq.research_loop: cycle 2 started (chained)
+2026-12-12 18:49:37,531 INFO aiq.research_loop: cycle 2 planned 6 candidates; dominant failure causes: [('deflated_sharpe', 1.0), ('oos_sharpe', 0.688), ('trade_concentration', 0.583)]; adjustments: 6
+2026-12-12 18:49:37,536 INFO aiq.orchestrator: task b8a68f35 kind=research_cycle -> SUCCEEDED 
+2026-12-12 18:49:37,547 INFO aiq.orchestrator: task 78dfb389 kind=evaluate_candidate started (attempt 1)
+2026-12-12 18:49:37,551 INFO aiq.orchestrator: task bca7a06d kind=evaluate_candidate started (attempt 1)
+2026-12-12 18:49:37,668 INFO aiq.research_loop: candidate gen:56162b6f95aedfa2 rejected as behavioural duplicate of gen:a6e72869612a71e5 (corr 0.968)
+2026-12-12 18:49:37,683 INFO aiq.orchestrator: task 78dfb389 kind=evaluate_candidate -> SUCCEEDED 
+2026-12-12 18:49:37,977 INFO aiq.research_loop: candidate gen:92f2f90a1594bad7 [entry=tsmom exit=time_stop filter=trend_and_low_vol sizing=binary on BTCUSDT 1d] -> REJECTED (OOS SR 1.72, DSR 0.132, failed: deflated_sharpe)
+2026-12-12 18:49:37,981 INFO aiq.orchestrator: task bca7a06d kind=evaluate_candidate -> SUCCEEDED 
+2026-12-12 18:49:37,994 INFO aiq.orchestrator: task 81fcaf54 kind=evaluate_candidate started (attempt 1)
+2026-12-12 18:49:37,996 INFO aiq.orchestrator: task f4dafc5c kind=evaluate_candidate started (attempt 1)
+2026-12-12 18:49:39,144 INFO aiq.research_loop: candidate gen:971f2d2d777d0066 [entry=bollinger_low exit=ma_exit filter=none sizing=binary on ETHUSDT 4h] -> REJECTED (OOS SR 0.00, DSR 0.000, failed: oos_sharpe,oos_profit_factor,oos_net_return,net_return_2x_costs,deflated_sharpe,param_stability,trade_concentration)
+2026-12-12 18:49:39,153 INFO aiq.orchestrator: task f4dafc5c kind=evaluate_candidate -> SUCCEEDED 
+2026-12-12 18:49:41,462 INFO aiq.research_loop: candidate gen:26bb8110ff6b1e7b [entry=vol_squeeze_breakout exit=time_stop filter=trend_and_low_vol sizing=binary on BTCUSDT 1h] -> REJECTED (OOS SR 0.17, DSR 0.001, failed: oos_sharpe,oos_profit_factor,net_return_2x_costs,deflated_sharpe,param_stability,walk_forward)
+2026-12-12 18:49:41,467 INFO aiq.orchestrator: task 81fcaf54 kind=evaluate_candidate -> SUCCEEDED 
+2026-12-12 18:49:41,481 INFO aiq.orchestrator: task 7bf73675 kind=evaluate_candidate started (attempt 1)
+2026-12-12 18:49:41,484 INFO aiq.orchestrator: task 67aed1e8 kind=evaluate_candidate started (attempt 1)
+2026-12-12 18:49:42,987 INFO aiq.research_loop: candidate gen:06eb73b419b23752 [entry=vol_squeeze_breakout exit=rsi_recovery filter=trend_and_low_vol sizing=vol_target on ETHUSDT 1d] -> REJECTED (OOS SR 0.39, DSR 0.002, failed: oos_sharpe,deflated_sharpe,param_stability,trade_concentration)
+2026-12-12 18:49:42,998 INFO aiq.orchestrator: task 7bf73675 kind=evaluate_candidate -> SUCCEEDED 
+2026-12-12 18:49:45,157 INFO aiq.research_loop: candidate gen:e911dd4f98ea79ef [entry=vol_squeeze_breakout exit=donchian_low filter=none sizing=vol_target on ETHUSDT 1h] -> REJECTED (OOS SR -1.04, DSR 0.000, failed: oos_sharpe,oos_profit_factor,oos_net_return,net_return_2x_costs,deflated_sharpe)
+2026-12-12 18:49:45,162 INFO aiq.orchestrator: task 67aed1e8 kind=evaluate_candidate -> SUCCEEDED 
+2026-12-12 18:49:45,177 INFO aiq.orchestrator: task 60c074b1 kind=literature_scan started (attempt 1)
+2026-12-12 18:49:45,178 INFO aiq.orchestrator: task b3537e5b kind=cycle_finalize started (attempt 1)
+2026-12-12 18:49:45,188 INFO aiq.orchestrator: task b3537e5b kind=cycle_finalize -> DEFERRED 1 cycle tasks still running
+2026-12-12 18:49:45,466 INFO aiq.research_loop: literature scan cycle 2: 2 queries, 0 new items, 2 errors, llm=off
+2026-12-12 18:49:45,475 INFO aiq.orchestrator: task 60c074b1 kind=literature_scan -> SUCCEEDED 
+2026-12-12 18:49:51,521 INFO aiq.orchestrator: task b3537e5b kind=cycle_finalize started (attempt 1)
+2026-12-12 18:49:51,576 INFO aiq.research_loop: cycle 2 finalized: outcomes={'DUPLICATE_BEHAVIOUR': 1, 'REJECTED': 5} -> NO TRADE; next cycle 3 scheduled at 2026-12-12T18:51:21.562205+00:00 (report cycle_0002.json)
+2026-12-12 18:49:51,583 INFO aiq.orchestrator: task b3537e5b kind=cycle_finalize -> SUCCEEDED 
+2026-12-12 18:51:21,956 INFO aiq.orchestrator: task 11e1e999 kind=research_cycle started (attempt 1)
+2026-12-12 18:51:21,963 INFO aiq.research_loop: cycle 3 started (chained)
+2026-12-12 18:51:22,131 INFO aiq.research_loop: cycle 3 planned 6 candidates; dominant failure causes: [('deflated_sharpe', 1.0), ('oos_sharpe', 0.698), ('trade_concentration', 0.566)]; adjustments: 6
+2026-12-12 18:51:22,138 INFO aiq.orchestrator: task 11e1e999 kind=research_cycle -> SUCCEEDED 
+2026-12-12 18:51:22,151 INFO aiq.orchestrator: task 158f2b0a kind=evaluate_candidate started (attempt 1)
+2026-12-12 18:51:22,155 INFO aiq.orchestrator: task 4fe2aa2d kind=evaluate_candidate started (attempt 1)
+2026-12-12 18:51:27,590 INFO aiq.research_loop: candidate gen:890a952744820506 [entry=ma_cross exit=donchian_low filter=low_vol sizing=vol_target on ETHUSDT 4h] -> REJECTED (OOS SR 0.03, DSR 0.000, failed: oos_sharpe,oos_profit_factor,oos_net_return,net_return_2x_costs,deflated_sharpe,trade_concentration)
+2026-12-12 18:51:27,597 INFO aiq.orchestrator: task 158f2b0a kind=evaluate_candidate -> SUCCEEDED 
+2026-12-12 18:51:28,486 INFO aiq.research_loop: candidate gen:f12ed7e76440be34 [entry=tsmom exit=trailing_atr filter=trend sizing=binary on BTCUSDT 1h] -> REJECTED (OOS SR 0.74, DSR 0.009, failed: oos_sharpe,oos_profit_factor,net_return_2x_costs,deflated_sharpe)
+2026-12-12 18:51:28,496 INFO aiq.orchestrator: task 4fe2aa2d kind=evaluate_candidate -> SUCCEEDED 
+2026-12-12 18:51:28,510 INFO aiq.orchestrator: task dfd62da4 kind=evaluate_candidate started (attempt 1)
+2026-12-12 18:51:28,512 INFO aiq.orchestrator: task 1728023e kind=evaluate_candidate started (attempt 1)
+2026-12-12 18:51:29,826 INFO aiq.research_loop: candidate gen:a3f9b562bb05ce64 [entry=tsmom exit=time_stop filter=low_vol sizing=binary on BTCUSDT 1d] -> REJECTED (OOS SR 1.88, DSR 0.221, failed: deflated_sharpe)
+2026-12-12 18:51:29,845 INFO aiq.orchestrator: task 1728023e kind=evaluate_candidate -> SUCCEEDED 
+2026-12-12 18:51:30,035 INFO aiq.research_loop: candidate gen:bc434929a737a2d2 [entry=price_above_ma exit=trailing_atr filter=trend sizing=vol_target on BTCUSDT 1d] -> REJECTED (OOS SR 1.40, DSR 0.072, failed: deflated_sharpe,trade_concentration)
+2026-12-12 18:51:30,041 INFO aiq.orchestrator: task dfd62da4 kind=evaluate_candidate -> SUCCEEDED 
+2026-12-12 18:51:30,052 INFO aiq.orchestrator: task e14ea2af kind=evaluate_candidate started (attempt 1)
+2026-12-12 18:51:30,055 INFO aiq.orchestrator: task 24bb951e kind=evaluate_candidate started (attempt 1)
+2026-12-12 18:51:31,238 INFO aiq.research_loop: candidate gen:2d94002ac3eeba3e [entry=bollinger_low exit=time_stop filter=none sizing=vol_target on ETHUSDT 1d] -> REJECTED (OOS SR 0.58, DSR 0.005, failed: oos_sharpe,deflated_sharpe,param_stability,trade_concentration,walk_forward)
+2026-12-12 18:51:31,255 INFO aiq.orchestrator: task e14ea2af kind=evaluate_candidate -> SUCCEEDED 
+2026-12-12 18:51:32,551 INFO aiq.research_loop: candidate gen:6199ff07f6f73466 [entry=vol_squeeze_breakout exit=donchian_low filter=trend sizing=binary on ETHUSDT 4h] -> REJECTED (OOS SR 1.23, DSR 0.048, failed: deflated_sharpe,trade_concentration)
+2026-12-12 18:51:32,558 INFO aiq.orchestrator: task 24bb951e kind=evaluate_candidate -> SUCCEEDED 
+2026-12-12 18:51:32,571 INFO aiq.orchestrator: task 9dc0c6af kind=literature_scan started (attempt 1)
+2026-12-12 18:51:32,576 INFO aiq.orchestrator: task e76d0baa kind=cycle_finalize started (attempt 1)
+2026-12-12 18:51:32,585 INFO aiq.orchestrator: task e76d0baa kind=cycle_finalize -> DEFERRED 1 cycle tasks still running
+2026-12-12 18:51:32,840 INFO aiq.research_loop: literature scan cycle 3: 2 queries, 0 new items, 2 errors, llm=off
+2026-12-12 18:51:32,852 INFO aiq.orchestrator: task 9dc0c6af kind=literature_scan -> SUCCEEDED 
+2026-12-12 18:51:38,894 INFO aiq.orchestrator: task e76d0baa kind=cycle_finalize started (attempt 1)
+2026-12-12 18:51:38,954 INFO aiq.research_loop: cycle 3 finalized: outcomes={'REJECTED': 6} -> NO TRADE; next cycle 4 scheduled at 2026-12-12T18:53:08.942744+00:00 (report cycle_0003.json)
+2026-12-12 18:51:38,959 INFO aiq.orchestrator: task e76d0baa kind=cycle_finalize -> SUCCEEDED 
+2026-12-12 18:53:09,380 INFO aiq.orchestrator: task dde53d6a kind=research_cycle started (attempt 1)
+2026-12-12 18:53:09,387 INFO aiq.research_loop: cycle 4 started (chained)
+2026-12-12 18:53:09,572 INFO aiq.research_loop: cycle 4 planned 6 candidates; dominant failure causes: [('deflated_sharpe', 1.0), ('oos_sharpe', 0.678), ('trade_concentration', 0.576)]; adjustments: 6
+2026-12-12 18:53:09,576 INFO aiq.orchestrator: task dde53d6a kind=research_cycle -> SUCCEEDED 
+2026-12-12 18:53:09,588 INFO aiq.orchestrator: task 9d7dc21c kind=evaluate_candidate started (attempt 1)
+2026-12-12 18:53:09,590 INFO aiq.orchestrator: task 5419537c kind=evaluate_candidate started (attempt 1)
+2026-12-12 18:53:15,472 INFO aiq.research_loop: candidate gen:57ea94d3e8aff4f6 [entry=price_above_ma exit=trailing_atr filter=low_vol sizing=binary on ETHUSDT 1h] -> REJECTED (OOS SR -0.26, DSR 0.000, failed: oos_sharpe,oos_profit_factor,oos_net_return,net_return_2x_costs,deflated_sharpe)
+2026-12-12 18:53:15,497 INFO aiq.orchestrator: task 9d7dc21c kind=evaluate_candidate -> SUCCEEDED 
+2026-12-12 18:53:15,915 INFO aiq.research_loop: candidate gen:3aba4cf7cf53ccc3 [entry=pullback_in_uptrend exit=time_stop filter=trend_and_low_vol sizing=binary on BTCUSDT 1h] -> REJECTED (OOS SR -0.13, DSR 0.000, failed: oos_sharpe,oos_profit_factor,oos_net_return,net_return_2x_costs,deflated_sharpe,param_stability,walk_forward)
+2026-12-12 18:53:15,921 INFO aiq.orchestrator: task 5419537c kind=evaluate_candidate -> SUCCEEDED 
+2026-12-12 18:53:15,934 INFO aiq.orchestrator: task 0e49934c kind=evaluate_candidate started (attempt 1)
+2026-12-12 18:53:15,937 INFO aiq.orchestrator: task 39f985f2 kind=evaluate_candidate started (attempt 1)

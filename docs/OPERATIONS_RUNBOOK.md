@@ -1,11 +1,28 @@
-# OPERATIONS_RUNBOOK (Phase 2 scope)
+# OPERATIONS_RUNBOOK (Phase 2 + Continuous Autonomous Research Loop)
 
 ## Start / stop
 - `uv run aiq orchestrator --concurrency 2`: runs the scheduler (`config/schedules/default.yaml`) and task workers
   until SIGTERM or Ctrl-C. In-flight tasks finish first; nothing new is claimed after stop.
 - `uv run aiq status`: task counts by status, LLM spend today and this month, and whether LLM use is enabled.
-- After a crash, just start it again. Tasks whose lease expired are reclaimed automatically. A worker that lost its
-  lease can't overwrite results (fencing token).
+- After a crash, just start it again with the same `--worker-id`: its own RUNNING tasks are re-queued at once
+  (`restart recovery: N task(s) ... re-queued`); tasks of other workers are reclaimed when their lease expires. Long
+  tasks renew their lease every `lease/3` seconds. A worker that lost its lease can't overwrite results (fencing token).
+- Several orchestrator processes (different `--worker-id`) can share one PostgreSQL database for more throughput
+  (`SKIP LOCKED` claims). Evaluation is CPU-bound, so threads within one process add little.
+
+## Continuous Autonomous Research Loop
+- Nothing to start by hand: the `research_cycle` watchdog in `config/schedules/default.yaml` starts cycle 1 and
+  repairs the chain if it ever breaks. Each finished cycle schedules the next one `cycle_interval_seconds` later.
+- Budgets (`config/research_loop.yaml`): `max_cycles_per_day`, `candidates_per_cycle`, `max_total_trials` (all dev
+  trials ever ledgered; when reached, cycles close as `BUDGET_EXHAUSTED` but the loop and monitoring keep running),
+  plus the LLM caps in `config/agents/llm.yaml`. None of these settings changes a validation gate or risk limit.
+- Results: `reports/cycles/cycle_NNNN.json` (failure analysis, plan with the reason for each candidate, outcomes,
+  champion events, next cycle time) and `aiq status` (cycles, agents, tasks).
+- A challenger that passes every gate needs a better OOS Sharpe than the symbol's champion (+0.2) and one ledgered
+  holdout confirmation by the Critic before it can enter PAPER_TRADING. Live trading is never reached automatically.
+- Literature search (arXiv, `config/connectors/arxiv_api.yaml`) stores material as untrusted data. Only the LLM Alpha
+  Discovery agent reads it, and only while LLM use is enabled; its grammar proposals join the next cycle and go
+  through the same validation. Set the connector `status: disabled` to switch it off.
 
 ## Enabling LLM agents (owner decision)
 1. Put an Anthropic credential into the runtime environment only (`ANTHROPIC_API_KEY`, or `ant auth login` on the
@@ -23,9 +40,13 @@ To disable immediately, set `AIQ_LLM_ENABLED=false`. Research agents stop. Data 
 | Budget exhausted | Task ends DEAD (permanent), no spend | Wait for the next day or month, or owner raises the cap |
 | Data download fails | Bounded retries, task retried with backoff | Check network or egress |
 | Task keeps crashing | DEAD after `max_attempts` | Inspect `tasks.error` |
+| Cycle stuck (finalize keeps deferring) | Bounded by `max_defers`; watchdog starts a new cycle afterwards | Inspect `tasks` for the cycle prefix `cycle:N:` |
+| Grammar exhausted | Cycle closes `GRAMMAR_EXHAUSTED`; loop continues | Enable LLM discovery or extend the grammar (new version) |
 | Ledger verification fails | `system_health.ledger_ok=false` | Stop research, investigate tampering |
 
 ## Useful SQL
 `SELECT kind,status,attempts,error FROM tasks ORDER BY updated_at DESC LIMIT 20;`
 `SELECT date_trunc('day',ts),sum(cost_usd) FROM llm_usage GROUP BY 1 ORDER BY 1 DESC;`
 `SELECT * FROM tool_audit WHERE allowed=0 ORDER BY ts DESC;`
+`SELECT n,status,started_at,finished_at,summary->>'outcomes' FROM research_cycles ORDER BY n;`
+`SELECT agent,status,runs,failures,last_outcome FROM agent_state;`

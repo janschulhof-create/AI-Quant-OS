@@ -3,5 +3,5 @@
 - {name: anthropic_api, status: proposed, phase: 2, security_class: research, credential_env_vars: [ANTHROPIC_API_KEY], paid: true}
 - {name: telegram_bot, status: proposed, phase: 5, security_class: notify, credential_env_vars: [TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID]}
 - {name: exchange_testnet, status: proposed, phase: 4, security_class: trading-paper, credential_env_vars: [EXCHANGE_API_KEY, EXCHANGE_API_SECRET]}
-- {name: arxiv_api, status: proposed, phase: 3, security_class: public-data}
+# arxiv_api: active, see arxiv_api.yaml
 - {name: semantic_scholar_api, status: proposed, phase: 3, security_class: public-data}

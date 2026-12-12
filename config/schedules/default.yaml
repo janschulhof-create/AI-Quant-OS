@@ -1,7 +1,8 @@
 # Periodic workflows (UTC). Intervals are configurable; each period enqueues at most one task.
 schedules:
   - {kind: data_refresh, every_seconds: 86400, payload: {symbols: [BTCUSDT, ETHUSDT], timeframes: [1h, 4h, 1d]}}
-  - {kind: research_run, every_seconds: 604800, payload: {}}
+  # Watchdog: guarantees a research cycle is always planned (no-op while one is active). Cycles chain themselves.
+  - {kind: research_cycle, every_seconds: 3600, payload: {}}
+  - {kind: strategy_monitor, every_seconds: 86400, payload: {}}
   - {kind: system_health, every_seconds: 3600, payload: {}}
-  # LLM-driven discovery stays disabled until sources and budgets are reviewed by the owner.
-  - {kind: alpha_discovery, every_seconds: 86400, payload: {}, enabled: false}
+  # alpha_discovery (LLM) is enqueued by each research cycle when LLM use is enabled; it is not scheduled directly.

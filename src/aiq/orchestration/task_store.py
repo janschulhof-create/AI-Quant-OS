@@ -37,6 +37,7 @@ class TaskRow(Base):
     payload: Mapped[dict] = mapped_column(JSON, default=dict)
     status: Mapped[str] = mapped_column(String(16), index=True, default=Status.PENDING.value)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
+    defers: Mapped[int] = mapped_column(Integer, default=0)
     max_attempts: Mapped[int] = mapped_column(Integer, default=3)
     depth: Mapped[int] = mapped_column(Integer, default=0)
     parent_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
@@ -146,6 +147,42 @@ class TaskStore:
                 row.status = Status.PENDING.value
                 row.not_before = now + timedelta(seconds=backoff_base_seconds * 2 ** (row.attempts - 1))
             return row.status
+
+    def defer(self, task_id: str, token: str, seconds: int, max_defers: int = 2000) -> str:
+        """Re-schedule a task that is waiting on other work. Does not consume an attempt; bounded by max_defers."""
+        with self.sf.begin() as s:
+            row = self._owned(s, task_id, token)
+            row.lease_owner = row.lease_token = None
+            now = self.clock()
+            row.updated_at = now
+            row.defers += 1
+            if row.defers > max_defers:
+                row.status, row.error = Status.DEAD.value, f"deferred more than {max_defers} times"
+            else:
+                row.status = Status.PENDING.value
+                row.attempts -= 1
+                row.not_before = now + timedelta(seconds=seconds)
+            return row.status
+
+    def release_owned(self, worker: str) -> int:
+        """Restart recovery for a worker id that crashed: its RUNNING tasks become claimable immediately (the
+        attempt is already counted). Leases of OTHER workers are left to expire normally."""
+        with self.sf.begin() as s:
+            rows = list(s.scalars(select(TaskRow).where(TaskRow.status == Status.RUNNING.value,
+                                                        TaskRow.lease_owner == worker)))
+            for r in rows:
+                r.status, r.lease_owner, r.lease_token = Status.PENDING.value, None, None
+                r.error = ((r.error or "") + " | recovered after worker restart")[-4000:]
+                r.not_before = r.updated_at = self.clock()
+            return len(rows)
+
+    def active(self, kinds: list[str], prefix: str | None = None) -> list[TaskRow]:
+        with self.sf() as s:
+            q = select(TaskRow).where(TaskRow.kind.in_(kinds),
+                                      TaskRow.status.in_([Status.PENDING.value, Status.RUNNING.value]))
+            if prefix:
+                q = q.where(TaskRow.idempotency_key.startswith(prefix))
+            return list(s.scalars(q))
 
     def cancel_pending(self, kinds: list[str] | None = None) -> int:
         with self.sf.begin() as s:

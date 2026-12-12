@@ -1,6 +1,6 @@
 # PROGRESS
 
-_Last updated: 2026-12-12 (Phase 2)_
+_Last updated: 2026-12-12 (Continuous Autonomous Research Loop)_
 
 ## Completed (verified by tests or runs)
 - [x] Phase 0 discovery and architecture docs
@@ -14,17 +14,23 @@ _Last updated: 2026-12-12 (Phase 2)_
 - [x] 62 tests green (unit, integration incl. Postgres + real data, security hygiene)
 - [x] GitHub repo created; Phase 0-1 on `main`
 - [x] Phase 2 agent framework: task store, orchestrator, scheduler, LLM gateway with 2/30 USD caps, tool gateway, Alpha Discovery; 102 tests green
+- [x] Continuous Autonomous Research Loop: strategy grammar, failure analysis, generator, cross-run DSR, budgets,
+      agent state, restart recovery, champion–challenger, monitor, literature scan, Docker service; 121 tests green; real-data run
+      with kill -9/restart documented in `docs/evidence/AUTONOMY_EVIDENCE.md`
 
 ## Outstanding
 - [ ] CI (GitHub Actions) running tests on every PR
 - [ ] Switch on real LLM calls (needs an Anthropic credential in the runtime environment)
-- [ ] Portfolio-level evaluation, cross-run trial accounting, regime analysis (Phase 3)
+- [ ] Portfolio-level evaluation, regime analysis (Phase 3); cross-run trial accounting done for loop candidates
+- [ ] Deploy the orchestrator as a long-running service on a host the owner controls (the dev container is ephemeral)
 - [ ] Paper trading execution + reconciliation (Phase 4)
 - [ ] Dashboard, reports, Telegram (Phase 5)
 - [ ] Deliverables still to write: OPERATIONS_RUNBOOK, PAPER_TRADING_GUIDE, DEPLOYMENT_GUIDE, CONNECTOR_REGISTRY,
       INTEGRATION_ARCHITECTURE (in their phases); OPERATIONS_RUNBOOK covers Phase 2 only
 
 ## Known issues / limitations
+- arXiv is blocked by the dev container's network policy; LLM discovery is off until a credential exists. The loop
+  currently explores the deterministic grammar only.
 - Validation window 2023–2024 is a single bull regime. No strategy beat buy-and-hold's Sharpe there.
 - No alembic migrations yet: the schema is created via SQLAlchemy metadata, and Postgres guards come from idempotent SQL.
 - Development container can't reach exchange APIs (proxy allowlist). Only the S3 archive origin is reachable.

@@ -14,7 +14,7 @@ export AIQ_DATABASE_URL=postgresql+psycopg://aiq:<pw>@localhost:5432/aiq   # or 
 uv run aiq research                         # end-to-end research → reports/research_run_*.json
 uv run python scripts/render_backtest_report.py
 uv run aiq verify-ledger
-uv run aiq orchestrator                     # scheduler + durable task workers (see OPERATIONS_RUNBOOK)
+uv run aiq orchestrator                     # runs forever: scheduler, task workers and the continuous research loop
 uv run aiq status
 ```
 `docker compose up -d postgres` starts a local PostgreSQL (set `AIQ_POSTGRES_PASSWORD` in `.env`).
@@ -22,6 +22,10 @@ uv run aiq status
 ## Latest result
 42 strategy × symbol × timeframe jobs and 480 development configurations: **all REJECTED → system output NO TRADE**.
 See [docs/BACKTEST_REPORT.md](docs/BACKTEST_REPORT.md).
+
+The Continuous Autonomous Research Loop keeps going after NO TRADE: it analyses why strategies failed, generates new,
+distinct ones from a strategy grammar, validates them with the same gates and schedules the next cycle itself.
+Evidence from a real-data run with a forced crash: [docs/evidence/AUTONOMY_EVIDENCE.md](docs/evidence/AUTONOMY_EVIDENCE.md).
 
 ## Docs
 [Specification](docs/PROJECT_SPECIFICATION.md) · [Architecture](docs/ARCHITECTURE.md) · [Plan](docs/IMPLEMENTATION_PLAN.md) ·

@@ -29,8 +29,9 @@
 | `validation/` | done | Chronological splits, ledgered holdout guard, look-ahead detection, Critic gates and verdicts |
 | `registry/` | done | Strategies, versions, lifecycle state machine with actor permissions, hash-chained experiment ledger, holdout ledger, live authorizations, hypothesis dedup; append-only enforced by ORM and Postgres triggers |
 | `risk/` | core done | Deterministic Risk Engine, versioned limits, kill switch modes |
-| `orchestration/` | partial | Deterministic research pipeline. Durable agent workflow engine is Phase 2. |
-| `agents/`, `connectors/`, `portfolio/`, `execution/`, `monitoring/`, `api/`, `machine_learning/` | planned | Phases 2–5 |
+| `orchestration/` | done (Phase 2) | Research pipeline; durable task store (leases + fencing, restart recovery, bounded attempts/backoff, idempotency keys, spawn-depth limit); orchestrator with bounded concurrency and safe shutdown; period-idempotent scheduler |
+| `agents/` | done (Phase 2) | LLM gateway (hard USD caps checked before sending, per-agent token budgets, cache, bounded retries, model fallback, structured-output validation, usage/latency ledger); Anthropic provider; untrusted-content wrapper; tool gateway with allow-lists + hard deny-list + audit; Alpha Discovery agent with deterministic scope guard |
+| `connectors/`, `portfolio/`, `execution/`, `monitoring/`, `api/`, `machine_learning/` | planned | Phases 3–5 |
 
 ## 3. Reference project review (Phase 0)
 Licences were read from each repository's LICENSE file on 2026-12-12. Release status comes from PyPI.
@@ -65,6 +66,16 @@ None of these projects is evidence of profitability.
   qualitative review but can never override a failed deterministic gate.
 - **ADR-007 LLM-independent trading plane.** Risk, execution and monitoring never call an LLM. If the provider is
   down, research pauses and trading continues within its mandate, or halts if safety can't be verified.
+- **ADR-009 Durable workflows in PostgreSQL, no extra platform.** Tasks live in the same database as the registry.
+  Leases with fencing tokens, `SKIP LOCKED` claims and idempotency keys give restart recovery and duplicate
+  prevention without Redis, Celery or Temporal. Revisit only if throughput or multi-host scheduling requires it.
+- **ADR-010 LLM gateway with pre-send budget checks.** Each request's worst-case cost (conservative input-token
+  estimate plus `max_tokens` at list price) is checked against the remaining daily and monthly caps *before* it is
+  sent, so caps can't be overshot by one large call. The SDK's own retries are disabled so the gateway is the only
+  retry layer. Unpriced models are refused.
+- **ADR-011 Agents get capabilities, not credentials.** Agents return schema-validated objects (`extra="forbid"`)
+  and act only through registered tools. A hard deny-list (execution, risk-limit changes, kill-switch release,
+  deployment, live authorization, secrets, config writes, holdout) can't be granted by configuration.
 - **ADR-008 Package layout.** `src/aiq/<module>` instead of top-level `src/<module>` gives one importable package and
   avoids name clashes. Otherwise this follows §20.
 

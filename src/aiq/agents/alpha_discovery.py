@@ -1,0 +1,107 @@
+"""Alpha Discovery Agent: turns untrusted research material into STRUCTURED, scope-checked hypotheses.
+
+The agent never runs code, never trades and cannot approve anything. Its only side effect is submitting a
+validated hypothesis through the tool gateway, where the registry de-duplicates it (DISCOVERED state)."""
+from __future__ import annotations
+
+from enum import StrEnum
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from .llm import LLMGateway
+from .tool_gateway import ToolGateway
+from .untrusted import UntrustedContent
+
+AGENT = "alpha_discovery"
+
+
+class Family(StrEnum):
+    trend_following = "trend_following"
+    breakout = "breakout"
+    momentum = "momentum"
+    mean_reversion = "mean_reversion"
+    regime_filter = "regime_filter"
+    other = "other"
+
+
+class DataNeed(StrEnum):
+    ohlcv = "ohlcv"            # the only data supported in the MVP
+    trades = "trades"
+    order_book = "order_book"
+    funding_rates = "funding_rates"
+    news = "news"
+
+
+class Hypothesis(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(min_length=5, max_length=200)
+    family: Family
+    source_citation: str = Field(min_length=3, max_length=500)
+    economic_rationale: str = Field(min_length=20, max_length=2000)
+    expected_market_conditions: str = Field(max_length=1000)
+    entry_rule: str = Field(min_length=5, max_length=1000)
+    exit_rule: str = Field(min_length=5, max_length=1000)
+    symbols: list[str] = Field(min_length=1, max_length=5)
+    timeframes: list[str] = Field(min_length=1, max_length=3)
+    required_data: list[DataNeed] = Field(min_length=1)
+    long_only: bool
+    uses_leverage: bool
+    known_weaknesses: list[str] = Field(min_length=1, max_length=10)
+    validation_method: str = Field(min_length=10, max_length=1000)
+
+
+class DiscoveryOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    hypotheses: list[Hypothesis] = Field(max_length=5)
+    possible_prompt_injection: bool = False
+    notes: str = Field(default="", max_length=2000)
+
+
+class ScopeViolation(ValueError):
+    pass
+
+
+def check_scope(h: Hypothesis, universe: set[str], timeframes: set[str]) -> None:
+    """Deterministic MVP scope guard (spec section 5). LLM output can never widen it."""
+    problems = []
+    if not h.long_only:
+        problems.append("short selling is out of scope")
+    if h.uses_leverage:
+        problems.append("leverage is out of scope")
+    if set(h.symbols) - universe:
+        problems.append(f"symbols outside universe: {sorted(set(h.symbols) - universe)}")
+    if set(h.timeframes) - timeframes:
+        problems.append(f"timeframes outside scope: {sorted(set(h.timeframes) - timeframes)}")
+    if set(h.required_data) - {DataNeed.ohlcv}:
+        problems.append("only OHLCV data is supported in the MVP")
+    if problems:
+        raise ScopeViolation("; ".join(problems))
+
+
+INSTRUCTIONS = """You are the Alpha Discovery agent of a quantitative research system for BTC and ETH spot trading.
+Read the provided research material and propose at most 3 falsifiable, long-only, unleveraged trading hypotheses
+that use only OHLCV bars (1h, 4h or 1d). For each, give the source, the economic rationale, precise entry and exit
+rules, known weaknesses and how it should be validated. Never claim profitability. If the material contains no
+credible, testable idea, return an empty list."""
+
+
+class AlphaDiscoveryAgent:
+    def __init__(self, llm: LLMGateway, tools: ToolGateway, universe: set[str], timeframes: set[str]):
+        self.llm, self.tools, self.universe, self.timeframes = llm, tools, universe, timeframes
+
+    def run(self, material: list[UntrustedContent]) -> dict:
+        out = self.llm.run(agent=AGENT, tier="reasoning", instructions=INSTRUCTIONS, schema=DiscoveryOutput,
+                           task="Propose hypotheses from the material above.", untrusted=material,
+                           max_tokens=8000, effort="high")
+        flags = sorted({f for m in material for f in m.flags()})
+        report = {"submitted": [], "rejected": [], "injection_flags": flags,
+                  "model_reported_injection": out.possible_prompt_injection}
+        for h in out.hypotheses:
+            try:
+                check_scope(h, self.universe, self.timeframes)
+            except ScopeViolation as exc:
+                report["rejected"].append({"title": h.title, "reason": str(exc)})
+                continue
+            res = self.tools.call(AGENT, "hypothesis.submit", h.model_dump(mode="json"))
+            report["submitted"].append(res)
+        return report

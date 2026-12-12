@@ -15,6 +15,7 @@ dependencies = [
   "psycopg[binary]==3.3.10",
   "httpx>=0.28,<1",
   "scipy==1.18.1",
+  "anthropic==2.20.0",
 ]
 
 [dependency-groups]

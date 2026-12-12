@@ -17,8 +17,12 @@ before any real-money deployment.
 | Duplicate client order id | rejected | |
 | Live environment | rejected unless live enabled | Plus owner authorization per strategy version in the registry |
 
-Kill switch modes: `HALT_NEW_ORDERS` (no new orders), `CANCEL_AND_HALT` (also cancel pending orders; execution side
-arrives in Phase 4) and `FLATTEN` (only risk-reducing sells). Any actor may engage it. Only the owner may release it.
+Kill switch modes: `HALT_NEW_ORDERS` (no new orders), `CANCEL_AND_HALT` (also cancel pending orders, including
+protective stops) and `FLATTEN` (only risk-reducing sells; open buys are cancelled, positions are sold). Any actor may
+engage it. Only the owner may release it. In paper trading the switch is durable (`kill_switch_events`, append-only)
+and is engaged automatically on a reconciliation mismatch or after repeated venue failures.
+Note: under `HALT_NEW_ORDERS` the existing protective stops stay at the venue, but a stop can't be re-placed (the
+risk engine blocks all new orders in that mode). Use `FLATTEN` to reduce risk actively.
 Every decision returns auditable reasons and the limits version.
 
 Stop-loss orders don't guarantee a maximum loss: gaps and illiquidity can fill beyond the stop. This is why sizing

@@ -1,6 +1,6 @@
 # PROGRESS
 
-_Last updated: 2026-12-12 (AI research engine, PR #3)_
+_Last updated: 2026-12-12 (Phase 4 paper trading)_
 
 ## Completed (verified by tests or runs)
 - [x] Phase 0 discovery and architecture docs
@@ -22,14 +22,21 @@ _Last updated: 2026-12-12 (AI research engine, PR #3)_
       dashboard, grammar extension registry, validation-reuse DSR; 155 tests green. Real-API runs: in progress
       (separate session with the owner's key). Requirements audit: `docs/REQUIREMENTS_TRACEABILITY_MATRIX.md`
 
+- [x] Phase 4 paper trading (SIMULATED venue, real market data): execution service (idempotent client ids,
+      write-ahead, bounded retries, rate limits, precision, partial fills, cancels, reconciliation), durable kill
+      switch, portfolio tracker + allocator, forward-only paper engine, forward validation, paper performance auditor,
+      scheduled tasks and CLI; 187 tests green; real-data parity replay and live daily-archive feed check
+      (`docs/evidence/paper/PAPER_TRADING_EVIDENCE.md`)
+
 ## Outstanding
 - [ ] CI (GitHub Actions) running tests on every PR
 - [ ] Switch on real LLM calls (needs an Anthropic credential in the runtime environment)
 - [ ] Portfolio-level evaluation, regime analysis (Phase 3); cross-run trial accounting done for loop candidates
 - [ ] Deploy the orchestrator as a long-running service on a host the owner controls (the dev container is ephemeral)
-- [ ] Paper trading execution + reconciliation (Phase 4)
+- [ ] A strategy that reaches PAPER_TRADING (none so far: every research run ended NO TRADE)
+- [ ] Fresher market data for 1h/4h paper trading (exchange API access needs owner approval of a network host)
 - [ ] Dashboard, reports, Telegram (Phase 5)
-- [ ] Deliverables still to write: OPERATIONS_RUNBOOK, PAPER_TRADING_GUIDE, DEPLOYMENT_GUIDE, CONNECTOR_REGISTRY,
+- [ ] Deliverables still to write: DEPLOYMENT_GUIDE, CONNECTOR_REGISTRY,
       INTEGRATION_ARCHITECTURE (in their phases); OPERATIONS_RUNBOOK covers Phase 2 only
 
 ## Known issues / limitations

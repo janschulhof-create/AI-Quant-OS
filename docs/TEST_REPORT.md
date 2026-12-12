@@ -1,6 +1,19 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-12 (Phase 4 paper trading), Python 3.13, SQLite, pytest 9.2.0
+- Command: `uv run pytest`. Result: **187 passed, 4 skipped** (2 PostgreSQL tests: `AIQ_TEST_DATABASE_URL` not set in
+  this container; 2 opt-in real Claude API tests). `ruff check src tests scripts`: 1 pre-existing E501 in
+  `agents/credentials.py`, nothing new.
+- New (33 tests, SYNTHETIC data, software behaviour only): `tests/unit/test_paper_venue.py` (18),
+  `tests/integration/test_paper_engine.py` (9), `tests/unit/test_portfolio_forward.py` (4), plus `execution` and
+  `portfolio` added to `test_deterministic_core_never_imports_llm_code`.
+- Fix: `tests/conftest.py` now also removes `AIQ_ANTHROPIC_API_KEY`; with that variable set in the environment two
+  existing tests failed (they assumed no credential).
+- Real data: parity replay of the paper engine against the backtester on BTCUSDT 1d 2021–2022 (development split),
+  and a feed check / step against the live daily archives (`docs/evidence/paper/PAPER_TRADING_EVIDENCE.md`).
+
+## Previous run
 - Date: 2026-12-12 (AI research engine, PR #3), Python 3.13, PostgreSQL 16 (local), pytest 9.2.0
 - Result: **155 passed, 2 skipped** (the opt-in REAL Claude API tests, `tests/real/`, which need
   `AIQ_RUN_REAL_LLM_TESTS=1` and a key). `ruff check src tests`: all checks passed. `aiq secret-scan`: 0 hits.
@@ -9,7 +22,7 @@
   gateway tests for pause/resume, escalation, per-agent accounting and atomic concurrent budget reservations.
 - Real runs: connector calls, sandbox isolation, no-key runtime (`docs/evidence/AI_RESEARCH_EVIDENCE.md`).
 
-## Previous run
+## Earlier run
 - Date: 2026-12-12 (Continuous Autonomous Research Loop), Python 3.13.18, PostgreSQL 16.15 (local), pytest 9.2.0
 - Command: `AIQ_TEST_DATABASE_URL=postgresql+psycopg://aiq:***@localhost:5432/aiq_test uv run pytest`
 - Result: **121 passed, 0 failed, 0 skipped** (about 46 s). `ruff check src tests`: all checks passed.
@@ -30,14 +43,14 @@
 | Correct transaction cost accounting | ✅ | `test_transaction_cost_accounting_is_exact` |
 | Look-ahead bias detection | ✅ | `test_leaky_strategies_are_detected[*]`, `test_library_strategies_are_causal[*]` |
 | Deterministic risk rejection | ✅ | `test_deterministic_rejections[*]`, `test_missing_data_fails_closed` |
-| Prevention of duplicate orders | ✅ risk layer | `test_duplicate_client_order_id_rejected` (exchange-side idempotency: Phase 4) |
-| Partial fill handling | ❌ | Phase 4 (execution service) |
+| Prevention of duplicate orders | 🧪 | `test_duplicate_client_order_id_rejected`, `test_duplicate_client_order_id_is_refused_by_venue`, `test_submit_is_idempotent_and_rounds_precision`, `test_lost_response_is_found_by_client_id_not_resent`, `test_rerunning_a_step_creates_no_duplicate_orders_and_restart_resumes` |
+| Partial fill handling | 🧪 | `test_partial_fills_continue_over_bars_until_filled`, `test_partial_fill_then_cancel_keeps_fills_and_releases_funds`, `test_partial_fills_in_engine_and_stale_remainders_cancelled` |
 | Restart recovery | ✅ | `test_restart_recovery_reclaims_expired_lease`, `test_crash_loop_ends_dead` |
-| Stale market data handling | ✅ | `test_deterministic_rejections[stale]` |
-| Exchange connectivity failure | ⚠️ | Data download has bounded retries. Execution-side test is Phase 4. |
+| Stale market data handling | ✅ | `test_deterministic_rejections[stale]`, `test_stale_data_means_no_trade`; real: 1h/4h archive data is stale → NO TRADE (`feed_check_real.json`) |
+| Exchange connectivity failure | 🧪 | `test_connectivity_loss_marks_unknown_engages_kill_switch_and_resolves`, `test_network_errors_are_retried_with_bounded_backoff`, `test_rate_limited_submit_waits_and_succeeds`, `test_feed_outage_is_no_trade_and_engine_recovers`, `test_archive_feed_verifies_checksums_and_fails_closed` |
 | LLM provider failure handling | ✅ | `test_transient_errors_retry_then_fallback_model`, `test_provider_outage_raises_unavailable_and_is_recorded`, `test_fatal_error_and_invalid_output_skip_to_next_model`, `test_deterministic_core_never_imports_llm_code[*]` |
 | API spending limit enforcement | ✅ | `test_daily_spending_cap_blocks_before_sending`, `test_monthly_spending_cap`, `test_per_agent_token_budget` |
-| Emergency trading suspension | ✅ | `test_kill_switch_modes` |
+| Emergency trading suspension | ✅ | `test_kill_switch_modes`, `test_kill_switch_is_durable_and_owner_only`, `test_kill_switch_flatten_and_cancel`, `test_reconciliation_mismatch_is_incident_and_halts` |
 | Prevention of unauthorized live activation | ✅ | `test_unauthorized_live_activation_is_blocked`, `test_live_mode_fails_closed` |
 | Resistance to malicious external instructions | ✅ (structural) | `tests/security/test_prompt_injection.py`: tag spoofing, extra action fields rejected, out-of-scope ideas rejected, dangerous tools ungrantable, audit of denials. LLM-side resistance with a real model is not yet measured. |
 | Tamper-evident experiment records | ✅ | `test_experiment_ledger_is_tamper_evident`, `test_postgres_append_only_triggers`, `test_concurrent_ledger_appends_never_fork_the_chain`, `test_postgres_concurrent_ledger_appends_never_fork` |

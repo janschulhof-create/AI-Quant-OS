@@ -182,6 +182,8 @@ def build_runtime(settings: Settings | None = None, provider: Provider | None = 
                   worker_id: str = "orchestrator-1", concurrency: int = 2, lease_seconds: int = 300,
                   fetcher=None, search=None, agents=None):
     settings = settings or Settings()
+    from ..execution import paper_runtime  # noqa: F401  (registers paper/execution tables before create_all)
+    from ..monitoring import paper_auditor  # noqa: F401
     sf = make_session_factory(settings.database_url)
     registry = Registry(sf)
     store = TaskStore(sf)
@@ -202,7 +204,35 @@ def build_runtime(settings: Settings | None = None, provider: Provider | None = 
             return HandlerResult({"status": "no active connectors"})
         return HandlerResult({p: str(v) for p, v in search.health_check().items()})
     handlers["connector_health"] = connector_health
+    paper: dict = {}
+
+    def _paper() -> dict:
+        if not paper:   # built lazily: the paper stack needs config/paper.yaml and never runs in live mode
+            paper.update(paper_runtime.build_paper(settings, sf, registry))
+        return paper
+
+    def paper_step(task: TaskRow) -> HandlerResult:
+        rep = _paper()["engine"].step()
+        return HandlerResult({"simulated": True, "kill_switch": rep["kill_switch"],
+                              "decisions": {k: v.get("action") for k, v in rep["decisions"].items()},
+                              "no_trade": rep["no_trade"], "reconciled": rep.get("reconciliation", {}).get("ok"),
+                              "equity": rep.get("snapshot", {}).get("equity")})
+
+    def paper_reconcile(task: TaskRow) -> HandlerResult:
+        p = _paper()
+        now = datetime.now(UTC)
+        p["service"].sync(now)
+        r = p["service"].reconcile(now, p["cfg"]["quote_asset"])
+        return HandlerResult({"ok": r.get("ok"), "diffs": r.get("diffs", [])})
+
+    def paper_audit(task: TaskRow) -> HandlerResult:
+        rep = _paper()["auditor"].audit()
+        return HandlerResult({"simulated": True, "account": rep.get("account"),
+                              "strategies": {k: {"action": v["action"],
+                                                 "forward": v["forward_validation"].get("status")}
+                                             for k, v in rep["strategies"].items()}})
+    handlers.update(paper_step=paper_step, paper_reconcile=paper_reconcile, paper_audit=paper_audit)
     schedules = [Schedule(**s) for s in load_yaml(settings.config_dir / "schedules" / "default.yaml")["schedules"]]
     return {"orchestrator": Orchestrator(store, handlers, worker_id, concurrency, lease_seconds),
             "scheduler": Scheduler(store, schedules), "store": store, "registry": registry, "llm": llm,
-            "tools": tools, "loop": loop, "ai": ai, "search": search}
+            "tools": tools, "loop": loop, "ai": ai, "search": search, "paper": _paper}

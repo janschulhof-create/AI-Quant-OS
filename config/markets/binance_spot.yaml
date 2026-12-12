@@ -1,0 +1,11 @@
+# Symbol trading rules used by the PAPER venue and the execution service's pre-trade precision checks.
+# Values mirror Binance spot filters (PRICE_FILTER tickSize, LOT_SIZE stepSize/minQty, NOTIONAL minNotional) as
+# published in Binance's exchangeInfo. They could NOT be re-verified from this environment (api.binance.com is
+# blocked by the network policy); re-check them against GET /api/v3/exchangeInfo before any non-paper use.
+venue: binance_spot
+quote_asset: USDT
+symbols:
+  BTCUSDT: {base_asset: BTC, tick_size: 0.01, step_size: 0.00001, min_qty: 0.00001, min_notional: 5.0}
+  ETHUSDT: {base_asset: ETH, tick_size: 0.01, step_size: 0.0001, min_qty: 0.0001, min_notional: 5.0}
+# Request-weight style limit applied by the paper venue (Binance: 1200 weight/min, 10 orders/s, 100k orders/24h).
+rate_limits: {orders_per_second: 10, orders_per_day: 100000}

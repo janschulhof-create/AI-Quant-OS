@@ -66,6 +66,13 @@ None of these projects is evidence of profitability.
   qualitative review but can never override a failed deterministic gate.
 - **ADR-007 LLM-independent trading plane.** Risk, execution and monitoring never call an LLM. If the provider is
   down, research pauses and trading continues within its mandate, or halts if safety can't be verified.
+- **ADR-010 Own paper execution engine instead of Freqtrade (Phase 4, supersedes the Freqtrade part of ADR-002).**
+  Freqtrade's dry-run needs live exchange API access (blocked by this deployment's network policy), brings its own
+  strategy model, sizing and persistence (a second source of truth next to the registry, risk engine and ledger) and
+  is GPL-3.0. Our paper stack reuses the same `Strategy`/grammar code, the same `RiskEngine` and the same cost model
+  as research, so paper results are directly comparable with backtests (parity replay in
+  `docs/evidence/paper/`). The venue sits behind an `ExchangeAdapter` protocol; a CCXT/testnet adapter can be
+  added later as a separate, owner-approved component. See `docs/PAPER_TRADING_GUIDE.md`.
 - **ADR-009 Durable workflows in PostgreSQL, no extra platform.** Tasks live in the same database as the registry.
   Leases with fencing tokens, `SKIP LOCKED` claims and idempotency keys give restart recovery and duplicate
   prevention without Redis, Celery or Temporal. Revisit only if throughput or multi-host scheduling requires it.

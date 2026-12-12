@@ -1,0 +1,35 @@
+{
+  "ts": "2026-12-12T20:31:32.155514+00:00",
+  "simulated": true,
+  "kill_switch": "NORMAL",
+  "enrollments": {
+    "enrolled": [],
+    "deactivated": []
+  },
+  "decisions": {},
+  "no_trade": {},
+  "sync": {
+    "ok": true,
+    "fills_added": 0,
+    "orders_updated": 0
+  },
+  "sync_after_match": {
+    "ok": true,
+    "fills_added": 0,
+    "orders_updated": 0
+  },
+  "snapshot": {
+    "ts": "2026-12-12T20:31:32.155514+00:00",
+    "equity": 100000.0,
+    "cash": 100000.0,
+    "positions": {},
+    "realized_pnl": 0.0,
+    "fees": 0.0
+  },
+  "reconciliation": {
+    "ok": true,
+    "diffs": [],
+    "positions": {},
+    "cash": 100000.0
+  }
+}

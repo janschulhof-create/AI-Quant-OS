@@ -204,6 +204,11 @@ def build_runtime(settings: Settings | None = None, provider: Provider | None = 
             return HandlerResult({"status": "no active connectors"})
         return HandlerResult({p: str(v) for p, v in search.health_check().items()})
     handlers["connector_health"] = connector_health
+
+    def ml_drift_check(task: TaskRow) -> HandlerResult:
+        from ..machine_learning.cli_ml import drift_check_all
+        return HandlerResult({"models": drift_check_all(settings, auto_rollback=True)})
+    handlers["ml_drift_check"] = ml_drift_check
     paper: dict = {}
 
     def _paper() -> dict:

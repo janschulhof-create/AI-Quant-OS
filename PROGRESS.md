@@ -27,6 +27,9 @@ _Last updated: 2026-12-12 (Phase 4 paper trading)_
       switch, portfolio tracker + allocator, forward-only paper engine, forward validation, paper performance auditor,
       scheduled tasks and CLI; 187 tests green; real-data parity replay and live daily-archive feed check
       (`docs/evidence/paper/PAPER_TRADING_EVIDENCE.md`)
+- [x] §9 ML baselines (logistic, RF, LightGBM, XGBoost, HMM) with purged CV, calibration, versioning, drift
+      monitoring and rollback; real study BTC/ETH 4h+1d → NO TRADE (0/20 eligible); 208 tests green
+      (`docs/ML_BASELINE_REPORT.md`)
 
 ## Outstanding
 - [ ] CI (GitHub Actions) running tests on every PR
@@ -36,6 +39,8 @@ _Last updated: 2026-12-12 (Phase 4 paper trading)_
 - [ ] A strategy that reaches PAPER_TRADING (none so far: every research run ended NO TRADE)
 - [ ] Fresher market data for 1h/4h paper trading (exchange API access needs owner approval of a network host)
 - [ ] Dashboard, reports, Telegram (Phase 5)
+- [ ] ML study v2: 1h timeframe, volatility-normalised features (pre-register before running); wire an eligible
+      model into the Critic / paper path (none eligible so far)
 - [ ] Deliverables still to write: DEPLOYMENT_GUIDE, CONNECTOR_REGISTRY,
       INTEGRATION_ARCHITECTURE (in their phases); OPERATIONS_RUNBOOK covers Phase 2 only
 

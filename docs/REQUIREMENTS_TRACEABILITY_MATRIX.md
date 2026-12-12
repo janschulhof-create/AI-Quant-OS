@@ -51,7 +51,7 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 | 6.6 Optimization (dev data only, plateaus, budgets, all trials recorded) | ✅ / 🧪 | `optimization/grid.py` (plateau, budget 64), ledgered trials; AI optimization agent 🧪 | `test_metrics_optimizer.py`, `test_ai_engine.py` |
 | 6.7 Independent Critic (REJECTED/NEEDS_REVIEW/APPROVED_FOR_PAPER; no edits; no live approval) | ✅ deterministic, 🧪 LLM | `validation/critic.py` gates; LLM critic can only veto | `test_splits_and_critic.py`, `test_ai_engine.py` |
 | 6.8 Market Intelligence (source + timestamp, point-in-time, LLM leakage caveat) | ❌ | Untrusted wrapper requires `published_at`; no news agent yet (Phase 3b) | — |
-| 6.9 Market Regime (interpretable first) | 🟡 | Causal SMA200 / volatility regimes in `memory.regime_sharpes` and grammar filters; HMM ❌ | `test_ai_engine.py` (regime in metrics) |
+| 6.9 Market Regime (interpretable first) | 🟡 | Causal SMA200 / volatility regimes in `memory.regime_sharpes` and grammar filters; HMM ✅ evaluated (`machine_learning/hmm.py`, causal forward filter, BIC-selected 2/3 states, real run: no edge over buy & hold, `ML_BASELINE_REPORT.md`); no runtime regime agent | `test_ai_engine.py`, `test_hmm_uses_filtered_not_smoothed_probabilities` |
 | 6.10 Portfolio Management | 🟡 | `portfolio/allocator.py` inverse-vol weights with position / correlation-group / gross caps; `portfolio/tracker.py` event-sourced book | `test_inverse_vol_weights_respect_position_group_and_gross_caps`; no strategy has reached paper yet, so no real allocation |
 | 6.11 Risk Guardian (deterministic hard limits) | 🧪 | `risk/engine.py`, kill switch | `test_risk_engine.py` |
 | 6.12 Execution Service (idempotent ids, reconciliation, partial fills, …) | 🧪 / ✅ replay | `execution/service.py`, `paper_venue.py` (SIMULATED venue): deterministic client ids, write-ahead, bounded retries, lookup after lost responses, rate limits, precision/min-notional, partial fills, cancels, stale remainders, reconciliation → kill switch | `tests/unit/test_paper_venue.py`, `tests/integration/test_paper_engine.py`; real-data parity replay 729 steps, reconciliation OK every step |
@@ -77,7 +77,16 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 ## §9 Machine learning
 | Req | Status | Evidence |
 |---|---|---|
-| Logistic regression, LightGBM, XGBoost, RF, HMM with purged temporal CV, calibration, versioning, drift, rollback | ❌ | `src/aiq/machine_learning/` empty. Next after paper trading per §9 ("only after simpler approaches") |
+| Logistic regression, LightGBM, XGBoost, RF, HMM evaluated | ✅ | `machine_learning/{models,hmm,pipeline}.py`; real study BTC/ETH 4h+1d, 100 configs, 20 validation looks → NO TRADE (`docs/ML_BASELINE_REPORT.md`, `docs/evidence/ml/`) | `test_ml_baselines.py` (17), `test_ml_study.py` (real data) |
+| Time-aware features, train-only preprocessing, label construction | ✅ | `features.py` (causal), scaler inside each pipeline, labels aligned to next-open execution, boundary-crossing labels dropped | `test_features_are_causal_prefix_invariant`, `test_preprocessing_is_fitted_on_training_rows_only`, `test_labels_*`, `test_dataset_drops_labels_crossing_the_split_boundary` |
+| Temporal CV with purging and embargo | ✅ | `cv.py` purged k-fold + purged walk-forward | `test_purged_kfold_*`, `test_purged_walk_forward_*` |
+| Hyperparameter search controls | ✅ | `config/ml.yaml` budget 8 configs/family, seeded; every config ledgered (`ml_cv`) | `test_search_budget_is_a_hard_cap_and_seeded`, `test_ml_study.py` |
+| Feature importance, calibration evaluation | ✅ | native + permutation importance; reliability table, ECE, Brier/log-loss vs base rate | `test_classification_and_calibration_metrics`; real values in the report |
+| Model versioning, reproducible training, rollback | ✅ | `registry.py` content-addressed versions, artifact hash check, hash-chained event log, rollback; identical versions on re-run | `test_model_registry_*`, `test_ml_study_is_ledgered_reproducible_and_never_auto_activates` |
+| Data drift monitoring | 🧪 | PSI vs stored training profile; scheduled `ml_drift_check` (daily) with automatic rollback for ACTIVE models; research drift validation vs dev measured on real data (PSI > 0.25, volatility features) | `test_drift_*`, `test_scheduled_drift_check_rolls_back_an_active_model_on_alert`; no model active, so no real operational drift run yet |
+| Promotion only with incremental value vs simpler baselines after costs | ✅ | `promotion_decision`: all hard gates + DSR (ML-config and validation-reuse contexts) + beat B&H, SMA-200, exposure-matched and simpler ML families by ≥ 0.2 Sharpe; `activate` refuses otherwise; nothing auto-activates | `test_ml_study.py`; real run: 0/20 eligible |
+| ML models in the strategy lifecycle / paper | ❌ | Not wired: an eligible model would go to the Critic path first; none eligible |
+| Deep learning / RL | ❌ (by design) | §9: only after the simpler approaches; they show no edge yet |
 
 ## §10 Validation standards
 | Req | Status | Evidence |
@@ -164,7 +173,7 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 ## §18 Autonomous operation
 | Req | Status | Evidence |
 |---|---|---|
-| Scheduled data updates, evaluation, discovery, backtesting, validation, health | ✅ / ⏳ | `config/schedules/default.yaml` (data_refresh, research_cycle watchdog, ai_research_cycle, connector_health, strategy_monitor, system_health) |
+| Scheduled data updates, evaluation, discovery, backtesting, validation, health | ✅ / ⏳ | `config/schedules/default.yaml` (data_refresh, research_cycle watchdog, ai_research_cycle, connector_health, strategy_monitor, system_health, ml_drift_check) |
 | Persistent state across restarts, bounded concurrency, recovery, safe shutdown | ✅ | Real kill -9 / Docker restart run; `test_restart_recovery_*`, `test_interrupted_ai_task_resumes_*` |
 | Daily/weekly/monthly reports | ❌ | Per-cycle reports only (`reports/cycles/`) |
 
@@ -215,7 +224,7 @@ See `docs/TEST_REPORT.md`:
 | Autonomous paper trading, promotion, reallocation, execution, suspension/retirement, staged capital | 🟡 | Paper: scheduled `paper_step`/`paper_reconcile`/`paper_audit`, auto-enrolment, reallocation, suspension 🧪. Promotion to live and staged capital ❌ (owner only, Phase 7) |
 | Never expand capital, limits, leverage or permissions without approval | ✅ | No code path can; config changes need owner (CLAUDE.md, tests) |
 | AI code never touches production infrastructure / bypasses pipeline | ✅ | Sandbox, no deployment tools for agents |
-| Rollback, emergency suspension, immutable audit logs | 🟡 | Kill switch + ledger ✅; rollback ❌ |
+| Rollback, emergency suspension, immutable audit logs | 🟡 | Kill switch + ledger ✅; ML model rollback ✅ (automatic on drift, `test_scheduled_drift_check_*`); strategy-version rollback ❌ |
 | Runs without Claude Code / browser | ✅ | Docker service, own credentials |
 
 ## §27 Connectors and integration

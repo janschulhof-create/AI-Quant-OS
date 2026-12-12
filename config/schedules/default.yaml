@@ -10,6 +10,9 @@ schedules:
   - {kind: ai_research_cycle, every_seconds: 10800, payload: {}}
   # Connector health check: one real call per literature provider; results in connector_health / source_calls.
   - {kind: connector_health, every_seconds: 21600, payload: {}}
+  # §9 ML: PSI drift check of ACTIVE ML models on bars after activation; automatic rollback on alert. No-op while no
+  # model is active (no model has passed the promotion gate so far).
+  - {kind: ml_drift_check, every_seconds: 86400, payload: {}}
   # alpha_discovery (LLM) is also enqueued by deterministic cycles' literature scans when LLM use is enabled.
 # Paper trading (SIMULATED venue, real market data from checksum-verified public archives). Forward-only, risk-gated.
 # Each step is idempotent (deterministic client order ids), so retries and restarts never duplicate orders.

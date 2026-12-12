@@ -95,3 +95,17 @@ def test_concurrent_ledger_appends_never_fork_the_chain(registry):
     [t.join() for t in ts]
     assert not errs
     assert registry.verify_ledger() == (True, 100)
+
+
+def test_clean_makes_datetimes_json_safe_and_keeps_canonical_hash():
+    # Regression (real run 2026-12-12): GitHub connector items carry datetime published_at; storing them in a JSON
+    # column raised "datetime is not JSON serializable" and killed the AI research cycle.
+    import json
+    from datetime import UTC, date, datetime
+
+    from aiq.registry.db import _clean, canonical
+    obj = {"published_at": datetime(2024, 5, 1, 12, 0, tzinfo=UTC), "d": date(2024, 5, 1), "x": [float("nan")]}
+    cleaned = _clean(obj)
+    json.dumps(cleaned)
+    assert cleaned["published_at"] == str(obj["published_at"]) and cleaned["x"] == [None]
+    assert canonical(obj) == json.dumps(cleaned, sort_keys=True, separators=(",", ":"))

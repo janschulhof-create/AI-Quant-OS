@@ -55,3 +55,15 @@ def _no_real_llm_or_network(request, monkeypatch):
         def offline(*a, **k):
             raise src.SourceError("network disabled in tests (mark with @pytest.mark.network)")
         monkeypatch.setattr(src, "_get", offline)
+
+
+_CREDENTIAL_VARS = ("ANTHROPIC_API_KEY", "AIQ_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY_FILE")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_credentials(request, monkeypatch):
+    """Hermetic tests: a real Anthropic key in the host environment (e.g. a cloud session that has
+    AIQ_ANTHROPIC_API_KEY) must not change test outcomes or cause billed calls. Only tests marked real_llm see it."""
+    if request.node.get_closest_marker("real_llm") is None:
+        for k in _CREDENTIAL_VARS:
+            monkeypatch.delenv(k, raising=False)

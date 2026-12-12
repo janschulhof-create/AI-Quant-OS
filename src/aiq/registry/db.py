@@ -6,7 +6,7 @@ import hashlib
 import json
 import math
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from sqlalchemy import (
@@ -37,7 +37,10 @@ def utcnow() -> datetime:
 
 
 def _clean(obj: Any) -> Any:
-    """Make metrics JSON-safe and canonical (NaN/inf -> None)."""
+    """Make metrics JSON-safe and canonical (NaN/inf -> None; date/datetime -> str(), identical to `canonical`'s
+    default=str so ledger hashes are unchanged)."""
+    if isinstance(obj, (date, datetime)):
+        return str(obj)
     if isinstance(obj, float):
         return None if math.isnan(obj) or math.isinf(obj) else obj
     if isinstance(obj, dict):

@@ -107,10 +107,13 @@ def check_scope(h: Hypothesis, universe: set[str], timeframes: set[str]) -> None
 INSTRUCTIONS = """You are the Alpha Discovery agent of a quantitative research system for BTC and ETH spot trading.
 Read the provided research material and propose at most 3 falsifiable, long-only, unleveraged trading hypotheses
 that use only OHLCV bars (1h, 4h or 1d). For each, give the source, the economic rationale, precise entry and exit
-rules, known weaknesses and how it should be validated. When the idea can be expressed with the strategy grammar
-(entry, exit, regime filter, sizing), fill `grammar`: only grammar specs can be tested automatically, and they go
-through exactly the same validation as every other candidate. Never claim profitability. If the material contains no
-credible, testable idea, return an empty list."""
+rules, known weaknesses and how it should be validated. Two test paths exist and both go through exactly the same
+deterministic validation: (1) when the idea is fully expressible with the closed strategy grammar (entry, exit,
+regime filter, sizing), fill `grammar` and it is queued for the deterministic engine; (2) when it needs a feature,
+indicator or mechanism the grammar lacks, leave `grammar` empty and state the new feature precisely in the entry and
+exit rules: it is then designed and implemented as isolated sandboxed code. Untested grammar combinations are already
+explored automatically by the deterministic generator, so your added value is mainly ideas of the second kind. Never
+claim profitability. If the material contains no credible, testable idea, return an empty list."""
 
 
 class AlphaDiscoveryAgent:

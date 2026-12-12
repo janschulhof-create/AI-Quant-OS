@@ -48,7 +48,10 @@ failure analysis. Choose at most 3 research directions for this run that are gen
 most likely to address the dominant failure causes. Each direction needs 1-3 short literature search queries
 (plain keywords, no boolean syntax). Do not propose anything memory marks REFUTED or CLOSED unless you state the new
 evidence that justifies it. If no direction is justified, return no directions and explain why in idle_reason:
-running meaningless experiments is worse than idling. Never claim profitability."""
+running meaningless experiments is worse than idling. Untested combinations of the existing grammar components are
+explored automatically by the deterministic generator, so prefer directions that need new features, indicators or
+mechanisms (kinds new_feature, new_family, new_exit, new_sizing) which are implemented as sandboxed code.
+Never claim profitability."""
 
 
 class ParamDef(BaseModel):

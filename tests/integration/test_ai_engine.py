@@ -231,3 +231,15 @@ def test_thresholds_and_risk_limits_unchanged():
     assert out.stdout.strip() == ""
     h = hashlib.sha256((REPO / "config" / "validation.yaml").read_bytes()).hexdigest()
     assert len(h) == 64
+
+
+def test_grammar_designs_do_not_consume_the_daily_code_budget(env):  # noqa: F811
+    # Regression (real run 2026-12-12): grammar designs counted against max_code_strategies_per_day.
+    clock = Clock()
+    rt = _rt(SimulatedProvider({}), clock)
+    with rt["store"].sf.begin() as s:
+        for i, approach in enumerate(["grammar", "grammar", "reject", "code"]):
+            s.add(AIStrategyRow(id=f"ai:1:{i}", run=1, hypothesis_id=f"h{i}", family="momentum", hypothesis={},
+                                design={"approach": approach}, status="X", created_at=clock(), updated_at=clock()))
+    assert rt["ai"].code_strategies_today(clock()) == 1
+    assert rt["ai"].code_strategies_today(clock() + timedelta(days=2)) == 0

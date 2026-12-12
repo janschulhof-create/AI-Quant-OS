@@ -1,0 +1,124 @@
+"""Portfolio tracking for the paper account, event-sourced from the execution service's fill ledger.
+
+Cash, positions, average cost, realised P&L and fees are recomputed from fills (never edited in place), so the
+portfolio can always be rebuilt and reconciled against the venue's balances."""
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import datetime
+
+from sqlalchemy import JSON, DateTime, Float, Integer, String, select
+from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
+
+from ..registry.db import Base
+from ..risk.engine import PortfolioState
+
+
+class ExecFillRow(Base):
+    """Client-side fill ledger (copied idempotently from the venue by fill_id)."""
+    __tablename__ = "exec_fills"
+    fill_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    account: Mapped[str] = mapped_column(String(64), index=True)
+    venue_seq: Mapped[int] = mapped_column(Integer)
+    client_order_id: Mapped[str] = mapped_column(String(36), index=True)
+    strategy_id: Mapped[str] = mapped_column(String(64), index=True)
+    symbol: Mapped[str] = mapped_column(String(20))
+    side: Mapped[str] = mapped_column(String(4))
+    qty: Mapped[float] = mapped_column(Float)
+    price: Mapped[float] = mapped_column(Float)
+    fee: Mapped[float] = mapped_column(Float)
+    decision_price: Mapped[float | None] = mapped_column(Float, nullable=True)   # close at decision time
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class PortfolioSnapshotRow(Base):
+    __tablename__ = "portfolio_snapshots"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    account: Mapped[str] = mapped_column(String(64), index=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    equity: Mapped[float] = mapped_column(Float)
+    cash: Mapped[float] = mapped_column(Float)
+    positions: Mapped[dict] = mapped_column(JSON)
+    prices: Mapped[dict] = mapped_column(JSON)
+    by_strategy: Mapped[dict] = mapped_column(JSON)
+
+
+class PortfolioTracker:
+    def __init__(self, sf: sessionmaker[Session], account: str, initial_cash: float):
+        self.sf, self.account, self.initial_cash = sf, account, initial_cash
+
+    def fills(self, strategy_id: str | None = None) -> list[ExecFillRow]:
+        with self.sf() as s:
+            q = select(ExecFillRow).where(ExecFillRow.account == self.account)
+            if strategy_id:
+                q = q.where(ExecFillRow.strategy_id == strategy_id)
+            return list(s.scalars(q.order_by(ExecFillRow.ts, ExecFillRow.venue_seq)))
+
+    def book(self) -> dict:
+        cash = self.initial_cash
+        pos: dict[str, float] = defaultdict(float)
+        cost: dict[str, float] = defaultdict(float)          # remaining cost basis per symbol
+        realized = fees = 0.0
+        strat_pos: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+        strat_cash: dict[str, float] = defaultdict(float)
+        for f in self.fills():
+            gross = f.qty * f.price
+            fees += f.fee
+            if f.side == "buy":
+                cash -= gross + f.fee
+                cost[f.symbol] += gross + f.fee
+                pos[f.symbol] += f.qty
+                strat_pos[f.strategy_id][f.symbol] += f.qty
+                strat_cash[f.strategy_id] -= gross + f.fee
+            else:
+                avg = cost[f.symbol] / pos[f.symbol] if pos[f.symbol] > 0 else 0.0
+                realized += gross - f.fee - avg * f.qty
+                cost[f.symbol] -= avg * f.qty
+                pos[f.symbol] -= f.qty
+                cash += gross - f.fee
+                strat_pos[f.strategy_id][f.symbol] -= f.qty
+                strat_cash[f.strategy_id] += gross - f.fee
+        positions = {k: v for k, v in pos.items() if abs(v) > 1e-12}
+        avg_cost = {k: cost[k] / v for k, v in positions.items() if v > 0}
+        return {"cash": cash, "positions": positions, "avg_cost": avg_cost, "realized_pnl": realized, "fees": fees,
+                "strategy_positions": {k: {s: q for s, q in v.items() if abs(q) > 1e-12} for k, v in strat_pos.items()},
+                "strategy_cash_flow": dict(strat_cash)}
+
+    def equity(self, prices: dict[str, float], book: dict | None = None) -> float:
+        b = book or self.book()
+        return b["cash"] + sum(q * prices[s] for s, q in b["positions"].items())
+
+    def state(self, prices: dict[str, float], now: datetime) -> PortfolioState:
+        """Risk-engine view. Fails closed (KeyError) if a held symbol has no price."""
+        b = self.book()
+        eq = self.equity(prices, b)
+        day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        with self.sf() as s:
+            first = s.scalar(select(PortfolioSnapshotRow).where(
+                PortfolioSnapshotRow.account == self.account, PortfolioSnapshotRow.ts >= day)
+                .order_by(PortfolioSnapshotRow.ts))
+            prev = s.scalar(select(PortfolioSnapshotRow).where(
+                PortfolioSnapshotRow.account == self.account, PortfolioSnapshotRow.ts < day)
+                .order_by(PortfolioSnapshotRow.ts.desc()))
+            peak = max([r.equity for r in s.scalars(select(PortfolioSnapshotRow).where(
+                PortfolioSnapshotRow.account == self.account))] + [self.initial_cash, eq])
+        day_start = prev.equity if prev is not None else (first.equity if first is not None else eq)
+        return PortfolioState(equity=eq, cash=b["cash"], positions=b["positions"], prices=prices,
+                              day_start_equity=day_start, peak_equity=peak)
+
+    def snapshot(self, now: datetime, prices: dict[str, float]) -> dict:
+        b = self.book()
+        eq = self.equity(prices, b)
+        by_strategy = {sid: {"cash_flow": b["strategy_cash_flow"].get(sid, 0.0),
+                             "value": sum(q * prices[s] for s, q in p.items())}
+                       for sid, p in b["strategy_positions"].items()}
+        with self.sf.begin() as s:
+            s.add(PortfolioSnapshotRow(account=self.account, ts=now, equity=eq, cash=b["cash"],
+                                       positions=b["positions"], prices=prices, by_strategy=by_strategy))
+        return {"ts": now.isoformat(), "equity": eq, "cash": b["cash"], "positions": b["positions"],
+                "realized_pnl": b["realized_pnl"], "fees": b["fees"]}
+
+    def equity_curve(self) -> list[tuple[datetime, float]]:
+        with self.sf() as s:
+            return [(r.ts, r.equity) for r in s.scalars(select(PortfolioSnapshotRow).where(
+                PortfolioSnapshotRow.account == self.account).order_by(PortfolioSnapshotRow.ts))]

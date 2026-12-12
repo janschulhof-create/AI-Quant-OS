@@ -1,0 +1,97 @@
+"""Paper Performance Auditor (deterministic). Watches every paper strategy and the paper account.
+
+Per strategy it measures realised implementation shortfall (fill vs decision close, against the cost assumption),
+paper P&L and drawdown on its allocated capital, and runs prospective forward validation of the frozen
+configuration. It may SUSPEND a strategy (lifecycle actor `performance_auditor`); it NEVER promotes anything to
+LIVE_CANDIDATE or live. A forward PASS only marks the strategy as eligible for an owner review."""
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import numpy as np
+import pandas as pd
+from sqlalchemy import select
+
+from ..backtesting.costs import CostModel
+from ..backtesting.metrics import max_drawdown
+from ..execution.paper_engine import PaperEnrollmentRow, PaperTradingEngine, _aware
+from ..market_data.live_feed import FeedUnavailable
+from ..portfolio.tracker import PortfolioSnapshotRow
+from ..registry.lifecycle import Actor, State
+from ..research.spec import ComposedStrategy, StrategySpec
+from ..validation.forward import forward_validate
+
+
+class PaperAuditor:
+    def __init__(self, engine: PaperTradingEngine, cfg: dict, costs: CostModel):
+        self.e, self.cfg, self.costs = engine, cfg, costs
+
+    def _shortfall_bps(self, sid: str) -> tuple[float | None, int]:
+        xs = []
+        for f in self.e.tracker.fills(sid):
+            o = self.e.svc.order(f.client_order_id)
+            if o is None or o.purpose != "rebalance" or not f.decision_price:
+                continue
+            sign = 1 if f.side == "buy" else -1
+            xs.append(sign * (f.price / f.decision_price - 1) * 1e4)
+        return (float(np.mean(xs)) if xs else None), len(xs)
+
+    def _strategy_pnl(self, sid: str) -> pd.Series:
+        with self.e.sf() as s:
+            rows = list(s.scalars(select(PortfolioSnapshotRow).where(PortfolioSnapshotRow.account == self.e.account)
+                                  .order_by(PortfolioSnapshotRow.ts)))
+        return pd.Series({r.ts: (r.by_strategy.get(sid, {}).get("cash_flow", 0.0)
+                                 + r.by_strategy.get(sid, {}).get("value", 0.0)) for r in rows}, dtype=float)
+
+    def audit(self, now: datetime | None = None) -> dict:
+        now = now or datetime.now(UTC)
+        a = self.cfg["auditor"]
+        assumed = self.costs.half_spread_bps + self.costs.slippage_bps
+        out: dict = {"ts": now.isoformat(), "simulated": True, "strategies": {}}
+        curve = self.e.tracker.equity_curve()
+        if curve:
+            eq = pd.Series([v for _, v in curve], index=[t for t, _ in curve])
+            out["account"] = {"equity": float(eq.iloc[-1]), "return": float(eq.iloc[-1] / self.e.tracker.initial_cash - 1),
+                              "max_drawdown": float(max_drawdown(eq)), "snapshots": len(eq),
+                              "since": str(eq.index[0])}
+        for r in self.e.enrollments():
+            res: dict = {"status": r.status, "config_hash": r.config_hash, "forward_start": str(r.forward_start)}
+            sf_bps, n = self._shortfall_bps(r.strategy_id)
+            res["shortfall"] = {"mean_bps": sf_bps, "fills": n, "assumed_bps": assumed}
+            pnl = self._strategy_pnl(r.strategy_id)
+            capital = max(r.weight, 1e-9) * self.e.tracker.initial_cash
+            dd_pct = float(((pnl.cummax() - pnl).max() / capital) * 100) if len(pnl) and r.weight > 0 else 0.0
+            res["paper_pnl"] = float(pnl.iloc[-1]) if len(pnl) else 0.0
+            res["paper_drawdown_pct_of_allocation"] = dd_pct
+            try:
+                df = self.e._bars(r.symbol, r.timeframe, now)
+                strat = ComposedStrategy(StrategySpec(**r.spec), **r.params)
+                res["forward_validation"] = forward_validate(
+                    strat, df, r.timeframe, pd.Timestamp(_aware(r.forward_start)),
+                    self.cfg["forward_validation"], self.costs, validation_max_drawdown=r.validation_max_drawdown)
+            except FeedUnavailable as exc:
+                res["forward_validation"] = {"status": "DATA_UNAVAILABLE", "reasons": [str(exc)]}
+            reasons = []
+            if r.status == "ACTIVE":
+                if sf_bps is not None and n >= a["min_fills_for_shortfall"] and \
+                        sf_bps > a["max_shortfall_multiple"] * assumed:
+                    reasons.append(f"implementation shortfall {sf_bps:.1f} bps > {a['max_shortfall_multiple']}x "
+                                   f"assumed {assumed} bps")
+                if dd_pct > a["suspend_drawdown_pct"]:
+                    reasons.append(f"paper drawdown {dd_pct:.1f}% of allocation > {a['suspend_drawdown_pct']}%")
+                if res["forward_validation"].get("status") == "FAIL":
+                    reasons.append("forward validation FAIL: " + "; ".join(res["forward_validation"]["reasons"]))
+            if reasons:
+                self.e.reg.transition(r.strategy_id, State.SUSPENDED, Actor.AUDITOR, "; ".join(reasons),
+                                      {"audit": {k: v for k, v in res.items() if k != "forward_validation"}})
+                with self.e.sf.begin() as s:
+                    row = s.get(PaperEnrollmentRow, r.strategy_id)
+                    row.status, row.status_reason = "SUSPENDED", "; ".join(reasons)
+                res["action"] = "SUSPENDED"
+                res["reasons"] = reasons
+            else:
+                res["action"] = "none"
+            res["eligible_for_owner_review"] = res["forward_validation"].get("status") == "PASS" and not reasons
+            out["strategies"][r.strategy_id] = res
+        self.e.svc.log_event(now, "paper_audit", report=out)
+        return out

@@ -1,0 +1,44 @@
+{
+  "BTCUSDT:1h": {
+    "last_bar_open": "2026-12-11 23:00:00+00:00",
+    "last_close": 46962.88,
+    "age_s": 73884,
+    "max_age_s": 5400,
+    "fresh_enough": false
+  },
+  "BTCUSDT:4h": {
+    "last_bar_open": "2026-12-11 20:00:00+00:00",
+    "last_close": 46962.88,
+    "age_s": 73884,
+    "max_age_s": 18000,
+    "fresh_enough": false
+  },
+  "BTCUSDT:1d": {
+    "last_bar_open": "2026-12-11 00:00:00+00:00",
+    "last_close": 46962.88,
+    "age_s": 73884,
+    "max_age_s": 108000,
+    "fresh_enough": true
+  },
+  "ETHUSDT:1h": {
+    "last_bar_open": "2026-12-11 23:00:00+00:00",
+    "last_close": 1449.66,
+    "age_s": 73884,
+    "max_age_s": 5400,
+    "fresh_enough": false
+  },
+  "ETHUSDT:4h": {
+    "last_bar_open": "2026-12-11 20:00:00+00:00",
+    "last_close": 1449.66,
+    "age_s": 73884,
+    "max_age_s": 18000,
+    "fresh_enough": false
+  },
+  "ETHUSDT:1d": {
+    "last_bar_open": "2026-12-11 00:00:00+00:00",
+    "last_close": 1449.66,
+    "age_s": 73884,
+    "max_age_s": 108000,
+    "fresh_enough": true
+  }
+}

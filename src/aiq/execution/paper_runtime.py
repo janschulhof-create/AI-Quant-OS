@@ -1,0 +1,60 @@
+"""Wiring for the paper trading stack. Fails closed: only the simulated venue and the paper environment exist."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from ..backtesting.costs import CostModel
+from ..config import Environment, Settings, load_yaml
+from ..market_data.live_feed import ArchiveBarFeed, BarFeed
+from ..portfolio.tracker import PortfolioTracker
+from ..registry.db import Registry
+from ..risk.engine import RiskEngine, RiskLimits
+from ..risk.persistence import PersistentKillSwitch
+from .models import load_markets
+from .paper_engine import PaperTradingEngine
+from .paper_venue import FaultPlan, PaperVenue
+from .service import ExecutionService
+
+
+def load_paper_config(config_dir: Path) -> dict:
+    cfg = load_yaml(config_dir / "paper.yaml")
+    if cfg.get("venue") != "simulated":
+        raise PermissionError("paper.yaml: only venue 'simulated' is supported; real venues need owner approval")
+    return cfg
+
+
+def load_risk_limits(config_dir: Path, version: int = 1) -> RiskLimits:
+    return RiskLimits(**load_yaml(config_dir / "risk" / f"limits.v{version}.yaml"))
+
+
+def build_paper(settings: Settings, sf, registry: Registry, *, feed: BarFeed | None = None,
+                faults: FaultPlan | None = None, sleeper=None, venue_clock=None, limiter=None) -> dict:
+    if settings.environment is Environment.LIVE or settings.live_trading_enabled:
+        raise PermissionError("paper trading stack refuses to run in the live environment")
+    cfg = load_paper_config(settings.config_dir)
+    rules, rl = load_markets(settings.config_dir / cfg["markets"])
+    fm = cfg["fill_model"]
+    venue = PaperVenue(sf, rules, account=cfg["account"], fee_bps=fm["fee_bps"], half_spread_bps=fm["half_spread_bps"],
+                       slippage_bps=fm["slippage_bps"], max_participation=fm["max_participation"],
+                       buy_lock_buffer=fm["buy_lock_buffer"],
+                       market_fill_grace_seconds=fm.get("market_fill_grace_seconds", 300),
+                       orders_per_second=rl.get("orders_per_second", 10),
+                       clock=venue_clock, faults=faults)
+    venue.fund(cfg["quote_asset"], float(cfg["initial_cash"]))
+    tracker = PortfolioTracker(sf, cfg["account"], float(cfg["initial_cash"]))
+    kill = PersistentKillSwitch(sf, scope=f"paper:{cfg['account']}")
+    risk = RiskEngine(load_risk_limits(settings.config_dir), kill_switch=kill, live_enabled=False)
+    ex = cfg["execution"]
+    kw = {"sleeper": sleeper} if sleeper else {}
+    svc = ExecutionService(sf, venue, risk, tracker, account=cfg["account"], environment="paper",
+                           max_submit_retries=ex["max_submit_retries"], backoff_seconds=ex["backoff_seconds"],
+                           client_orders_per_second=ex["client_orders_per_second"],
+                           max_consecutive_venue_failures=ex["max_consecutive_venue_failures"],
+                           qty_tolerance=ex["reconcile_qty_tolerance"], cash_tolerance=ex["reconcile_cash_tolerance"],
+                           limiter=limiter, **kw)
+    engine = PaperTradingEngine(sf, registry, svc, feed or ArchiveBarFeed(settings.data_dir), cfg)
+    from ..monitoring.paper_auditor import PaperAuditor
+    auditor = PaperAuditor(engine, cfg, CostModel(fee_bps=fm["fee_bps"], half_spread_bps=fm["half_spread_bps"],
+                                                  slippage_bps=fm["slippage_bps"]))
+    return {"cfg": cfg, "venue": venue, "tracker": tracker, "kill": kill, "risk": risk, "service": svc,
+            "engine": engine, "auditor": auditor}

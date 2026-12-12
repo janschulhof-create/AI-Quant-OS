@@ -247,7 +247,7 @@ class LLMGateway:
         if not self.p.enabled:
             status, reason = "PAUSED_DISABLED", "config/agents/llm.yaml enabled=false"
         elif not self.enabled and self.credential_source == "missing":
-            status, reason = "PAUSED_NO_CREDENTIAL", ("no Anthropic credential (ANTHROPIC_API_KEY, ANTHROPIC_API_KEY_FILE "
+            status, reason = "PAUSED_NO_CREDENTIAL", ("no Anthropic credential (ANTHROPIC_API_KEY, AIQ_ANTHROPIC_API_KEY, *_FILE "
                                                       "or .env); resumes automatically once one is provided")
         elif not self.enabled:
             status, reason = "PAUSED_DISABLED", "kill switch AIQ_LLM_ENABLED=false"

@@ -18,7 +18,10 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 
-SECRET_NAMES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENALEX_API_KEY", "SEMANTIC_SCHOLAR_API_KEY",
+# Alias for hosts that reserve or strip ANTHROPIC_API_KEY from child processes (e.g. Claude Code cloud
+# sessions, which run on their own Anthropic auth): set AIQ_ANTHROPIC_API_KEY there instead.
+ANTHROPIC_KEY_NAMES = ("ANTHROPIC_API_KEY", "AIQ_ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+SECRET_NAMES = ("ANTHROPIC_API_KEY", "AIQ_ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENALEX_API_KEY", "SEMANTIC_SCHOLAR_API_KEY",
                 "TELEGRAM_BOT_TOKEN", "EXCHANGE_API_KEY", "EXCHANGE_API_SECRET", "AIQ_POSTGRES_PASSWORD")
 # Patterns of well-known secret formats, used by the log filter and the repository secret scan.
 SECRET_PATTERNS = [
@@ -97,8 +100,12 @@ def get_credential(name: str, env: dict | None = None) -> Credential:
 
 
 def anthropic_credential(env: dict | None = None) -> Credential:
-    c = get_credential("ANTHROPIC_API_KEY", env)
-    return c if c.present else get_credential("ANTHROPIC_AUTH_TOKEN", env)
+    c = get_credential(ANTHROPIC_KEY_NAMES[0], env)
+    for name in ANTHROPIC_KEY_NAMES[1:]:
+        if c.present:
+            break
+        c = get_credential(name, env)
+    return c
 
 
 def known_secret_values(env: dict | None = None) -> list[str]:

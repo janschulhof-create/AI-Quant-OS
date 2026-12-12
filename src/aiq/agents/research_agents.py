@@ -83,8 +83,8 @@ class StrategyDesign(BaseModel):
     exit_logic: str = Field(max_length=1200)
     sizing_logic: str = Field(max_length=600)
     parameters: list[ParamDef] = Field(default_factory=list, max_length=4)
-    failure_modes: list[str] = Field(default_factory=list, max_length=6)
-    expected_time_in_market: str = Field(max_length=200)
+    failure_modes: list[str] = Field(default_factory=list, max_length=10, description="at most 10 items")
+    expected_time_in_market: str = Field(max_length=600, description="one short sentence")
     novelty_vs_memory: str = Field(max_length=800)
 
 

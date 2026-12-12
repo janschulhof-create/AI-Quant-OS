@@ -175,10 +175,10 @@ class ResearchAgents:
                                   task=f"<hypothesis>\n{hypothesis}\n</hypothesis>\n<research_memory>\n"
                                        f"{memory_context}\n</research_memory>\nProduce the strategy design.")
 
-    def develop(self, design: dict, previous_code: str = "", error: str = "") -> StrategyCode:
+    def develop(self, design: dict, previous_code: str = "", error: str = "", escalate: bool = False) -> StrategyCode:
         fix = (f"\n<previous_attempt>\n{previous_code}\n</previous_attempt>\n<error>\n{error}\n</error>"
                if error else "")
-        return self.llm.run_agent("strategy_developer", instructions=f"{DEVELOPER}\n\n{SANDBOX_CONTRACT}",
+        return self.llm.run_agent("strategy_developer", escalate=escalate, instructions=f"{DEVELOPER}\n\n{SANDBOX_CONTRACT}",
                                   schema=StrategyCode, use_cache=not error,
                                   task=f"<design>\n{design}\n</design>{fix}\nWrite the strategy code.")
 

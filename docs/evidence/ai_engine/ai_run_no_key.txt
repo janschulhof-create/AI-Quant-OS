@@ -1,0 +1,29 @@
+INFO:aiq.orchestrator:task c8086a28 kind=ai_research_cycle started (attempt 1)
+WARNING:aiq.llm:AI research PAUSED_DISABLED: kill switch AIQ_LLM_ENABLED=false or no API credential
+WARNING:aiq.ai_engine:AI run 1 PAUSED (PAUSED_DISABLED): kill switch AIQ_LLM_ENABLED=false or no API credential. Deterministic research continues; retried at next tick.
+INFO:aiq.orchestrator:task c8086a28 kind=ai_research_cycle -> SUCCEEDED 
+{
+  "ai_engine": {
+    "runs": [
+      {
+        "n": 1,
+        "status": "PAUSED",
+        "started": "2026-12-12 19:46:03.863313+00:00",
+        "summary": null,
+        "availability": "PAUSED_DISABLED"
+      }
+    ],
+    "strategies": []
+  },
+  "usage": [],
+  "availability": {
+    "status": "PAUSED_DISABLED",
+    "available": false,
+    "reason": "kill switch AIQ_LLM_ENABLED=false or no API credential",
+    "spent_today_usd": 0.0,
+    "spent_month_usd": 0.0,
+    "daily_cap_usd": 2.0,
+    "monthly_cap_usd": 30.0,
+    "credential_source": "missing"
+  }
+}

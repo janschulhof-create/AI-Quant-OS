@@ -1,0 +1,14 @@
+# source_calls (real HTTP calls recorded by MultiSourceSearch, dev database, 2026-12-12 UTC)
+2026-12-12T19:45:42 openalex ok None 1 498ms 'bitcoin momentum trading' 
+2026-12-12T19:45:43 crossref ok None 1 795ms 'bitcoin momentum trading' 
+2026-12-12T19:45:43 arxiv ok None 1 502ms 'bitcoin momentum trading' 
+2026-12-12T19:45:44 semantic_scholar error 429 0 434ms 'bitcoin momentum trading' HTTP 429: {"message": "Too Many Requests. Please wait and try again or apply for a key for
+2026-12-12T19:45:44 github ok None 1 602ms 'bitcoin momentum trading' 
+2026-12-12T19:45:45 crossref ok None 4 671ms 'cryptocurrency volatility timing' 
+
+# connector_health
+openalex OK calls 1 failures 0 last_ok 2026-12-12 19:45:42.254027+00:00
+arxiv OK calls 1 failures 0 last_ok 2026-12-12 19:45:43.576341+00:00
+semantic_scholar DEGRADED calls 1 failures 1 last_ok None
+github OK calls 1 failures 0 last_ok 2026-12-12 19:45:44.625591+00:00
+crossref OK calls 2 failures 0 last_ok 2026-12-12 19:45:45.305788+00:00

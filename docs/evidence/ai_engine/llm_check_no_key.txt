@@ -1,0 +1,21 @@
+{
+  "credential_source": "missing",
+  "enabled": false,
+  "availability": {
+    "status": "PAUSED_DISABLED",
+    "available": false,
+    "reason": "kill switch AIQ_LLM_ENABLED=false or no API credential",
+    "spent_today_usd": 0.0,
+    "spent_month_usd": 0.0,
+    "daily_cap_usd": 2.0,
+    "monthly_cap_usd": 30.0,
+    "credential_source": "missing"
+  },
+  "usage_all_time": [],
+  "usage_summary": {
+    "today_usd": 0.0,
+    "month_usd": 0.0,
+    "daily_cap_usd": 2.0,
+    "monthly_cap_usd": 30.0
+  }
+}

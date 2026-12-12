@@ -10,13 +10,14 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import threading
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Protocol, TypeVar
 
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import DateTime, Float, Integer, String, Text, func, select
+from sqlalchemy import DateTime, Float, Integer, String, Text, func, inspect, or_, select, text
 from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
 
 from ..registry.db import Base, utcnow
@@ -24,6 +25,8 @@ from .untrusted import UNTRUSTED_POLICY, UntrustedContent
 
 log = logging.getLogger("aiq.llm")
 T = TypeVar("T", bound=BaseModel)
+BUDGET_LOCK_ID = 727_002          # PostgreSQL advisory lock: budget reservations are atomic across processes
+_BUDGET_LOCK = threading.Lock()   # ... and across threads of one process
 
 
 # ------------------------------------------------------------------ errors
@@ -36,7 +39,12 @@ class TransientProviderError(LLMError):
 
 
 class FatalProviderError(LLMError):
-    """Not retryable on this model: auth, bad request, refusal."""
+    """Not retryable on this model: auth, bad request, refusal. `usage` carries billed tokens when the API
+    produced output that was unusable (refusal, truncated or invalid structured output)."""
+
+    def __init__(self, msg: str, usage: tuple[int, int, str, str] | None = None):
+        super().__init__(msg)
+        self.usage = usage  # (input_tokens, output_tokens, model, request_id)
 
 
 class AuthError(FatalProviderError):
@@ -62,8 +70,10 @@ class UsageRow(Base):
     ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     agent: Mapped[str] = mapped_column(String(64), index=True)
     model: Mapped[str] = mapped_column(String(64))
-    # status: ok | cached | transient_error | fatal_error | budget_refused
+    # status: reserved | ok | cached | transient_error | fatal_error | auth_error | unavailable | released |
+    #         budget_refused | probe_ok
     status: Mapped[str] = mapped_column(String(32))
+    request_id: Mapped[str | None] = mapped_column(String(160), nullable=True)  # "msg_... | req_..." from the API
     input_tokens: Mapped[int] = mapped_column(Integer, default=0)
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
@@ -96,6 +106,7 @@ class ProviderResponse:
     input_tokens: int
     output_tokens: int
     model: str
+    request_id: str = ""
 
 
 class Provider(Protocol):
@@ -147,11 +158,13 @@ class AnthropicProvider:
                 raise AuthError(f"HTTP {exc.status_code}: authentication/permission failed") from exc
             raise FatalProviderError(f"HTTP {exc.status_code}: {str(exc.message)[:300]}") from exc
         usage = resp.usage
+        rid = f"{getattr(resp, 'id', None) or '-'} | {getattr(resp, '_request_id', None) or '-'}"
+        billed = (usage.input_tokens, usage.output_tokens, resp.model, rid)
         if resp.stop_reason == "refusal":
-            raise FatalProviderError(f"refusal: {getattr(resp.stop_details, 'category', None)}")
+            raise FatalProviderError(f"refusal: {getattr(resp.stop_details, 'category', None)}", billed)
         if resp.stop_reason == "max_tokens" or resp.parsed_output is None:
-            raise FatalProviderError(f"no valid structured output (stop_reason={resp.stop_reason})")
-        return ProviderResponse(resp.parsed_output, usage.input_tokens, usage.output_tokens, resp.model)
+            raise FatalProviderError(f"no valid structured output (stop_reason={resp.stop_reason})", billed)
+        return ProviderResponse(resp.parsed_output, usage.input_tokens, usage.output_tokens, resp.model, rid)
 
 
 # ------------------------------------------------------------------ gateway
@@ -162,6 +175,7 @@ class LLMPolicy(BaseModel):
     tiers: dict[str, list[str]]
     agents: dict[str, dict] = {}          # agent -> {tier, effort, max_tokens}: model choice by task complexity
     min_remaining_usd: float = 0.05       # below this remaining daily/monthly budget, AI research pauses
+    reservation_ttl_seconds: int = 1800   # an unsettled reservation (crashed process) stops counting after this
     provider_cooldown_seconds: int = 900  # after the API was unreachable: wait, probe, then resume
     auth_cooldown_seconds: int = 3600
     pricing_usd_per_mtok: dict[str, dict[str, float]]
@@ -186,6 +200,7 @@ class LLMGateway:
         self.reload = None  # optional: () -> (provider, credential_source) | None
         Base.metadata.create_all(sf.kw["bind"], tables=[UsageRow.__table__, CacheRow.__table__,
                                                         LLMRuntimeEventRow.__table__])
+        _add_missing_columns(sf.kw["bind"], UsageRow.__table__)
 
     # ---- model choice by task complexity
     def agent_profile(self, agent: str) -> dict:
@@ -272,36 +287,66 @@ class LLMGateway:
             raise FatalProviderError(f"no pricing configured for {model} (fail closed)")
         return inp / 1e6 * pr["input"] + out / 1e6 * pr["output"]
 
-    def spent_usd(self, since: datetime) -> float:
-        with self.sf() as s:
-            return float(s.scalar(select(func.coalesce(func.sum(UsageRow.cost_usd), 0.0))
-                                  .where(UsageRow.ts >= since)) or 0.0)
+    def _counted(self):
+        """Settled rows always count; open reservations count until they expire (crashed process)."""
+        fresh = self.clock() - timedelta(seconds=self.p.reservation_ttl_seconds)
+        return or_(UsageRow.status != "reserved", UsageRow.ts >= fresh)
 
-    def agent_tokens(self, agent: str, since: datetime) -> int:
-        with self.sf() as s:
-            return int(s.scalar(select(func.coalesce(func.sum(UsageRow.input_tokens + UsageRow.output_tokens), 0))
-                                .where(UsageRow.ts >= since, UsageRow.agent == agent)) or 0)
+    def spent_usd(self, since: datetime, s: Session | None = None) -> float:
+        q = select(func.coalesce(func.sum(UsageRow.cost_usd), 0.0)).where(UsageRow.ts >= since, self._counted())
+        if s is not None:
+            return float(s.scalar(q) or 0.0)
+        with self.sf() as ss:
+            return float(ss.scalar(q) or 0.0)
+
+    def agent_tokens(self, agent: str, since: datetime, s: Session | None = None) -> int:
+        q = select(func.coalesce(func.sum(UsageRow.input_tokens + UsageRow.output_tokens), 0)).where(
+            UsageRow.ts >= since, UsageRow.agent == agent, self._counted())
+        if s is not None:
+            return int(s.scalar(q) or 0)
+        with self.sf() as ss:
+            return int(ss.scalar(q) or 0)
 
     def _record(self, **kw) -> None:
         with self.sf.begin() as s:
             s.add(UsageRow(ts=self.clock(), **kw))
 
-    def _check_budget(self, agent: str, model: str, est_in: int, max_out: int) -> None:
+    def _reserve(self, agent: str, model: str, est_in: int, max_out: int, h: str) -> int:
+        """Atomically check the caps against spent + open reservations and reserve the worst-case cost.
+        Serialised by a thread lock and a PostgreSQL advisory transaction lock, so concurrent calls (threads or
+        processes) can never together exceed a cap."""
         now = self.clock()
         day = now.replace(hour=0, minute=0, second=0, microsecond=0)
         month = day.replace(day=1)
         worst = self.cost(model, est_in, max_out)
         b = self.p.budgets
-        d, m = self.spent_usd(day), self.spent_usd(month)
-        if d + worst > b["daily_usd"]:
-            raise BudgetExceeded(f"daily cap {b['daily_usd']} USD: spent {d:.4f}, request worst case {worst:.4f}")
-        if m + worst > b["monthly_usd"]:
-            raise BudgetExceeded(f"monthly cap {b['monthly_usd']} USD: spent {m:.4f}, request worst case {worst:.4f}")
         per_agent = b.get("per_agent_daily_tokens", {})
         cap = per_agent.get(agent, per_agent.get("default", 0))
-        used = self.agent_tokens(agent, day)
-        if used + est_in + max_out > cap:
-            raise BudgetExceeded(f"agent {agent} daily token budget {cap}: used {used}")
+        with _BUDGET_LOCK, self.sf.begin() as s:
+            if s.bind.dialect.name == "postgresql":
+                s.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": BUDGET_LOCK_ID})
+            d, m = self.spent_usd(day, s), self.spent_usd(month, s)
+            if d + worst > b["daily_usd"]:
+                raise BudgetExceeded(f"daily cap {b['daily_usd']} USD: spent+reserved {d:.4f}, "
+                                     f"request worst case {worst:.4f}")
+            if m + worst > b["monthly_usd"]:
+                raise BudgetExceeded(f"monthly cap {b['monthly_usd']} USD: spent+reserved {m:.4f}, "
+                                     f"request worst case {worst:.4f}")
+            used = self.agent_tokens(agent, day, s)
+            if used + est_in + max_out > cap:
+                raise BudgetExceeded(f"agent {agent} daily token budget {cap}: used+reserved {used}")
+            row = UsageRow(ts=now, agent=agent, model=model, status="reserved", request_hash=h, cost_usd=worst,
+                           input_tokens=est_in, output_tokens=max_out, detail="worst-case reservation")
+            s.add(row)
+            s.flush()
+            return row.id
+
+    def _settle(self, rid: int, **fields) -> None:
+        """Replace a reservation by the actual outcome (tokens and cost as billed)."""
+        with self.sf.begin() as s:
+            row = s.get(UsageRow, rid)
+            for k, v in {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, **fields}.items():
+                setattr(row, k, v)
 
     # ---- main entry
     def run(self, *, agent: str, tier: str, instructions: str, task: str, schema: type[T],
@@ -324,39 +369,50 @@ class LLMGateway:
                 return hit
             est_in = estimate_tokens(system + user + schema_json)
             try:
-                self._check_budget(agent, model, est_in, max_tokens)
+                rid = self._reserve(agent, model, est_in, max_tokens, h)
             except BudgetExceeded as exc:
                 self._record(agent=agent, model=model, status="budget_refused", request_hash=h, detail=str(exc))
                 raise
-            for attempt in range(self.p.retries_per_model + 1):
-                t0 = time.monotonic()
-                try:
-                    resp = self.provider.complete(model=model, system=system, user=user, schema=schema,
-                                                  max_tokens=max_tokens, effort=effort)
-                    parsed = schema.model_validate(resp.parsed.model_dump())  # re-validate independently
-                except TransientProviderError as exc:
-                    self._record(agent=agent, model=model, status="transient_error", request_hash=h,
-                                 latency_ms=int((time.monotonic() - t0) * 1000), detail=str(exc)[:500])
-                    errors.append(f"{model}: {exc}")
-                    if attempt < self.p.retries_per_model:
-                        self.sleep(min(2 ** attempt, 30))
-                    continue
-                except AuthError as exc:
-                    self._record(agent=agent, model=model, status="auth_error", request_hash=h,
-                                 latency_ms=int((time.monotonic() - t0) * 1000), detail=str(exc)[:500])
-                    raise LLMUnavailable(f"{model}: {exc}") from exc
-                except (FatalProviderError, ValidationError) as exc:
-                    self._record(agent=agent, model=model, status="fatal_error", request_hash=h,
-                                 latency_ms=int((time.monotonic() - t0) * 1000), detail=str(exc)[:500])
-                    errors.append(f"{model}: {exc}")
-                    break  # try the next model
-                latency = int((time.monotonic() - t0) * 1000)
-                self._record(agent=agent, model=resp.model, status="ok", request_hash=h, latency_ms=latency,
-                             input_tokens=resp.input_tokens, output_tokens=resp.output_tokens,
-                             cost_usd=self.cost(model, resp.input_tokens, resp.output_tokens))
-                if use_cache:
-                    self._cache_put(h, model, parsed)
-                return parsed
+            settled = False
+            try:
+                for attempt in range(self.p.retries_per_model + 1):
+                    t0 = time.monotonic()
+                    try:
+                        resp = self.provider.complete(model=model, system=system, user=user, schema=schema,
+                                                      max_tokens=max_tokens, effort=effort)
+                        parsed = schema.model_validate(resp.parsed.model_dump())  # re-validate independently
+                    except TransientProviderError as exc:
+                        self._record(agent=agent, model=model, status="transient_error", request_hash=h,
+                                     latency_ms=int((time.monotonic() - t0) * 1000), detail=str(exc)[:500])
+                        errors.append(f"{model}: {exc}")
+                        if attempt < self.p.retries_per_model:
+                            self.sleep(min(2 ** attempt, 30))
+                        continue
+                    except AuthError as exc:
+                        self._settle(rid, status="auth_error", latency_ms=int((time.monotonic() - t0) * 1000),
+                                     detail=str(exc)[:500])
+                        settled = True
+                        raise LLMUnavailable(f"{model}: {exc}") from exc
+                    except (FatalProviderError, ValidationError) as exc:
+                        u = getattr(exc, "usage", None)
+                        self._settle(rid, status="fatal_error", latency_ms=int((time.monotonic() - t0) * 1000),
+                                     detail=str(exc)[:500], **({"input_tokens": u[0], "output_tokens": u[1],
+                                                                "cost_usd": self.cost(model, u[0], u[1]),
+                                                                "request_id": u[3][:160]} if u else {}))
+                        settled = True
+                        errors.append(f"{model}: {exc}")
+                        break  # try the next model
+                    self._settle(rid, status="ok", model=resp.model, latency_ms=int((time.monotonic() - t0) * 1000),
+                                 input_tokens=resp.input_tokens, output_tokens=resp.output_tokens,
+                                 cost_usd=self.cost(model, resp.input_tokens, resp.output_tokens),
+                                 request_id=(resp.request_id or None) and resp.request_id[:160], detail="")
+                    settled = True
+                    if use_cache:
+                        self._cache_put(h, model, parsed)
+                    return parsed
+            finally:
+                if not settled:  # transient failures only (not billed) or an unexpected crash: release it
+                    self._settle(rid, status="released", detail="reservation released: " + "; ".join(errors)[-400:])
         self._record(agent=agent, model=models[0], status="unavailable", request_hash="-",
                      detail="; ".join(errors)[:500])
         raise LLMUnavailable("; ".join(errors) or "no model available")
@@ -378,9 +434,12 @@ class LLMGateway:
         with self.sf.begin() as s:
             s.merge(CacheRow(request_hash=h, model=model, response_json=parsed.model_dump_json(), created_at=self.clock()))
 
-    def run_agent(self, agent: str, **kw):
-        """`run` with the agent's configured tier / effort / max_tokens (see config/agents/llm.yaml `agents`)."""
+    def run_agent(self, agent: str, escalate: bool = False, **kw):
+        """`run` with the agent's configured tier / effort / max_tokens (see config/agents/llm.yaml `agents`).
+        `escalate=True` switches to the agent's `escalation_tier` (e.g. after a failed attempt)."""
         prof = self.agent_profile(agent)
+        if escalate and prof.get("escalation_tier") in self.p.tiers:
+            kw.setdefault("tier", prof["escalation_tier"])
         kw.setdefault("tier", prof["tier"])
         kw.setdefault("effort", prof["effort"])
         kw.setdefault("max_tokens", int(prof["max_tokens"]))
@@ -407,3 +466,16 @@ class LLMGateway:
         day = now.replace(hour=0, minute=0, second=0, microsecond=0)
         return {"today_usd": self.spent_usd(day), "month_usd": self.spent_usd(day.replace(day=1)),
                 "daily_cap_usd": self.p.budgets["daily_usd"], "monthly_cap_usd": self.p.budgets["monthly_usd"]}
+
+
+def _add_missing_columns(engine, table) -> None:
+    """Tiny forward-only migration: add nullable columns introduced after a table was first created."""
+    try:
+        have = {c["name"] for c in inspect(engine).get_columns(table.name)}
+    except Exception:  # noqa: BLE001
+        return
+    for col in table.columns:
+        if col.name not in have and col.nullable:
+            ddl = f"ALTER TABLE {table.name} ADD COLUMN {col.name} {col.type.compile(engine.dialect)}"
+            with engine.begin() as conn:
+                conn.execute(text(ddl))

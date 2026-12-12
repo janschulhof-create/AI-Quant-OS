@@ -27,7 +27,7 @@ from datetime import UTC, datetime, timedelta
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import JSON, DateTime, Float, Integer, String, Text, select
+from sqlalchemy import JSON, DateTime, Float, Integer, String, Text, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -65,6 +65,7 @@ class AIEngineConfig(BaseModel):
     sandbox_memory_mb: int = Field(default=3072, ge=256)
     providers: list[str] = Field(default_factory=lambda: ["openalex", "crossref", "arxiv", "semantic_scholar",
                                                           "github"])
+    grammar_extension_min_pass: float = Field(default=0.5, ge=0.0, le=1.0)  # propose as a reusable component
 
 
 # ---------------------------------------------------------------------------------------------- persistence
@@ -108,6 +109,27 @@ class AIStrategyRow(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class GrammarExtensionRow(Base):
+    """Versioned, reviewed extension of the strategy space: a sandboxed signal component that passed the static
+    contract, isolation, look-ahead check and the shared validation with at least `grammar_extension_min_pass` of the
+    hard gates. PROPOSED automatically; ADOPTED or REJECTED only by the owner (ledgered). Adoption launches
+    generalisation runs of the component on every other symbol x timeframe (all counted as trials)."""
+    __tablename__ = "grammar_extensions"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)          # ext:<code hash 16>
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    ai_strategy_id: Mapped[str] = mapped_column(String(64))
+    family: Mapped[str] = mapped_column(String(32))
+    title: Mapped[str] = mapped_column(Text)
+    code: Mapped[str] = mapped_column(Text)
+    code_hash: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16))  # PROPOSED | ADOPTED | REJECTED
+    evidence: Mapped[dict] = mapped_column(JSON, default=dict)
+    proposed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decided_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+
+
 def _row_dict(r) -> dict:
     return {c.name: getattr(r, c.name) for c in r.__table__.columns}
 
@@ -136,7 +158,10 @@ class AIResearchEngine:
         Base.metadata.create_all(self.sf.kw["bind"])
         self.rcfg = load_yaml(settings.config_dir / "research.yaml")
         self.gates = load_yaml(settings.config_dir / "validation.yaml")
-        self.cfg = AIEngineConfig(**load_yaml(settings.config_dir / "research_loop.yaml").get("ai_engine", {}))
+        lcfg = load_yaml(settings.config_dir / "research_loop.yaml")
+        self.cfg = AIEngineConfig(**lcfg.get("ai_engine", {}))
+        self.symbols = lcfg.get("symbols") or self.rcfg["universe"]["symbols"]
+        self.timeframes = lcfg.get("timeframes") or self.rcfg["universe"]["timeframes"]
         self.memory = ResearchMemory(self.sf, clock)
 
     def handlers(self) -> dict:
@@ -357,7 +382,7 @@ class AIResearchEngine:
         # resume after an interruption: a stored passing attempt is not developed again
         done = bool(attempts) and not err
         while not done and len(attempts) < self.cfg.max_code_attempts:
-            out = self.agents.develop(row.design, code, err)
+            out = self.agents.develop(row.design, code, err, escalate=bool(attempts))
             code, err, iso = out.code.strip().removeprefix("```python").removesuffix("```").strip(), "", None
             try:
                 check_code(code)
@@ -472,7 +497,7 @@ class AIResearchEngine:
         arr = np.array(dev_sr)
         n_val, var_val = validation_selection_context(self.reg)
         jr = judge_and_record(self.reg, r, self.gates, len(arr), float(arr.var(ddof=1)) if len(arr) > 1 else 0.0,
-                              strategy_id=reg_id, rule=f"AI code {row.code_hash[:16]} | {h.get('entry_rule', '')}"[:900],
+                              strategy_id=reg_id, rule=f"AI code {row.code_hash[:16]} {d['symbol']} {d['timeframe']} | {h.get('entry_rule', '')}"[:900],
                               extra_contexts=[("validation_reuse", n_val, var_val)])
         if jr["verdict"] == "SKIPPED":
             self._set_strat(sid, status="FAILED", strategy_id=reg_id, metrics={"skipped": jr["reason"]})
@@ -503,12 +528,71 @@ class AIResearchEngine:
             self.memory.remember("observation", f"critic:{sid}:{i}", lesson[:200], lesson, priority=0.5)
         for i, idea in enumerate(critic.get("follow_up_ideas") or []):
             self.memory.remember("opportunity", f"critic_idea:{sid}:{i}", idea[:200], idea, priority=0.55, status="OPEN")
+        if status == "EVALUATED" and pf >= self.cfg.grammar_extension_min_pass and ":gen:" not in sid:
+            self._propose_extension(row, jr, pf, metrics)
         self._finish_run_if_done(row.run)
         log.info("AI strategy %s -> %s (OOS SR %.2f, DSR %.3f, failed %s, critic veto %s)", sid, jr["verdict"],
                  jr["oos_sharpe"], jr["dsr"], ",".join(jr["failed_hard"]) or "-", critic.get("veto"))
         return HandlerResult({"id": sid, "strategy_id": reg_id, "verdict": jr["verdict"], "status": status,
                               "oos_sharpe": jr["oos_sharpe"], "dsr": jr["dsr"],
                               "failed_hard": ",".join(jr["failed_hard"])})
+
+    # ---- grammar extensions ---------------------------------------------------------------------------
+    def _propose_extension(self, row: AIStrategyRow, jr: dict, pf: float, metrics: dict) -> None:
+        ext_id = f"ext:{row.code_hash[:16]}"
+        with self.sf.begin() as s:
+            if s.get(GrammarExtensionRow, ext_id) is not None:
+                return
+            prev = s.scalar(select(func.max(GrammarExtensionRow.version))) or 0
+            s.add(GrammarExtensionRow(
+                id=ext_id, version=prev + 1, ai_strategy_id=row.id, family=row.family,
+                title=row.hypothesis.get("title", row.id)[:500], code=row.code, code_hash=row.code_hash,
+                status="PROPOSED", proposed_at=self.clock(),
+                evidence=_clean({"verdict": jr["verdict"], "pass_fraction": pf, "failed_hard": jr["failed_hard"],
+                                 "oos_sharpe": jr["oos_sharpe"], "dsr": jr["dsr"], "lookahead_passed": True,
+                                 "static_contract": True, "isolation": row.isolation, "sources": row.sources})))
+        self.memory.remember("opportunity", ext_id, f"grammar extension proposed: {row.hypothesis.get('title', '')}",
+                             "awaiting owner review (aiq grammar adopt|reject)", priority=0.7, status="OPEN")
+        log.info("grammar extension %s proposed from %s (pass %.2f)", ext_id, row.id, pf)
+
+    def decide_extension(self, ext_id: str, adopt: bool, actor: str = "owner", note: str = "") -> dict:
+        """Owner decision. Adoption is ledgered and generalises the component to the whole universe."""
+        with self.sf.begin() as s:
+            ext = s.get(GrammarExtensionRow, ext_id)
+            if ext is None:
+                raise KeyError(ext_id)
+            if ext.status != "PROPOSED":
+                return {"id": ext_id, "status": ext.status, "note": "already decided"}
+            ext.status, ext.decided_at, ext.decided_by, ext.note = ("ADOPTED" if adopt else "REJECTED"), self.clock(), \
+                actor, note[:2000]
+            src_id, code_hash = ext.ai_strategy_id, ext.code_hash
+        self.reg.record_experiment(f"grammar:{ext_id}", code_hash[:16], "-", "development", "grammar_extension_decision",
+                                   {"extension": ext_id, "adopted": adopt, "actor": actor, "note": note[:500]})
+        queued = []
+        if adopt:
+            src = self._strat(src_id)
+            for sym in self.symbols:
+                for tf in self.timeframes:
+                    if (sym, tf) == (src.design["symbol"], src.design["timeframe"]):
+                        continue
+                    gid = f"{src_id}:gen:{sym}:{tf}"
+                    if self._strat(gid) is not None:
+                        continue
+                    with self.sf.begin() as s:
+                        s.add(AIStrategyRow(id=gid, run=src.run, hypothesis_id=src.hypothesis_id, family=src.family,
+                                            hypothesis=src.hypothesis, design={**src.design, "symbol": sym, "timeframe": tf},
+                                            status="CODE_READY", code=src.code, code_hash=src.code_hash,
+                                            attempts=[], isolation=src.isolation, sources=src.sources,
+                                            optimization={"note": f"generalisation of adopted {ext_id}"},
+                                            created_at=self.clock(), updated_at=self.clock()))
+                    self.store.enqueue("ai_evaluate", {"id": gid}, f"ai:{src.run}:evaluate:{gid}", max_attempts=2)
+                    queued.append(gid)
+        return {"id": ext_id, "status": "ADOPTED" if adopt else "REJECTED", "generalisation_runs": queued}
+
+    def extensions(self) -> list[dict]:
+        with self.sf() as s:
+            return [{k: v for k, v in _row_dict(r).items() if k != "code"}
+                    for r in s.scalars(select(GrammarExtensionRow).order_by(GrammarExtensionRow.version))]
 
     def _critic(self, row: AIStrategyRow, jr: dict, metrics: dict) -> dict:
         try:
@@ -547,4 +631,4 @@ class AIResearchEngine:
                     for r in s.scalars(select(AIRunRow).order_by(AIRunRow.n.desc()).limit(20))]
         strats = [{k: a[k] for k in ("id", "status", "verdict", "strategy_id", "family", "pass_fraction")}
                   for a in self.ai_strategies()]
-        return {"runs": runs, "strategies": strats}
+        return {"runs": runs, "strategies": strats, "grammar_extensions": self.extensions()}

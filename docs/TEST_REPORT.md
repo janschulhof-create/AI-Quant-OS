@@ -1,6 +1,14 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-12 (Full Autonomy Mode switch), Python 3.13, PostgreSQL 16, pytest 9.2.0
+- Command: `uv run pytest`. Result: **195 passed, 2 skipped** (opt-in real Claude API tests). Ruff: only the
+  pre-existing E501 in `agents/credentials.py`.
+- New: `tests/unit/test_autonomy_mode.py` (6 tests: repository default disabled, owner-only authorisation,
+  never-autonomous actions, gated promotion and staged capital, fail closed on mandate/limit edits, expiry,
+  revocation and kill switch, append-only log).
+
+## Run before that
 - Date: 2026-12-12 (Phase 4 paper trading), Python 3.13, SQLite, pytest 9.2.0
 - Command: `uv run pytest`. Result: **187 passed, 4 skipped** (2 PostgreSQL tests: `AIQ_TEST_DATABASE_URL` not set in
   this container; 2 opt-in real Claude API tests). `ruff check src tests scripts`: 1 pre-existing E501 in

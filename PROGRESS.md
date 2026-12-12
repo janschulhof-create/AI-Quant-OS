@@ -27,6 +27,8 @@ _Last updated: 2026-12-12 (Phase 4 paper trading)_
       switch, portfolio tracker + allocator, forward-only paper engine, forward validation, paper performance auditor,
       scheduled tasks and CLI; 187 tests green; real-data parity replay and live daily-archive feed check
       (`docs/evidence/paper/PAPER_TRADING_EVIDENCE.md`)
+- [x] §26 Full Autonomy Mode switch (disabled by default, owner-only, mandate-bound, fail closed); live promotion
+      stays impossible until Phase 7 (`docs/FULL_AUTONOMY_MODE.md`)
 
 ## Outstanding
 - [ ] CI (GitHub Actions) running tests on every PR

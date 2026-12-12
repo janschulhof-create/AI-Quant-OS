@@ -20,6 +20,11 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--timeframes", default=None)
     r.add_argument("--workers", type=int, default=4)
     sub.add_parser("verify-ledger", help="verify the tamper-evident experiment ledger")
+    au = sub.add_parser("autonomy", help="§26 Full Autonomy Mode: status / authorize (owner only) / revoke")
+    au.add_argument("action", choices=["status", "authorize", "revoke"])
+    au.add_argument("--days", type=int, default=None, help="authorisation validity (capped by the mandate)")
+    au.add_argument("--reason", default="")
+    au.add_argument("--i-am-the-owner", action="store_true", help="required to authorize")
     o = sub.add_parser("orchestrator", help="run the scheduler + durable task orchestrator until interrupted")
     o.add_argument("--concurrency", type=int, default=2)
     o.add_argument("--poll", type=float, default=5.0)
@@ -70,6 +75,32 @@ def main(argv: list[str] | None = None) -> int:
         for row in out["results"]:
             print(f"{row['strategy_id']:45s} {row['verdict']:20s} "
                   f"OOS SR={row.get('oos_sharpe', float('nan')):6.2f} fails={row.get('failed_hard', '')}")
+    elif a.cmd == "autonomy":
+        from .registry.db import make_session_factory
+        from .registry.lifecycle import Actor
+        from .risk.autonomy import AutonomyMode
+        from .risk.persistence import KillSwitchEventRow
+        sf = make_session_factory(s.database_url)
+
+        def ks_mode():
+            with sf() as ss:
+                last = ss.query(KillSwitchEventRow).order_by(KillSwitchEventRow.id.desc()).first()
+            return last.mode if last else "NORMAL"
+        am = AutonomyMode(sf, s.config_dir, kill_switch_mode=ks_mode)
+        if a.action == "authorize":
+            if not a.i_am_the_owner:
+                print("authorize requires --i-am-the-owner (only the owner may authorise Full Autonomy Mode)")
+                return 2
+            try:
+                out = am.authorize(Actor.OWNER, "owner", a.days, a.reason or "owner authorisation")
+            except PermissionError as exc:
+                print(f"refused: {exc}")
+                return 2
+        elif a.action == "revoke":
+            out = am.revoke("operator_cli", a.reason or "manual revoke")
+        else:
+            out = am.status_report()
+        print(json.dumps(out, indent=2, default=str))
     elif a.cmd == "verify-ledger":
         from .registry.db import Registry, make_session_factory
         ok, n = Registry(make_session_factory(s.database_url)).verify_ledger()

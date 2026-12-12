@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — Full Autonomy Mode switch (§26)
+- `risk/autonomy.py`, `config/autonomy.yaml` (disabled by default), `aiq autonomy status|authorize|revoke`:
+  owner-only, mandate- and risk-limits-bound, expiring, revocable authorisation in an append-only hash-chained log;
+  actions that raise capital, change limits, enable leverage/shorts or expand permissions are never autonomous.
+
 ## 0.5.0 — 2026-12-12 (Phase 4: paper trading)
 - Simulated venue (`execution/paper_venue.py`) matched on real closed bars: next-open market fills with spread and
   slippage, limit and protective stop orders (gaps fill through the stop), volume-capped partial fills, fees, symbol

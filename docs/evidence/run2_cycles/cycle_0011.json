@@ -1,0 +1,648 @@
+{
+  "n": 11,
+  "task_id": "d8df6944-9b01-445f-beff-d045ddab1938",
+  "status": "FINALIZED",
+  "started_at": "2026-12-12 19:05:09.651229+00:00",
+  "finished_at": "2026-12-12 19:05:15.392838+00:00",
+  "analysis": {
+    "n_verdicts": 100,
+    "n_rejected": 100,
+    "n_approved": 0,
+    "gate_failure_rate": {
+      "deflated_sharpe": 1.0,
+      "net_return_2x_costs": 0.35,
+      "oos_net_return": 0.25,
+      "oos_profit_factor": 0.39,
+      "oos_sharpe": 0.68,
+      "param_stability": 0.33,
+      "trade_concentration": 0.62,
+      "walk_forward": 0.17
+    },
+    "by_timeframe": {
+      "1d": {
+        "n": 40,
+        "deflated_sharpe": 1.0,
+        "net_return_2x_costs": 0.1,
+        "oos_net_return": 0.1,
+        "oos_profit_factor": 0.1,
+        "oos_sharpe": 0.6,
+        "param_stability": 0.25,
+        "trade_concentration": 0.875,
+        "walk_forward": 0.1
+      },
+      "1h": {
+        "n": 23,
+        "deflated_sharpe": 1.0,
+        "net_return_2x_costs": 0.739,
+        "oos_net_return": 0.522,
+        "oos_profit_factor": 0.87,
+        "oos_sharpe": 0.87,
+        "param_stability": 0.435,
+        "trade_concentration": 0.087,
+        "walk_forward": 0.435
+      },
+      "4h": {
+        "n": 37,
+        "deflated_sharpe": 1.0,
+        "net_return_2x_costs": 0.378,
+        "oos_net_return": 0.243,
+        "oos_profit_factor": 0.405,
+        "oos_sharpe": 0.649,
+        "param_stability": 0.351,
+        "trade_concentration": 0.676,
+        "walk_forward": 0.081
+      }
+    },
+    "dominant_causes": [
+      [
+        "deflated_sharpe",
+        1.0
+      ],
+      [
+        "oos_sharpe",
+        0.68
+      ],
+      [
+        "trade_concentration",
+        0.62
+      ]
+    ],
+    "lost_to_buy_and_hold_share": 0.97,
+    "near_misses": [
+      {
+        "strategy_id": "ma_trend:BTCUSDT:1h",
+        "pass_fraction": 0.8888888888888888,
+        "failed_hard": [
+          "deflated_sharpe"
+        ],
+        "oos_sharpe": 1.3183811026721386
+      },
+      {
+        "strategy_id": "ma_trend:ETHUSDT:1h",
+        "pass_fraction": 0.8888888888888888,
+        "failed_hard": [
+          "deflated_sharpe"
+        ],
+        "oos_sharpe": 1.0595010475498303
+      },
+      {
+        "strategy_id": "gen:92f2f90a1594bad7",
+        "pass_fraction": 0.8888888888888888,
+        "failed_hard": [
+          "deflated_sharpe"
+        ],
+        "oos_sharpe": 1.7206237484298876
+      },
+      {
+        "strategy_id": "gen:a3f9b562bb05ce64",
+        "pass_fraction": 0.8888888888888888,
+        "failed_hard": [
+          "deflated_sharpe"
+        ],
+        "oos_sharpe": 1.878361003890131
+      },
+      {
+        "strategy_id": "gen:4d4f97c2abe734ea",
+        "pass_fraction": 0.8888888888888888,
+        "failed_hard": [
+          "deflated_sharpe"
+        ],
+        "oos_sharpe": 1.363807222033778
+      }
+    ],
+    "component_scores": {
+      "entry:atr_breakout": {
+        "n": 7,
+        "mean_pass": 0.619
+      },
+      "entry:bollinger_low": {
+        "n": 8,
+        "mean_pass": 0.431
+      },
+      "entry:donchian_high": {
+        "n": 4,
+        "mean_pass": 0.583
+      },
+      "entry:ma_cross": {
+        "n": 6,
+        "mean_pass": 0.463
+      },
+      "entry:price_above_ma": {
+        "n": 6,
+        "mean_pass": 0.685
+      },
+      "entry:pullback_in_uptrend": {
+        "n": 6,
+        "mean_pass": 0.574
+      },
+      "entry:rsi_oversold": {
+        "n": 5,
+        "mean_pass": 0.356
+      },
+      "entry:tsmom": {
+        "n": 9,
+        "mean_pass": 0.741
+      },
+      "entry:vol_squeeze_breakout": {
+        "n": 7,
+        "mean_pass": 0.635
+      },
+      "exit:donchian_low": {
+        "n": 12,
+        "mean_pass": 0.574
+      },
+      "exit:ma_exit": {
+        "n": 4,
+        "mean_pass": 0.333
+      },
+      "exit:rsi_recovery": {
+        "n": 6,
+        "mean_pass": 0.481
+      },
+      "exit:signal_off": {
+        "n": 3,
+        "mean_pass": 0.704
+      },
+      "exit:time_stop": {
+        "n": 21,
+        "mean_pass": 0.593
+      },
+      "exit:trailing_atr": {
+        "n": 12,
+        "mean_pass": 0.639
+      },
+      "filter:low_vol": {
+        "n": 14,
+        "mean_pass": 0.54
+      },
+      "filter:none": {
+        "n": 10,
+        "mean_pass": 0.6
+      },
+      "filter:trend": {
+        "n": 17,
+        "mean_pass": 0.601
+      },
+      "filter:trend_and_low_vol": {
+        "n": 17,
+        "mean_pass": 0.562
+      },
+      "sizing:binary": {
+        "n": 32,
+        "mean_pass": 0.615
+      },
+      "sizing:vol_target": {
+        "n": 26,
+        "mean_pass": 0.526
+      },
+      "symbol:BTCUSDT": {
+        "n": 28,
+        "mean_pass": 0.647
+      },
+      "symbol:ETHUSDT": {
+        "n": 30,
+        "mean_pass": 0.507
+      },
+      "timeframe:1d": {
+        "n": 26,
+        "mean_pass": 0.658
+      },
+      "timeframe:1h": {
+        "n": 9,
+        "mean_pass": 0.395
+      },
+      "timeframe:4h": {
+        "n": 23,
+        "mean_pass": 0.551
+      }
+    },
+    "adjustments": [
+      {
+        "component": "timeframe:1h",
+        "factor": 0.5,
+        "reason": "cost-stress failures dominate on 1h (74%); prefer slower bars"
+      },
+      {
+        "component": "exit:trailing_atr",
+        "factor": 1.5,
+        "reason": "profits concentrated in few trades; try exits that bank or cut trades"
+      },
+      {
+        "component": "exit:time_stop",
+        "factor": 1.5,
+        "reason": "profits concentrated in few trades; try exits that bank or cut trades"
+      },
+      {
+        "component": "filter:trend",
+        "factor": 1.3,
+        "reason": "most strategies lose to buy & hold; add regime filters / volatility targeting"
+      },
+      {
+        "component": "filter:low_vol",
+        "factor": 1.3,
+        "reason": "most strategies lose to buy & hold; add regime filters / volatility targeting"
+      },
+      {
+        "component": "filter:trend_and_low_vol",
+        "factor": 1.3,
+        "reason": "most strategies lose to buy & hold; add regime filters / volatility targeting"
+      },
+      {
+        "component": "sizing:vol_target",
+        "factor": 1.3,
+        "reason": "most strategies lose to buy & hold; add regime filters / volatility targeting"
+      }
+    ]
+  },
+  "plan": {
+    "candidates": [
+      {
+        "strategy_id": "gen:c624ee857e94c5ee",
+        "origin": "generator",
+        "reason": "explore: uniform over untested structures",
+        "spec": {
+          "entry": "rsi_oversold",
+          "exit": "ma_exit",
+          "filter": "trend_and_low_vol",
+          "sizing": "vol_target",
+          "symbol": "ETHUSDT",
+          "timeframe": "4h"
+        }
+      },
+      {
+        "strategy_id": "gen:3665567bcc9c586a",
+        "origin": "generator",
+        "reason": "exploit: component weights exit:time_stop=0.88, filter:trend_and_low_vol=0.72",
+        "spec": {
+          "entry": "tsmom",
+          "exit": "time_stop",
+          "filter": "trend_and_low_vol",
+          "sizing": "vol_target",
+          "symbol": "BTCUSDT",
+          "timeframe": "4h"
+        }
+      },
+      {
+        "strategy_id": "gen:e0d519fc2d7d3b70",
+        "origin": "generator",
+        "reason": "explore: uniform over untested structures",
+        "spec": {
+          "entry": "ma_cross",
+          "exit": "trailing_atr",
+          "filter": "none",
+          "sizing": "binary",
+          "symbol": "BTCUSDT",
+          "timeframe": "1d"
+        }
+      },
+      {
+        "strategy_id": "gen:0d7f9624959a75b7",
+        "origin": "generator",
+        "reason": "exploit: component weights filter:trend_and_low_vol=0.72, entry:tsmom=0.70",
+        "spec": {
+          "entry": "tsmom",
+          "exit": "donchian_low",
+          "filter": "trend_and_low_vol",
+          "sizing": "vol_target",
+          "symbol": "ETHUSDT",
+          "timeframe": "1h"
+        }
+      },
+      {
+        "strategy_id": "gen:99d52c79206443d5",
+        "origin": "generator",
+        "reason": "exploit: component weights sizing:vol_target=0.68, timeframe:1d=0.65",
+        "spec": {
+          "entry": "atr_breakout",
+          "exit": "donchian_low",
+          "filter": "none",
+          "sizing": "vol_target",
+          "symbol": "BTCUSDT",
+          "timeframe": "1d"
+        }
+      },
+      {
+        "strategy_id": "gen:6dac278830cbce90",
+        "origin": "generator",
+        "reason": "exploit: component weights exit:time_stop=0.88, filter:trend_and_low_vol=0.72",
+        "spec": {
+          "entry": "price_above_ma",
+          "exit": "time_stop",
+          "filter": "trend_and_low_vol",
+          "sizing": "vol_target",
+          "symbol": "BTCUSDT",
+          "timeframe": "1h"
+        }
+      }
+    ],
+    "budget": {
+      "dev_trials_used": 1034,
+      "max_total_trials": 50000,
+      "cycles_last_24h": 11,
+      "max_cycles_per_day": 96,
+      "llm": {
+        "today_usd": 0.0,
+        "month_usd": 0.0,
+        "daily_cap_usd": 2.0,
+        "monthly_cap_usd": 30.0
+      }
+    }
+  },
+  "summary": {
+    "cycle": 11,
+    "status": "FINALIZED",
+    "candidates": 6,
+    "outcomes": {
+      "REJECTED": 6
+    },
+    "champion_events": [],
+    "paper_champions": {},
+    "system_output": "NO TRADE",
+    "cycle_failure_analysis": {
+      "gate_failure_rate": {
+        "deflated_sharpe": 1.0,
+        "net_return_2x_costs": 0.667,
+        "oos_net_return": 0.333,
+        "oos_profit_factor": 0.667,
+        "oos_sharpe": 0.667,
+        "param_stability": 0.5,
+        "trade_concentration": 0.5,
+        "walk_forward": 0.333
+      },
+      "dominant_causes": [
+        [
+          "deflated_sharpe",
+          1.0
+        ],
+        [
+          "net_return_2x_costs",
+          0.667
+        ],
+        [
+          "oos_profit_factor",
+          0.667
+        ]
+      ]
+    },
+    "holdout_accesses_total": 0,
+    "ledger_verified": true,
+    "results": [
+      {
+        "strategy_id": "gen:c624ee857e94c5ee",
+        "origin": "generator",
+        "status": "EVALUATED",
+        "verdict": "REJECTED",
+        "failed_hard": [
+          "oos_sharpe",
+          "oos_profit_factor",
+          "oos_net_return",
+          "net_return_2x_costs",
+          "deflated_sharpe",
+          "param_stability",
+          "trade_concentration"
+        ],
+        "pass_fraction": 0.2222222222222222,
+        "spec": {
+          "entry": "rsi_oversold",
+          "exit": "ma_exit",
+          "filter": "trend_and_low_vol",
+          "sizing": "vol_target",
+          "symbol": "ETHUSDT",
+          "timeframe": "4h"
+        },
+        "metrics": {
+          "oos_sharpe": -0.8188425990968737,
+          "oos_net_return": -0.0064893601405295875,
+          "oos_max_dd": -0.0064893601405295875,
+          "oos_pf": 0.0,
+          "oos_trades": 1,
+          "dsr": 3.140189071778546e-23,
+          "wf_sharpe": 0.0,
+          "param_stability": 0.125,
+          "cost_2x_net_return": -0.008431053668365052,
+          "bh_sharpe": 1.2067445575384061,
+          "config_hash": "b2909079d4d992fe",
+          "params": {
+            "e_n": 7,
+            "e_th": 25,
+            "x_n": 50,
+            "f_n": 200,
+            "f_q": 0.8,
+            "s_target": 0.4
+          },
+          "n_trials_context": 1058
+        }
+      },
+      {
+        "strategy_id": "gen:3665567bcc9c586a",
+        "origin": "generator",
+        "status": "EVALUATED",
+        "verdict": "REJECTED",
+        "failed_hard": [
+          "oos_sharpe",
+          "oos_profit_factor",
+          "net_return_2x_costs",
+          "deflated_sharpe",
+          "walk_forward"
+        ],
+        "pass_fraction": 0.4444444444444444,
+        "spec": {
+          "entry": "tsmom",
+          "exit": "time_stop",
+          "filter": "trend_and_low_vol",
+          "sizing": "vol_target",
+          "symbol": "BTCUSDT",
+          "timeframe": "4h"
+        },
+        "metrics": {
+          "oos_sharpe": 0.7554641587178967,
+          "oos_net_return": 0.4002841544478859,
+          "oos_max_dd": -0.2608540147174295,
+          "oos_pf": 1.1455612689376118,
+          "oos_trades": 173,
+          "dsr": 0.012573022239642566,
+          "wf_sharpe": -0.07338318901976246,
+          "param_stability": 1.0,
+          "cost_2x_net_return": -0.15474961941066867,
+          "bh_sharpe": 2.068684196680481,
+          "config_hash": "c9c31130f8aa4563",
+          "params": {
+            "e_n": 30,
+            "x_n": 10,
+            "f_n": 200,
+            "f_q": 0.8,
+            "s_target": 0.4
+          },
+          "n_trials_context": 1040
+        }
+      },
+      {
+        "strategy_id": "gen:e0d519fc2d7d3b70",
+        "origin": "generator",
+        "status": "EVALUATED",
+        "verdict": "REJECTED",
+        "failed_hard": [
+          "deflated_sharpe",
+          "trade_concentration"
+        ],
+        "pass_fraction": 0.7777777777777778,
+        "spec": {
+          "entry": "ma_cross",
+          "exit": "trailing_atr",
+          "filter": "none",
+          "sizing": "binary",
+          "symbol": "BTCUSDT",
+          "timeframe": "1d"
+        },
+        "metrics": {
+          "oos_sharpe": 1.211008854638461,
+          "oos_net_return": 1.3980026572174045,
+          "oos_max_dd": -0.3895070545343421,
+          "oos_pf": 2.5701152216051977,
+          "oos_trades": 13,
+          "dsr": 0.052476067713085196,
+          "wf_sharpe": 0.5960675666172333,
+          "param_stability": 1.0,
+          "cost_2x_net_return": 1.3028259810980138,
+          "bh_sharpe": 2.0126896085172965,
+          "config_hash": "30aac53bac547e68",
+          "params": {
+            "e_fast": 10,
+            "e_slow": 100,
+            "x_k": 3.0
+          },
+          "n_trials_context": 1046
+        }
+      },
+      {
+        "strategy_id": "gen:0d7f9624959a75b7",
+        "origin": "generator",
+        "status": "EVALUATED",
+        "verdict": "REJECTED",
+        "failed_hard": [
+          "oos_sharpe",
+          "oos_profit_factor",
+          "oos_net_return",
+          "net_return_2x_costs",
+          "deflated_sharpe",
+          "param_stability"
+        ],
+        "pass_fraction": 0.3333333333333333,
+        "spec": {
+          "entry": "tsmom",
+          "exit": "donchian_low",
+          "filter": "trend_and_low_vol",
+          "sizing": "vol_target",
+          "symbol": "ETHUSDT",
+          "timeframe": "1h"
+        },
+        "metrics": {
+          "oos_sharpe": -0.19977635740742924,
+          "oos_net_return": -0.18851484822933007,
+          "oos_max_dd": -0.3917854459090836,
+          "oos_pf": 0.9219661730884725,
+          "oos_trades": 218,
+          "dsr": 0.000178889155427998,
+          "wf_sharpe": 0.17389163445657335,
+          "param_stability": 0.5,
+          "cost_2x_net_return": -0.5922361464491733,
+          "bh_sharpe": 1.196427049190298,
+          "config_hash": "ec800df414b5acbe",
+          "params": {
+            "e_n": 120,
+            "x_n": 20,
+            "f_n": 200,
+            "f_q": 0.8,
+            "s_target": 0.4
+          },
+          "n_trials_context": 1074
+        }
+      },
+      {
+        "strategy_id": "gen:99d52c79206443d5",
+        "origin": "generator",
+        "status": "EVALUATED",
+        "verdict": "REJECTED",
+        "failed_hard": [
+          "deflated_sharpe",
+          "trade_concentration"
+        ],
+        "pass_fraction": 0.7777777777777778,
+        "spec": {
+          "entry": "atr_breakout",
+          "exit": "donchian_low",
+          "filter": "none",
+          "sizing": "vol_target",
+          "symbol": "BTCUSDT",
+          "timeframe": "1d"
+        },
+        "metrics": {
+          "oos_sharpe": 1.572060573241591,
+          "oos_net_return": 1.314862776615291,
+          "oos_max_dd": -0.19784231292834153,
+          "oos_pf": 3.351210084809508,
+          "oos_trades": 7,
+          "dsr": 0.12895304150855147,
+          "wf_sharpe": 1.5550041254257485,
+          "param_stability": 1.0,
+          "cost_2x_net_return": 1.2576321709518177,
+          "bh_sharpe": 2.0126896085172965,
+          "config_hash": "883b6ecfcba42e59",
+          "params": {
+            "e_n": 40,
+            "e_k": 2.5,
+            "x_n": 10,
+            "s_target": 0.4
+          },
+          "n_trials_context": 1068
+        }
+      },
+      {
+        "strategy_id": "gen:6dac278830cbce90",
+        "origin": "generator",
+        "status": "EVALUATED",
+        "verdict": "REJECTED",
+        "failed_hard": [
+          "oos_sharpe",
+          "oos_profit_factor",
+          "net_return_2x_costs",
+          "deflated_sharpe",
+          "param_stability",
+          "walk_forward"
+        ],
+        "pass_fraction": 0.3333333333333333,
+        "spec": {
+          "entry": "price_above_ma",
+          "exit": "time_stop",
+          "filter": "trend_and_low_vol",
+          "sizing": "vol_target",
+          "symbol": "BTCUSDT",
+          "timeframe": "1h"
+        },
+        "metrics": {
+          "oos_sharpe": 0.22557385454037246,
+          "oos_net_return": 0.049247799627366584,
+          "oos_max_dd": -0.3216761981754658,
+          "oos_pf": 1.0190709623706948,
+          "oos_trades": 297,
+          "dsr": 0.0011859770968197082,
+          "wf_sharpe": -0.9993581238352194,
+          "param_stability": 0.0,
+          "cost_2x_net_return": -0.5745051325458774,
+          "bh_sharpe": 2.0482429984844024,
+          "config_hash": "7f7cdfdc5adbfdd5",
+          "params": {
+            "e_n": 50,
+            "x_n": 30,
+            "f_n": 200,
+            "f_q": 0.8,
+            "s_target": 0.4
+          },
+          "n_trials_context": 1080
+        }
+      }
+    ],
+    "next_cycle_at": "2026-12-12T19:06:45.384869+00:00"
+  },
+  "next_cycle_at": "2026-12-12 19:06:45.384869+00:00"
+}

@@ -15,7 +15,7 @@ _Last updated: 2026-12-12 (Continuous Autonomous Research Loop)_
 - [x] GitHub repo created; Phase 0-1 on `main`
 - [x] Phase 2 agent framework: task store, orchestrator, scheduler, LLM gateway with 2/30 USD caps, tool gateway, Alpha Discovery; 102 tests green
 - [x] Continuous Autonomous Research Loop: strategy grammar, failure analysis, generator, cross-run DSR, budgets,
-      agent state, restart recovery, champion–challenger, monitor, literature scan; 118 tests green; real-data run
+      agent state, restart recovery, champion–challenger, monitor, literature scan, Docker service; 121 tests green; real-data run
       with kill -9/restart documented in `docs/evidence/AUTONOMY_EVIDENCE.md`
 
 ## Outstanding
@@ -29,6 +29,8 @@ _Last updated: 2026-12-12 (Continuous Autonomous Research Loop)_
       INTEGRATION_ARCHITECTURE (in their phases); OPERATIONS_RUNBOOK covers Phase 2 only
 
 ## Known issues / limitations
+- arXiv is blocked by the dev container's network policy; LLM discovery is off until a credential exists. The loop
+  currently explores the deterministic grammar only.
 - Validation window 2023–2024 is a single bull regime. No strategy beat buy-and-hold's Sharpe there.
 - No alembic migrations yet: the schema is created via SQLAlchemy metadata, and Postgres guards come from idempotent SQL.
 - Development container can't reach exchange APIs (proxy allowlist). Only the S3 archive origin is reachable.

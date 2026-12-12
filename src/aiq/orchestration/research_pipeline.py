@@ -173,8 +173,31 @@ def run_research(data_dir: Path, config_dir: Path, database_url: str, reports_di
     return out
 
 
+def validation_selection_context(reg: Registry) -> tuple[int, float]:
+    """Multiple-testing context of the VALIDATION split itself (audit 2026-12-12, STATISTICAL_INTEGRITY_AUDIT.md).
+
+    Every strategy whose out-of-sample result was looked at is one more selection on the same validation data, so
+    the validation split is no longer untouched evidence. Returns (number of distinct configurations evaluated on
+    validation, variance of their annualised OOS Sharpes). The raw count is used, not an effective N: correlation
+    between candidates can only reduce the effective number, so the raw count is the conservative choice."""
+    from sqlalchemy import select
+
+    from ..registry.db import ExperimentRow
+    seen: dict[str, float] = {}
+    with reg.sf() as s:
+        for sid, ch, payload in s.execute(select(ExperimentRow.strategy_id, ExperimentRow.config_hash,
+                                                 ExperimentRow.payload).where(ExperimentRow.kind == "oos_validation")):
+            p = json.loads(payload)
+            sr = (p.get("metrics") or {}).get("sharpe")
+            if sr is not None and np.isfinite(sr):
+                seen[f"{sid}|{ch}"] = float(sr)
+    vals = np.array(list(seen.values()))
+    return len(vals), float(vals.var(ddof=1)) if len(vals) > 1 else 0.0
+
+
 def judge_and_record(reg: Registry, r: dict, gates: dict, n_trials: int, trial_var_ann: float,
-                     strategy_id: str | None = None, rule: str | None = None) -> dict:
+                     strategy_id: str | None = None, rule: str | None = None,
+                     extra_contexts: list[tuple[str, int, float]] | None = None) -> dict:
     """Register (dedupe), ledger every trial, apply the Critic gates and move the lifecycle. Returns a summary row.
 
     `n_trials` / `trial_var_ann` describe the multiple-testing context the deflated Sharpe must account for."""
@@ -204,12 +227,19 @@ def judge_and_record(reg: Registry, r: dict, gates: dict, n_trials: int, trial_v
                        {"optimization": r["optimization"], "walk_forward": r["walk_forward"]}, vid)
     o = r["oos"]
     trial_var = trial_var_ann / BARS_PER_YEAR[j["timeframe"]]
-    r["deflated_sharpe"] = deflated_sharpe(o["sharpe_per_period"], o["bars"], o["skew"], o["kurtosis"],
-                                           n_trials, trial_var)
+    contexts = {"dev_trials": (n_trials, trial_var)}
+    for name, n_ctx, var_ann_ctx in extra_contexts or []:
+        # the strategy itself is one more look at validation
+        contexts[name] = (n_ctx + 1, var_ann_ctx / BARS_PER_YEAR[j["timeframe"]])
+    dsr_by = {k: deflated_sharpe(o["sharpe_per_period"], o["bars"], o["skew"], o["kurtosis"], n, v)
+              for k, (n, v) in contexts.items()}
+    binding = min(dsr_by, key=dsr_by.get)  # never weaker than the dev-trial context alone
+    r["deflated_sharpe"] = dsr_by[binding]
+    r["dsr_contexts"] = {k: {"n": contexts[k][0], "dsr": dsr_by[k]} for k in contexts} | {"binding": binding}
     r["n_trials_run"] = n_trials
     decision = evaluate_gates(r, gates)
     evidence = {k: r[k] for k in ("oos", "cost_stress", "benchmarks", "lookahead", "walk_forward",
-                                  "optimization", "deflated_sharpe", "n_trials_run", "dataset_id")}
+                                  "optimization", "deflated_sharpe", "dsr_contexts", "n_trials_run", "dataset_id")}
     evidence["decision"] = decision
     evidence["symbol"], evidence["timeframe"] = j["symbol"], j["timeframe"]
     reg.record_experiment(sid, r["config_hash"], r["dataset_id"], "validation", "critic_verdict", evidence)
@@ -225,7 +255,7 @@ def judge_and_record(reg: Registry, r: dict, gates: dict, n_trials: int, trial_v
             "oos_net_return": o["net_return"], "oos_max_dd": o["max_drawdown"],
             "oos_pf": o["profit_factor"], "oos_trades": o["n_trades"], "oos_exposure": o["exposure"],
             "cost_2x_net_return": r["cost_stress"]["2.0"]["net_return"],
-            "dsr": r["deflated_sharpe"], "wf_sharpe": r["walk_forward"]["sharpe"],
+            "dsr": r["deflated_sharpe"], "dsr_contexts": r["dsr_contexts"], "wf_sharpe": r["walk_forward"]["sharpe"],
             "param_stability": r["optimization"].get("neighbour_positive_share"),
             "bh_sharpe": r["benchmarks"]["bench_buy_and_hold"]["sharpe"],
             "bh_net_return": r["benchmarks"]["bench_buy_and_hold"]["net_return"],

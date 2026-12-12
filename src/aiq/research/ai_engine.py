@@ -1,0 +1,550 @@
+"""AI-driven, open-ended research engine (runs next to the deterministic grammar engine).
+
+Pipeline (each stage is persisted before the next one starts, so an interrupted task resumes where it stopped):
+
+  ai_research_cycle  1. availability check (credential, kill switch, budget, API health) -> PAUSED if not available
+                     2. research memory refresh + Research Orchestrator agent -> directions (or IDLE with reason)
+                     3. multi-source literature search (real connectors, provenance stored)
+                     4. Alpha Discovery agent -> hypotheses (scope-checked, registered via the tool gateway;
+                        grammar-expressible ones are queued for the deterministic engine)
+                     5. Quant Research agent -> strategy design per hypothesis (grammar | code | reject)
+  ai_develop         6. Strategy Development agent -> code; static contract check, isolated sandbox, look-ahead check;
+                        bounded retries with the error fed back
+                     7. Optimization agent: sees DEVELOPMENT results only; may refine the grid (all trials ledgered)
+  ai_evaluate        8. shared validation pipeline (evaluate_strategy + judge_and_record, same gates, cross-run DSR
+                        incl. validation-reuse context), behavioural de-duplication
+                     9. Independent Critic agent (can only add a veto) + research memory update
+
+Never touched: the holdout split (the sandbox only receives data up to the end of validation), validation
+thresholds, risk limits, live trading.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+from datetime import UTC, datetime, timedelta
+
+import numpy as np
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import JSON, DateTime, Float, Integer, String, Text, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Mapped, mapped_column
+
+from ..backtesting.costs import CostModel
+from ..backtesting.metrics import compute_metrics
+from ..config import Settings, load_yaml
+from ..market_data.models import BARS_PER_YEAR
+from ..market_data.store import load_dataset
+from ..orchestration.orchestrator import HandlerResult, PermanentError
+from ..orchestration.research_pipeline import _bt, evaluate_strategy, judge_and_record, validation_selection_context
+from ..orchestration.task_store import TaskRow, TaskStore
+from ..registry.db import Base, Registry, _clean, utcnow
+from ..registry.lifecycle import Actor, State
+from ..validation.lookahead import check_lookahead
+from ..validation.splits import ResearchSplits
+from .loop import CandidateRow, ResearchMaterialRow, _signature_dup, analyze_failures, read_verdicts
+from .memory import ResearchMemory, regime_sharpes
+from .sandbox import SandboxedStrategy, SandboxError, SandboxViolation, SandboxWorker, check_code, grid_combos
+
+log = logging.getLogger("aiq.ai_engine")
+AI_KINDS = ("ai_research_cycle", "ai_develop", "ai_evaluate")
+
+
+class AIEngineConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool = True
+    max_runs_per_day: int = Field(default=6, ge=1, le=48)
+    max_queries_per_run: int = Field(default=4, ge=1, le=10)
+    results_per_query: int = Field(default=4, ge=1, le=10)
+    max_material_items: int = Field(default=8, ge=1, le=20)
+    max_hypotheses_per_run: int = Field(default=2, ge=1, le=5)
+    max_code_strategies_per_day: int = Field(default=4, ge=1, le=20)
+    max_code_attempts: int = Field(default=3, ge=1, le=5)
+    sandbox_cpu_seconds: int = Field(default=600, ge=10)
+    sandbox_memory_mb: int = Field(default=3072, ge=256)
+    providers: list[str] = Field(default_factory=lambda: ["openalex", "crossref", "arxiv", "semantic_scholar",
+                                                          "github"])
+
+
+# ---------------------------------------------------------------------------------------------- persistence
+class AIRunRow(Base):
+    __tablename__ = "ai_research_runs"
+    n: Mapped[int] = mapped_column(Integer, primary_key=True)
+    task_id: Mapped[str] = mapped_column(String(36))
+    status: Mapped[str] = mapped_column(String(24))  # RUNNING | PAUSED | IDLE | DONE | FAILED
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    availability: Mapped[dict] = mapped_column(JSON, default=dict)
+    directions: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    sources: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    hypotheses: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    summary: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+class AIStrategyRow(Base):
+    __tablename__ = "ai_strategies"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    run: Mapped[int] = mapped_column(Integer, index=True)
+    hypothesis_id: Mapped[str] = mapped_column(String(64))
+    family: Mapped[str] = mapped_column(String(32))
+    hypothesis: Mapped[dict] = mapped_column(JSON)
+    design: Mapped[dict] = mapped_column(JSON)
+    # DESIGNED | CODE_READY | CODE_FAILED | EVALUATED | DUPLICATE_BEHAVIOUR | CRITIC_VETO | FAILED
+    status: Mapped[str] = mapped_column(String(24))
+    code: Mapped[str] = mapped_column(Text, default="")
+    code_hash: Mapped[str] = mapped_column(String(64), default="")
+    attempts: Mapped[list] = mapped_column(JSON, default=list)
+    isolation: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    optimization: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    strategy_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    verdict: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    pass_fraction: Mapped[float | None] = mapped_column(Float, nullable=True)
+    failed_hard: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    metrics: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    critic: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    sources: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+def _row_dict(r) -> dict:
+    return {c.name: getattr(r, c.name) for c in r.__table__.columns}
+
+
+def _params_literal(params: list[dict]) -> dict[str, list]:
+    out = {}
+    for p in params:
+        vals = [int(v) if float(v).is_integer() else float(v) for v in p["values"]]
+        out[p["name"]] = sorted(set(vals))
+    return out
+
+
+def with_params(code: str, params: dict[str, list]) -> str:
+    """Return code whose (last) PARAMS assignment is `params`. Later assignments win in both checker and runner."""
+    return code.rstrip() + f"\n\nPARAMS = {json.dumps(params)}  # refined by the optimization agent (dev split only)\n"
+
+
+# ---------------------------------------------------------------------------------------------- engine
+class AIResearchEngine:
+    def __init__(self, settings: Settings, registry: Registry, store: TaskStore, llm, tools, search=None,
+                 agents=None, clock=lambda: datetime.now(UTC)):
+        from ..agents.research_agents import ResearchAgents
+        self.settings, self.reg, self.store, self.sf = settings, registry, store, registry.sf
+        self.llm, self.tools, self.search, self.clock = llm, tools, search, clock
+        self.agents = agents or (ResearchAgents(llm) if llm is not None else None)
+        Base.metadata.create_all(self.sf.kw["bind"])
+        self.rcfg = load_yaml(settings.config_dir / "research.yaml")
+        self.gates = load_yaml(settings.config_dir / "validation.yaml")
+        self.cfg = AIEngineConfig(**load_yaml(settings.config_dir / "research_loop.yaml").get("ai_engine", {}))
+        self.memory = ResearchMemory(self.sf, clock)
+
+    def handlers(self) -> dict:
+        return {"ai_research_cycle": self.ai_research_cycle, "ai_develop": self.ai_develop,
+                "ai_evaluate": self.ai_evaluate}
+
+    # ---- helpers
+    def _run(self, n: int) -> AIRunRow | None:
+        with self.sf() as s:
+            return s.get(AIRunRow, n)
+
+    def _set_run(self, n: int, **fields) -> None:
+        with self.sf.begin() as s:
+            row = s.get(AIRunRow, n)
+            for k, v in fields.items():
+                setattr(row, k, _clean(v) if isinstance(v, (dict, list)) else v)
+
+    def _strat(self, sid: str) -> AIStrategyRow | None:
+        with self.sf() as s:
+            return s.get(AIStrategyRow, sid)
+
+    def _set_strat(self, sid: str, **fields) -> None:
+        with self.sf.begin() as s:
+            row = s.get(AIStrategyRow, sid)
+            for k, v in fields.items():
+                setattr(row, k, _clean(v) if isinstance(v, (dict, list)) else v)
+            row.updated_at = self.clock()
+
+    def ai_strategies(self, **where) -> list[dict]:
+        with self.sf() as s:
+            q = select(AIStrategyRow)
+            for k, v in where.items():
+                q = q.where(getattr(AIStrategyRow, k) == v)
+            return [_row_dict(r) for r in s.scalars(q)]
+
+    def refresh_memory(self) -> dict:
+        from .loop import COMPONENTS
+        from .spec import all_structures
+        with self.sf() as s:
+            cands = [_row_dict(r) for r in s.scalars(select(CandidateRow))]
+        tested = {f"{c}:{cand['spec'][c]}" for cand in cands for c in COMPONENTS}
+        universe = {f"{c}:{getattr(sp, c).value if hasattr(getattr(sp, c), 'value') else getattr(sp, c)}"
+                    for sp in all_structures(self.rcfg["universe"]["symbols"], self.rcfg["universe"]["timeframes"])
+                    for c in COMPONENTS}
+        verdicts = read_verdicts(self.sf)
+        analysis = analyze_failures(verdicts, cands)
+        counts = self.memory.curate(cands, verdicts, analysis, sorted(universe - tested), self.ai_strategies())
+        return {"analysis": analysis, "memory_counts": counts}
+
+    # ---- stage 1-5 ------------------------------------------------------------------------------------
+    def ai_research_cycle(self, task: TaskRow) -> HandlerResult:
+        now = self.clock()
+        if not self.cfg.enabled:
+            return HandlerResult({"action": "noop", "reason": "ai_engine.enabled=false"})
+        with self.sf() as s:
+            own = s.scalar(select(AIRunRow).where(AIRunRow.task_id == task.id))
+            last_n = s.scalar(select(AIRunRow.n).order_by(AIRunRow.n.desc()).limit(1)) or 0
+            running = s.scalar(select(AIRunRow).where(AIRunRow.status == "RUNNING"))
+            today = len(list(s.scalars(select(AIRunRow.n).where(
+                AIRunRow.started_at > now - timedelta(days=1), AIRunRow.status.in_(["DONE", "IDLE", "RUNNING"])))))
+        if own is None:
+            if running is not None and self.store.active(list(AI_KINDS), prefix=f"ai:{running.n}:"):
+                return HandlerResult({"action": "noop", "reason": f"AI run {running.n} still has work in progress"})
+            if running is not None:  # crashed before finishing and nothing is left in flight: close it visibly
+                self._set_run(running.n, status="FAILED", finished_at=now,
+                              summary={"reason": "interrupted; no task left in flight"})
+            if today >= self.cfg.max_runs_per_day:
+                return HandlerResult({"action": "noop", "reason": "daily AI run budget reached"})
+            avail = self.llm.availability() if self.llm is not None else {"available": False, "status": "NO_LLM",
+                                                                             "reason": "no gateway"}
+            n = last_n + 1
+            try:
+                with self.sf.begin() as s:
+                    s.add(AIRunRow(n=n, task_id=task.id, status="RUNNING" if avail["available"] else "PAUSED",
+                                   started_at=now, availability=_clean(avail),
+                                   finished_at=None if avail["available"] else now))
+            except IntegrityError:
+                return HandlerResult({"action": "noop", "reason": f"AI run {n} claimed by another task"})
+            if not avail["available"]:
+                log.warning("AI run %d PAUSED (%s): %s. Deterministic research continues; retried at next tick.",
+                            n, avail["status"], avail["reason"])
+                return HandlerResult({"action": "paused", "run": n, "status": avail["status"],
+                                      "reason": avail["reason"]})
+        else:
+            n = own.n
+            if own.status != "RUNNING":
+                return HandlerResult({"action": "noop", "reason": f"AI run {n} already {own.status}"})
+        run = self._run(n)
+
+        # 2. memory + directions
+        if run.directions is None:
+            mem = self.refresh_memory()
+            a = mem["analysis"]
+            brief = json.dumps({k: a[k] for k in ("n_verdicts", "n_rejected", "n_approved", "dominant_causes",
+                                                  "lost_to_buy_and_hold_share", "near_misses")}, default=str)
+            dirs = self.agents.orchestrate(self.memory.context(), brief)
+            self._set_run(n, directions=dirs.model_dump(mode="json"))
+            run = self._run(n)
+            for d in dirs.directions:
+                self.memory.remember("direction", hashlib.sha256(d.title.lower().encode()).hexdigest()[:16],
+                                     d.title, d.rationale, status="OPEN", priority=0.6,
+                                     evidence={"kind": d.kind.value, "queries": d.search_queries, "run": n})
+        directions = run.directions.get("directions", [])
+        if not directions:
+            self._set_run(n, status="IDLE", finished_at=self.clock(),
+                          summary={"reason": run.directions.get("idle_reason") or "no justified direction"})
+            log.info("AI run %d IDLE: %s", n, run.directions.get("idle_reason"))
+            return HandlerResult({"action": "idle", "run": n, "reason": run.directions.get("idle_reason", "")[:300]})
+
+        # 3. literature (real connectors)
+        if run.sources is None:
+            items, errors = [], []
+            queries = [q for d in directions for q in d["search_queries"]][: self.cfg.max_queries_per_run]
+            for qi, q in enumerate(queries):
+                if self.search is None:
+                    errors.append("no search connector configured")
+                    break
+                got, errs = self.search.search(q, n=self.cfg.results_per_query, rotate=n + qi)
+                items += got
+                errors += errs
+            seen, uniq = set(), []
+            for it in items:
+                if it["url"] not in seen:
+                    seen.add(it["url"])
+                    uniq.append(it)
+            self.memory.add_sources(uniq, n)
+            with self.sf.begin() as s:
+                for it in uniq:
+                    if s.get(ResearchMaterialRow, it["url"][:500]) is None:
+                        s.add(ResearchMaterialRow(url=it["url"][:500], source=it["provider"], query=it["query"][:300],
+                                                  title=it["title"], summary=it["summary"],
+                                                  published_at=it.get("published_at"), cycle=-n, status="SENT_TO_LLM"))
+            self._set_run(n, sources=[{k: it.get(k) for k in ("provider", "query", "url", "title", "retrieved_at",
+                                                              "published_at")} for it in uniq] +
+                          [{"error": e} for e in errors])
+            run = self._run(n)
+        material_items = [s for s in run.sources if "url" in s][: self.cfg.max_material_items]
+
+        # 4. hypotheses
+        if run.hypotheses is None:
+            from ..agents.alpha_discovery import AlphaDiscoveryAgent
+            from ..agents.untrusted import UntrustedContent
+            with self.sf() as s:
+                rows = {r.url: r for r in s.scalars(select(ResearchMaterialRow).where(
+                    ResearchMaterialRow.url.in_([m["url"][:500] for m in material_items])))}
+            material = [UntrustedContent(source=u, published_at=r.published_at, retrieved_at=r.retrieved_at,
+                                         text=f"{r.title}\n\n{r.summary}") for u, r in rows.items()]
+            if not material:
+                self._set_run(n, hypotheses={"submitted": [], "note": "no literature retrieved"})
+            else:
+                ctx = json.dumps(run.directions, default=str) + "\n" + self.memory.context(3000)
+                agent = AlphaDiscoveryAgent(self.llm, self.tools, set(self.rcfg["universe"]["symbols"]),
+                                            set(self.rcfg["universe"]["timeframes"]))
+                self._set_run(n, hypotheses=agent.run(material, context=ctx))
+            run = self._run(n)
+
+        # 5. designs (one per new hypothesis, bounded per run and per day)
+        made_today = len([a for a in self.ai_strategies() if (a["created_at"].replace(tzinfo=UTC)
+                          if a["created_at"].tzinfo is None else a["created_at"]) > now - timedelta(days=1)])
+        designs = []
+        for i, entry in enumerate((run.hypotheses or {}).get("hypotheses", [])[: self.cfg.max_hypotheses_per_run]):
+            res, h = entry["result"], entry["hypothesis"]
+            sid = f"ai:{n}:{i}"
+            if self._strat(sid) is not None:
+                designs.append({"id": sid, "note": "already designed"})
+                continue
+            if res.get("status") == "DUPLICATE":
+                designs.append({"id": sid, "skipped": "duplicate hypothesis"})
+                continue
+            if made_today >= self.cfg.max_code_strategies_per_day:
+                designs.append({"id": sid, "skipped": "daily AI strategy budget reached"})
+                continue
+            d = self.agents.design(h, self.memory.context(3000))
+            used = [m for m in material_items if m["url"] in (h.get("source_citation") or "")]
+            with self.sf.begin() as s:
+                s.add(AIStrategyRow(id=sid, run=n, hypothesis_id=res["strategy_id"], family=h["family"],
+                                    hypothesis=_clean(h), design=_clean(d.model_dump(mode="json")),
+                                    status="DESIGNED" if d.approach.value == "code" else d.approach.value.upper(),
+                                    sources=_clean(used), created_at=self.clock(), updated_at=self.clock()))
+            if d.approach.value == "code":
+                self.store.enqueue("ai_develop", {"id": sid}, f"ai:{n}:develop:{i}", parent=task, max_attempts=2)
+                made_today += 1
+            elif d.approach.value == "reject":
+                self.memory.remember("hypothesis", res["strategy_id"], h["title"], d.reject_reason, status="CLOSED",
+                                     provenance=used, evidence={"rejected_by": "quant_research"})
+            designs.append({"id": sid, "approach": d.approach.value})
+        summary = {"directions": len(directions), "sources": len(material_items),
+                   "source_errors": len([s for s in run.sources if "error" in s]),
+                   "hypotheses": len((run.hypotheses or {}).get("submitted", [])), "designs": designs}
+        self._set_run(n, summary=summary,
+                      status="DONE" if not any(d.get("approach") == "code" for d in designs) else "RUNNING",
+                      finished_at=self.clock() if not any(d.get("approach") == "code" for d in designs) else None)
+        log.info("AI run %d: %s", n, summary)
+        return HandlerResult({"action": "started", "run": n, "summary": json.dumps(summary, default=str)[:1500]})
+
+    # ---- stage 6-7 ------------------------------------------------------------------------------------
+    def _data(self, design: dict):
+        df, ds_id = load_dataset(self.settings.data_dir, design["symbol"], design["timeframe"])
+        splits = ResearchSplits(self.rcfg)
+        val_df, _ = splits.history_until(df, "validation")   # the sandbox never receives holdout bars
+        dev_df, dev_w = splits.history_until(df, "development")
+        return val_df, dev_df, dev_w, ds_id
+
+    def ai_develop(self, task: TaskRow) -> HandlerResult:
+        sid = task.payload["id"]
+        row = self._strat(sid)
+        if row is None:
+            raise PermanentError(f"unknown AI strategy {sid}")
+        if row.status != "DESIGNED":
+            return HandlerResult({"id": sid, "status": row.status, "note": "already done"})
+        avail = self.llm.availability()
+        if not avail["available"]:
+            from ..orchestration.orchestrator import Defer
+            raise Defer(1800, f"AI paused: {avail['reason']}")
+        val_df, dev_df, dev_w, ds_id = self._data(row.design)
+        attempts = list(row.attempts or [])
+        code, err = (attempts[-1]["code"], attempts[-1]["error"]) if attempts else ("", "")
+        # resume after an interruption: a stored passing attempt is not developed again
+        done = bool(attempts) and not err
+        while not done and len(attempts) < self.cfg.max_code_attempts:
+            out = self.agents.develop(row.design, code, err)
+            code, err, iso = out.code.strip().removeprefix("```python").removesuffix("```").strip(), "", None
+            try:
+                check_code(code)
+                w = SandboxWorker(code, val_df, cpu_seconds=self.cfg.sandbox_cpu_seconds,
+                                  memory_mb=self.cfg.sandbox_memory_mb)
+                try:
+                    iso = {**w.isolation, "net_probe": w.net_probe}
+                    s = SandboxedStrategy(w)
+                    e = s.target_exposure(dev_df).loc[dev_w.start:]
+                    tim = float((e > 0).mean())
+                    if tim < 0.01 or tim > 0.99:
+                        raise SandboxError(f"degenerate signal: time in market {tim:.1%} on development data")
+                    la = check_lookahead(s, dev_df)
+                    if not la["passed"]:
+                        raise SandboxError(f"look-ahead check failed: {la['violations'][:2]}")
+                finally:
+                    w.close()
+            except (SandboxViolation, SandboxError) as exc:
+                err = f"{type(exc).__name__}: {exc}"[:1500]
+            attempts.append({"attempt": len(attempts) + 1, "code": code, "error": err,
+                             "code_hash": hashlib.sha256(code.encode()).hexdigest()[:16], "isolation": iso,
+                             "causality_argument": out.causality_argument[:1500], "ts": self.clock().isoformat()})
+            self._set_strat(sid, attempts=attempts)
+            log.info("AI strategy %s attempt %d: %s", sid, len(attempts), err or "passed sandbox + look-ahead")
+            done = not err
+        if err:
+            self._set_strat(sid, status="CODE_FAILED")
+            self.memory.remember("failure", f"code:{sid}", f"AI code for {sid} failed {len(attempts)} attempts",
+                                 err, evidence={"attempts": len(attempts)}, status="OPEN")
+            return HandlerResult({"id": sid, "status": "CODE_FAILED", "error": err[:300]})
+
+        # 7. optimization on development data only (all these trials are ledgered -> count in the DSR)
+        grid = check_code(code)
+        costs, cash, ppy = CostModel(**self.rcfg["costs"]), self.rcfg["initial_cash"], BARS_PER_YEAR[row.design["timeframe"]]
+        w = SandboxWorker(code, val_df, cpu_seconds=self.cfg.sandbox_cpu_seconds, memory_mb=self.cfg.sandbox_memory_mb)
+        try:
+            table = []
+            for p in grid_combos(grid):
+                st = SandboxedStrategy(w, **p)
+                m = compute_metrics(_bt(dev_df, st, dev_w, costs, cash), ppy)
+                table.append({"params": p, "sharpe": round(m["sharpe"], 3), "net_return": round(m["net_return"], 3),
+                              "trades": m["n_trades"], "max_dd": round(m["max_drawdown"], 3)})
+                self.reg.record_experiment(f"aiopt:{sid}", st.config_hash(), ds_id, "development", "grid_dev",
+                                           {"kind": "grid_dev", "params": p, "status": "ok", "sharpe_ann": m["sharpe"],
+                                            "stage": "ai_optimization_probe"})
+        finally:
+            w.close()
+        prop = self.agents.optimize(grid, json.dumps(table))
+        opt = {"dev_table": table, "proposal": prop.model_dump(mode="json"), "applied": False}
+        if not prop.keep_original_grid and prop.parameters:
+            new = _params_literal([p.model_dump() for p in prop.parameters])
+            if set(new) == set(grid):
+                try:
+                    check_code(with_params(code, new))
+                    code = with_params(code, new)
+                    opt["applied"] = True
+                except SandboxViolation as exc:
+                    opt["rejected"] = str(exc)
+            else:
+                opt["rejected"] = "parameter names changed"
+        self._set_strat(sid, status="CODE_READY", code=code, code_hash=hashlib.sha256(code.encode()).hexdigest(),
+                        isolation=attempts[-1]["isolation"], optimization=opt)
+        self.store.enqueue("ai_evaluate", {"id": sid}, f"ai:{row.run}:evaluate:{sid}", parent=task, max_attempts=2)
+        return HandlerResult({"id": sid, "status": "CODE_READY", "attempts": len(attempts),
+                              "optimization_applied": opt["applied"]})
+
+    # ---- stage 8-9 ------------------------------------------------------------------------------------
+    def ai_evaluate(self, task: TaskRow) -> HandlerResult:
+        sid = task.payload["id"]
+        row = self._strat(sid)
+        if row is None:
+            raise PermanentError(f"unknown AI strategy {sid}")
+        if row.status != "CODE_READY":
+            return HandlerResult({"id": sid, "status": row.status, "note": "already done"})
+        d = row.design
+        val_df, dev_df, dev_w, ds_id = self._data(d)
+        reg_id = f"ai_{row.code_hash[:10]}:{d['symbol']}:{d['timeframe']}"
+        fp = hashlib.sha256(f"ai|{row.code_hash}|{d['symbol']}|{d['timeframe']}".encode()).hexdigest()
+        w = SandboxWorker(row.code, val_df, cpu_seconds=self.cfg.sandbox_cpu_seconds, memory_mb=self.cfg.sandbox_memory_mb)
+        try:
+            sig = SandboxedStrategy(w).target_exposure(dev_df).loc[dev_w.start:].resample("7D").mean().round(4).tolist()
+            with self.sf() as s:
+                others = [(c.strategy_id, c.signature) for c in s.scalars(select(CandidateRow).where(
+                    CandidateRow.status == "EVALUATED")) if c.signature]
+            dup = _signature_dup(sig, others, 0.95)
+            spec_view = {"entry": f"ai:{row.family}", "exit": "ai", "filter": "ai", "sizing": "ai",
+                         "symbol": d["symbol"], "timeframe": d["timeframe"], "ai_id": sid, "code_hash": row.code_hash}
+            if dup is not None:
+                self.reg.record_experiment(reg_id, "novelty", ds_id, "development", "novelty_reject",
+                                           {"ai_id": sid, "duplicate_of": dup[0], "corr": dup[1]})
+                self._set_strat(sid, status="DUPLICATE_BEHAVIOUR", strategy_id=reg_id,
+                                metrics={"duplicate_of": dup[0], "corr": round(dup[1], 4)})
+                self._candidate(fp, reg_id, row, spec_view, "DUPLICATE_BEHAVIOUR", sig=sig)
+                return HandlerResult({"id": sid, "status": "DUPLICATE_BEHAVIOUR", "duplicate_of": dup[0]})
+            h = row.hypothesis
+            meta = {"family": f"ai:{row.family}", "source": f"AI engine run {row.run}: {h.get('source_citation', '')}"[:500],
+                    "rationale": h.get("economic_rationale", "")[:2000],
+                    "weaknesses": (h.get("known_weaknesses") or []) + ["AI-generated code; selected among many trials"],
+                    "code_hash": row.code_hash[:16]}
+            r = evaluate_strategy(lambda **p: SandboxedStrategy(w, **p), check_code(row.code),
+                                  {"strategy": reg_id.split(":")[0], "symbol": d["symbol"], "timeframe": d["timeframe"]},
+                                  str(self.settings.data_dir), self.rcfg, meta)
+            # regime breakdown of the selected configuration on DEVELOPMENT data (causal labels)
+            st = SandboxedStrategy(w, **r["selected_params"])
+            costs, cash, ppy = CostModel(**self.rcfg["costs"]), self.rcfg["initial_cash"], BARS_PER_YEAR[d["timeframe"]]
+            dev_ret = _bt(dev_df, st, dev_w, costs, cash).returns
+            regime = regime_sharpes(dev_df["close"].loc[dev_ret.index], dev_ret, ppy)
+        finally:
+            w.close()
+        from .loop import ResearchLoop  # noqa: F401  (tables)
+        dev_sr = self._dev_trial_sharpes() + r["dev_trial_sharpes_ann"]
+        arr = np.array(dev_sr)
+        n_val, var_val = validation_selection_context(self.reg)
+        jr = judge_and_record(self.reg, r, self.gates, len(arr), float(arr.var(ddof=1)) if len(arr) > 1 else 0.0,
+                              strategy_id=reg_id, rule=f"AI code {row.code_hash[:16]} | {h.get('entry_rule', '')}"[:900],
+                              extra_contexts=[("validation_reuse", n_val, var_val)])
+        if jr["verdict"] == "SKIPPED":
+            self._set_strat(sid, status="FAILED", strategy_id=reg_id, metrics={"skipped": jr["reason"]})
+            return HandlerResult({"id": sid, "status": "SKIPPED", "reason": jr["reason"]})
+        hg = jr["hard_gates"]
+        pf = sum(map(bool, hg.values())) / len(hg)
+        keep = ("oos_sharpe", "oos_net_return", "oos_max_dd", "oos_pf", "oos_trades", "dsr", "dsr_contexts",
+                "wf_sharpe", "param_stability", "cost_2x_net_return", "bh_sharpe", "config_hash", "params")
+        metrics = {**{k: jr.get(k) for k in keep}, "regime": regime, "n_trials_context": len(arr)}
+        critic = self._critic(row, jr, metrics)
+        status = "EVALUATED"
+        if critic.get("veto"):
+            status = "CRITIC_VETO"
+            if self.reg.get(reg_id).state == State.VALIDATED.value:
+                self.reg.transition(reg_id, State.REJECTED, Actor.CRITIC, f"critic veto: {critic.get('veto_reason')}"[:500])
+        self.reg.record_experiment(reg_id, jr["config_hash"], ds_id, "validation", "ai_critic_review",
+                                   {"ai_id": sid, "review": critic})
+        self._set_strat(sid, status=status, strategy_id=reg_id, verdict=jr["verdict"], pass_fraction=pf,
+                        failed_hard=jr["failed_hard"], metrics=metrics, critic=critic)
+        self._candidate(fp, reg_id, row, spec_view, "EVALUATED", sig=sig, verdict=jr["verdict"], pf=pf,
+                        failed=jr["failed_hard"], metrics=metrics)
+        self.memory.remember("hypothesis", row.hypothesis_id, h.get("title", sid),
+                             f"AI strategy {sid} ({reg_id}): verdict {jr['verdict']}; failed {jr['failed_hard']}",
+                             status="REFUTED" if jr["verdict"] == "REJECTED" or critic.get("veto") else "SUPPORTED",
+                             provenance=row.sources, evidence={"oos_sharpe": jr["oos_sharpe"], "dsr": jr["dsr"],
+                                                               "pass_fraction": pf, "regime": regime})
+        for i, lesson in enumerate(critic.get("lessons_for_memory") or []):
+            self.memory.remember("observation", f"critic:{sid}:{i}", lesson[:200], lesson, priority=0.5)
+        for i, idea in enumerate(critic.get("follow_up_ideas") or []):
+            self.memory.remember("opportunity", f"critic_idea:{sid}:{i}", idea[:200], idea, priority=0.55, status="OPEN")
+        self._finish_run_if_done(row.run)
+        log.info("AI strategy %s -> %s (OOS SR %.2f, DSR %.3f, failed %s, critic veto %s)", sid, jr["verdict"],
+                 jr["oos_sharpe"], jr["dsr"], ",".join(jr["failed_hard"]) or "-", critic.get("veto"))
+        return HandlerResult({"id": sid, "strategy_id": reg_id, "verdict": jr["verdict"], "status": status,
+                              "oos_sharpe": jr["oos_sharpe"], "dsr": jr["dsr"],
+                              "failed_hard": ",".join(jr["failed_hard"])})
+
+    def _critic(self, row: AIStrategyRow, jr: dict, metrics: dict) -> dict:
+        try:
+            if not self.llm.availability(probe=False)["available"]:
+                return {"status": "skipped", "reason": "AI paused; deterministic verdict stands"}
+            rv = self.agents.critique(row.hypothesis, row.code, {"verdict": jr["verdict"], "failed_hard": jr["failed_hard"],
+                                                                 **{k: v for k, v in metrics.items() if k != "dsr_contexts"}})
+            return {"status": "ok", **rv.model_dump(mode="json")}
+        except Exception as exc:  # noqa: BLE001 - the Critic LLM is advisory; failure never upgrades a verdict
+            return {"status": "error", "reason": f"{type(exc).__name__}: {str(exc)[:300]}"}
+
+    def _dev_trial_sharpes(self) -> list[float]:
+        from ..registry.db import ExperimentRow
+        with self.sf() as s:
+            rows = s.scalars(select(ExperimentRow.payload).where(ExperimentRow.kind == "grid_dev"))
+            return [p["sharpe_ann"] for p in map(json.loads, rows) if p.get("status") == "ok" and "sharpe_ann" in p]
+
+    def _candidate(self, fp, reg_id, row, spec_view, status, *, sig=None, verdict=None, pf=None, failed=None,
+                   metrics=None) -> None:
+        with self.sf.begin() as s:
+            if s.get(CandidateRow, fp) is None:
+                s.add(CandidateRow(fingerprint=fp, strategy_id=reg_id, cycle=None, origin="ai",
+                                   reason=f"AI run {row.run}: {row.hypothesis.get('title', '')}"[:2000],
+                                   spec=_clean(spec_view), status=status, verdict=verdict, pass_fraction=pf,
+                                   failed_hard=_clean(failed), metrics=_clean(metrics), signature=_clean(sig)))
+
+    def _finish_run_if_done(self, n: int) -> None:
+        left = [a for a in self.ai_strategies(run=n) if a["status"] in ("DESIGNED", "CODE_READY")]
+        if not left and self._run(n) and self._run(n).status == "RUNNING":
+            self._set_run(n, status="DONE", finished_at=self.clock())
+
+    def status(self) -> dict:
+        with self.sf() as s:
+            runs = [{"n": r.n, "status": r.status, "started": r.started_at, "summary": r.summary,
+                     "availability": (r.availability or {}).get("status")}
+                    for r in s.scalars(select(AIRunRow).order_by(AIRunRow.n.desc()).limit(20))]
+        strats = [{k: a[k] for k in ("id", "status", "verdict", "strategy_id", "family", "pass_fraction")}
+                  for a in self.ai_strategies()]
+        return {"runs": runs, "strategies": strats}

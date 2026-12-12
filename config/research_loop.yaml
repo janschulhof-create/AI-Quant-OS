@@ -14,3 +14,17 @@ holdout_min_sharpe: 0.0              # one-time, ledgered holdout confirmation b
 evaluation_max_attempts: 2
 seed: 7
 literature: {enabled: true, max_queries: 2, max_results: 5}
+# AI engine v1 (open-ended research with runtime LLM agents). Runs next to the deterministic engine and shares its
+# registry, validation pipeline, lifecycle and research memory. Paid LLM spend is capped in config/agents/llm.yaml.
+ai_engine:
+  enabled: true
+  max_runs_per_day: 6               # AI research runs (each: directions -> literature -> hypotheses -> designs)
+  max_queries_per_run: 4
+  results_per_query: 4
+  max_material_items: 8
+  max_hypotheses_per_run: 2
+  max_code_strategies_per_day: 4    # sandboxed strategies developed + validated per day (multiple-testing budget)
+  max_code_attempts: 3              # bounded developer retries with the error fed back
+  sandbox_cpu_seconds: 600
+  sandbox_memory_mb: 3072
+  providers: [openalex, crossref, arxiv, semantic_scholar, github]

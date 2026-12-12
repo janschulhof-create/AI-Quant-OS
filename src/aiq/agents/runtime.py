@@ -63,12 +63,40 @@ def build_tool_gateway(config_dir: Path, sf, registry: Registry) -> ToolGateway:
     return gw
 
 
-def build_llm_gateway(config_dir: Path, sf, provider: Provider | None = None) -> LLMGateway:
+def kill_switch_on(env=None) -> bool:
+    """AIQ_LLM_ENABLED is an emergency OFF switch: unset or `true` = allowed, `false`/`0`/`no`/`off` = off."""
+    env = os.environ if env is None else env
+    return env.get("AIQ_LLM_ENABLED", "true").strip().lower() not in ("false", "0", "no", "off")
+
+
+def build_llm_gateway(config_dir: Path, sf, provider: Provider | None = None, env=None) -> LLMGateway:
+    """AI agents activate automatically when: llm.yaml `enabled: true` AND the kill switch is not off AND an
+    Anthropic credential exists (env var, *_FILE secret, or gitignored .env). Otherwise they stay paused and the
+    deterministic engine runs alone."""
+    from .credentials import anthropic_credential
     policy = LLMPolicy(**load_yaml(config_dir / "agents" / "llm.yaml"))
-    runtime_enabled = os.environ.get("AIQ_LLM_ENABLED", "false").lower() == "true"
-    if provider is None:
-        provider = AnthropicProvider(policy.request_timeout_seconds) if (policy.enabled and runtime_enabled) else _NoProvider()
-    return LLMGateway(policy, provider, sf, runtime_enabled=runtime_enabled)
+    cred = anthropic_credential(env)
+    if provider is not None:  # injected (tests / simulations): credential not required
+        return LLMGateway(policy, provider, sf, runtime_enabled=kill_switch_on(env), credential_source="injected")
+    runtime_enabled = kill_switch_on(env) and cred.present
+    if policy.enabled and runtime_enabled:
+        provider = AnthropicProvider(policy.request_timeout_seconds, credential=cred)
+    else:
+        provider = _NoProvider()
+    src = f"{cred.source} (fingerprint {cred.fingerprint})" if cred.present else "missing"
+    g = LLMGateway(policy, provider, sf, runtime_enabled=runtime_enabled, credential_source=src)
+    if env is None and not cred.present and kill_switch_on():
+        def reload():
+            from ..config import REPO_ROOT
+            from .credentials import load_dotenv
+            load_dotenv(REPO_ROOT / ".env")
+            c = anthropic_credential()
+            if not c.present:
+                return None
+            return (AnthropicProvider(policy.request_timeout_seconds, credential=c),
+                    f"{c.source} (fingerprint {c.fingerprint})")
+        g.reload = reload
+    return g
 
 
 class _NoProvider:
@@ -124,17 +152,35 @@ def build_handlers(settings: Settings, registry: Registry, llm: LLMGateway, tool
             ALPHA: alpha_discovery}
 
 
-def _arxiv_fetcher(config_dir: Path):
-    cfg = load_yaml(config_dir / "connectors" / "arxiv_api.yaml")
-    if cfg.get("status") != "active":
+def build_search(config_dir: Path, sf):
+    """Multi-source literature search over the providers whose connector config is `status: active`."""
+    from ..research.sources import MultiSourceSearch
+    cfg = load_yaml(config_dir / "research_loop.yaml").get("ai_engine", {})
+    order = cfg.get("providers", ["openalex", "crossref", "arxiv", "semantic_scholar", "github"])
+    active = []
+    for p in order:
+        f = config_dir / "connectors" / f"{p}.yaml"
+        if f.exists() and load_yaml(f).get("status") == "active":
+            active.append(p)
+    return MultiSourceSearch(sf, active) if active else None
+
+
+def search_fetcher(search):
+    """Adapter for the deterministic loop's literature scan: fetcher(query, k) -> items with `source`."""
+    if search is None:
         return None
-    from ..research.sources import fetch_arxiv
-    return fetch_arxiv
+
+    def fetch(q: str, k: int) -> list[dict]:
+        items, errors = search.search(q, n=k)
+        if not items and errors:
+            raise RuntimeError("; ".join(errors)[:500])
+        return [{**it, "source": it["provider"]} for it in items]
+    return fetch
 
 
 def build_runtime(settings: Settings | None = None, provider: Provider | None = None,
                   worker_id: str = "orchestrator-1", concurrency: int = 2, lease_seconds: int = 300,
-                  fetcher=None):
+                  fetcher=None, search=None, agents=None):
     settings = settings or Settings()
     sf = make_session_factory(settings.database_url)
     registry = Registry(sf)
@@ -142,11 +188,21 @@ def build_runtime(settings: Settings | None = None, provider: Provider | None = 
     llm = build_llm_gateway(settings.config_dir, sf, provider)
     tools = build_tool_gateway(settings.config_dir, sf, registry)
     handlers = build_handlers(settings, registry, llm, tools)
+    from ..research.ai_engine import AIResearchEngine
     from ..research.loop import ResearchLoop
+    search = build_search(settings.config_dir, sf) if search is None else search
     loop = ResearchLoop(settings, registry, store, llm=llm,
-                        fetcher=fetcher if fetcher is not None else _arxiv_fetcher(settings.config_dir))
+                        fetcher=fetcher if fetcher is not None else search_fetcher(search))
     handlers.update(loop.handlers())
+    ai = AIResearchEngine(settings, registry, store, llm, tools, search=search, agents=agents)
+    handlers.update(ai.handlers())
+
+    def connector_health(task: TaskRow) -> HandlerResult:
+        if search is None:
+            return HandlerResult({"status": "no active connectors"})
+        return HandlerResult({p: str(v) for p, v in search.health_check().items()})
+    handlers["connector_health"] = connector_health
     schedules = [Schedule(**s) for s in load_yaml(settings.config_dir / "schedules" / "default.yaml")["schedules"]]
     return {"orchestrator": Orchestrator(store, handlers, worker_id, concurrency, lease_seconds),
             "scheduler": Scheduler(store, schedules), "store": store, "registry": registry, "llm": llm,
-            "tools": tools, "loop": loop}
+            "tools": tools, "loop": loop, "ai": ai, "search": search}

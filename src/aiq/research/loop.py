@@ -37,7 +37,7 @@ from ..config import Settings, load_yaml
 from ..market_data.models import BARS_PER_YEAR
 from ..market_data.store import load_dataset
 from ..orchestration.orchestrator import Defer, HandlerResult, PermanentError
-from ..orchestration.research_pipeline import evaluate_strategy, judge_and_record
+from ..orchestration.research_pipeline import evaluate_strategy, judge_and_record, validation_selection_context
 from ..orchestration.task_store import TaskRow, TaskStore
 from ..registry.db import Base, ExperimentRow, HoldoutAccessRow, Registry, _clean, utcnow
 from ..registry.lifecycle import Actor, State
@@ -144,6 +144,7 @@ class LoopConfig(BaseModel):
     symbols: list[str] | None = None       # default: research.yaml universe
     timeframes: list[str] | None = None
     literature: dict = Field(default_factory=dict)
+    ai_engine: dict = Field(default_factory=dict)   # validated by ai_engine.AIEngineConfig
 
 
 # ---------------------------------------------------------------------------------------------- analysis
@@ -483,13 +484,14 @@ class ResearchLoop:
         # Cross-run multiple-testing context: every dev configuration ever ledgered plus this candidate's.
         all_sr = np.array(self.dev_trial_sharpes() + r["dev_trial_sharpes_ann"])
         var_ann = float(all_sr.var(ddof=1)) if len(all_sr) > 1 else 0.0
+        n_val, var_val = validation_selection_context(self.reg)
         row = judge_and_record(self.reg, r, self.gates, len(all_sr), var_ann, strategy_id=sid,
-                               rule=spec.describe())
+                               rule=spec.describe(), extra_contexts=[("validation_reuse", n_val, var_val)])
         if row["verdict"] == "SKIPPED":
             self._update(fp, status="FAILED", metrics={"skipped": row["reason"]})
             return HandlerResult({"strategy_id": sid, "status": "SKIPPED", "reason": row["reason"]})
         hg = row["hard_gates"]
-        keep = ("oos_sharpe", "oos_net_return", "oos_max_dd", "oos_pf", "oos_trades", "dsr", "wf_sharpe",
+        keep = ("oos_sharpe", "oos_net_return", "oos_max_dd", "oos_pf", "oos_trades", "dsr", "dsr_contexts", "wf_sharpe",
                 "param_stability", "cost_2x_net_return", "bh_sharpe", "config_hash", "params")
         self._update(fp, status="EVALUATED", verdict=row["verdict"], failed_hard=row["failed_hard"],
                      pass_fraction=sum(map(bool, hg.values())) / len(hg), signature=sig,

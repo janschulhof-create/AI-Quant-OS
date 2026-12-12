@@ -1,25 +1,41 @@
-# LLM runtime policy v1. Budget approved by the owner on 2026-12-12: 2 USD/day, 30 USD/month.
-# Hard caps: a request is refused BEFORE it is sent if its worst-case cost could exceed a cap.
-version: 1
-enabled: false            # master switch; also requires AIQ_LLM_ENABLED=true and an API credential
+# LLM runtime policy v2. Budget approved by the owner on 2026-12-12: 2 USD/day, 30 USD/month (hard caps).
+# A request is refused BEFORE it is sent if its worst-case cost could exceed a cap.
+# Activation (v2): AI agents run automatically when `enabled: true` AND an Anthropic credential exists
+# (ANTHROPIC_API_KEY / ANTHROPIC_API_KEY_FILE / gitignored .env) AND the kill switch AIQ_LLM_ENABLED is not `false`.
+version: 2
+enabled: true             # owner approved paid API use on 2026-12-12 (with the caps below)
+min_remaining_usd: 0.05   # AI research pauses when less than this remains of the daily or monthly cap
+provider_cooldown_seconds: 900   # API unreachable -> pause, then free probe (Models API) before resuming
+auth_cooldown_seconds: 3600      # 401/403 -> pause; re-probed hourly (e.g. after the key is replaced)
 budgets:
   daily_usd: 2.0
   monthly_usd: 30.0
   per_agent_daily_tokens:  # input + output tokens per UTC day
-    alpha_discovery: 400000
+    research_orchestrator: 150000
+    alpha_discovery: 300000
     quant_research: 300000
+    strategy_developer: 400000
+    optimization: 150000
     critic: 300000
-    market_intelligence: 200000
     default: 100000
 tiers:                     # primary model first, then fallbacks (verified against Anthropic docs 2026-12-12)
   reasoning: [claude-opus-5-5, claude-sonnet-5-5]
   general: [claude-sonnet-5-5, claude-haiku-5-5]
-  cheap: [claude-haiku-5-5]
+  cheap: [claude-haiku-5-5, claude-sonnet-5-5]
+# Model choice by task complexity. Writing executable code and adversarial review get the strongest model;
+# planning and parameter suggestions use the cheap tier.
+agents:
+  research_orchestrator: {tier: cheap, effort: medium, max_tokens: 4000}
+  alpha_discovery: {tier: general, effort: high, max_tokens: 6000}
+  quant_research: {tier: general, effort: high, max_tokens: 5000}
+  strategy_developer: {tier: reasoning, effort: high, max_tokens: 6000}
+  optimization: {tier: cheap, effort: medium, max_tokens: 2000}
+  critic: {tier: reasoning, effort: high, max_tokens: 4000}
 pricing_usd_per_mtok:      # conservative list prices; Haiku uses its >100K-prompt rate as worst case
   claude-opus-5-5: {input: 4.0, output: 20.0}
   claude-sonnet-5-5: {input: 2.0, output: 10.0}
   claude-haiku-5-5: {input: 0.5, output: 2.5}
 retries_per_model: 2       # bounded; the SDK's own retries are disabled so this is the only retry layer
 cache_ttl_seconds: 86400
-request_timeout_seconds: 120
-max_untrusted_chars: 60000
+request_timeout_seconds: 180
+max_untrusted_chars: 40000

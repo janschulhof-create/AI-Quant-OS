@@ -102,10 +102,19 @@ class AlphaDiscoveryAgent:
     def __init__(self, llm: LLMGateway, tools: ToolGateway, universe: set[str], timeframes: set[str]):
         self.llm, self.tools, self.universe, self.timeframes = llm, tools, universe, timeframes
 
-    def run(self, material: list[UntrustedContent]) -> dict:
-        out = self.llm.run(agent=AGENT, tier="reasoning", instructions=INSTRUCTIONS, schema=DiscoveryOutput,
-                           task="Propose hypotheses from the material above.", untrusted=material,
-                           max_tokens=8000, effort="high")
+    def run(self, material: list[UntrustedContent], context: str = "") -> dict:
+        task = "Propose hypotheses from the material above."
+        if context:
+            task = (f"<research_context>\n{context}\n</research_context>\nPropose hypotheses from the material above "
+                    "that follow the research directions and are NOT repeats of hypotheses the memory lists as "
+                    "REFUTED or CLOSED. Put the URL of the material you used in source_citation; never cite a "
+                    "source that is not in the material.")
+        if self.llm.p.agents.get(AGENT):
+            out = self.llm.run_agent(AGENT, instructions=INSTRUCTIONS, schema=DiscoveryOutput, task=task,
+                                     untrusted=material)
+        else:
+            out = self.llm.run(agent=AGENT, tier="reasoning", instructions=INSTRUCTIONS, schema=DiscoveryOutput,
+                               task=task, untrusted=material, max_tokens=8000, effort="high")
         flags = sorted({f for m in material for f in m.flags()})
         report = {"submitted": [], "rejected": [], "injection_flags": flags,
                   "model_reported_injection": out.possible_prompt_injection}
@@ -117,4 +126,5 @@ class AlphaDiscoveryAgent:
                 continue
             res = self.tools.call(AGENT, "hypothesis.submit", h.model_dump(mode="json"))
             report["submitted"].append(res)
+            report.setdefault("hypotheses", []).append({"result": res, "hypothesis": h.model_dump(mode="json")})
         return report

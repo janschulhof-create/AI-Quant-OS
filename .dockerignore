@@ -6,3 +6,5 @@ reports
 **/__pycache__
 docs
 tests
+.env.*
+secrets

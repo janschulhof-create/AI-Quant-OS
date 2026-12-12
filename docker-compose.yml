@@ -19,10 +19,25 @@ services:
     depends_on: {postgres: {condition: service_healthy}}
     environment:
       AIQ_DATABASE_URL: postgresql+psycopg://aiq:${AIQ_POSTGRES_PASSWORD}@postgres:5432/aiq
-      AIQ_LLM_ENABLED: ${AIQ_LLM_ENABLED:-false}
-      # ANTHROPIC_API_KEY only if the owner enables LLM agents; never commit it (.env is gitignored)
+      # Kill switch: AI agents run automatically when a credential exists; set AIQ_LLM_ENABLED=false to stop them.
+      AIQ_LLM_ENABLED: ${AIQ_LLM_ENABLED:-true}
+      # Claude API key: from the gitignored .env next to this file, or (preferred) a Docker secret file:
+      #   put the key in ./secrets/anthropic_api_key (chmod 600, gitignored) and uncomment `secrets` below.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
+    # secrets: [anthropic_api_key]
     volumes: ["./data:/app/data", "./reports:/app/reports"]
     stop_grace_period: 2m            # SIGTERM: finish in-flight tasks, claim nothing new
+  dashboard:                         # read-only cost/AI status dashboard, localhost only
+    build: .
+    restart: unless-stopped
+    depends_on: {postgres: {condition: service_healthy}}
+    command: ["/app/.venv/bin/aiq", "dashboard", "--host", "0.0.0.0", "--port", "8765"]
+    environment:
+      AIQ_DATABASE_URL: postgresql+psycopg://aiq:${AIQ_POSTGRES_PASSWORD}@postgres:5432/aiq
+      AIQ_DASHBOARD_TOKEN: ${AIQ_DASHBOARD_TOKEN:-}
+    ports: ["127.0.0.1:8765:8765"]
 volumes:
   pgdata:
+# secrets:
+#   anthropic_api_key: {file: ./secrets/anthropic_api_key}

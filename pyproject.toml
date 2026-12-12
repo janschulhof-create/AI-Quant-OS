@@ -38,6 +38,8 @@ addopts = "-q --strict-markers"
 markers = [
   "postgres: requires a reachable PostgreSQL (AIQ_TEST_DATABASE_URL)",
   "realdata: requires downloaded real market data in data/",
+  "network: makes real calls to public literature APIs",
+  "real_llm: makes REAL, billed Claude API calls (opt-in: AIQ_RUN_REAL_LLM_TESTS=1 and a credential)",
 ]
 
 [tool.ruff]
@@ -47,3 +49,6 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = ["E", "F", "B", "UP", "I"]
 ignore = ["E731"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/aiq/monitoring/dashboard.py" = ["E501"]   # inline HTML template

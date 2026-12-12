@@ -69,6 +69,7 @@ class VenueOrderRow(Base):
     cum_quote: Mapped[float] = mapped_column(Float, default=0.0)
     locked_asset: Mapped[str] = mapped_column(String(10))
     locked_amount: Mapped[float] = mapped_column(Float, default=0.0)
+    triggered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)   # stops
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))   # acceptance time
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
@@ -275,6 +276,24 @@ class PaperVenue:
                 row.status, row.updated_at = VenueStatus.CANCELED.value, now
             return self._model(row)
 
+    def void_client_order_id(self, client_order_id: str, symbol: str, side: str, type_: OrderType,
+                             now: datetime) -> VenueOrder:
+        """Burn a client order id that was never accepted: a later (late, in-flight) placement with this id is refused
+        as a duplicate. Returns the existing order if the id was already accepted (then nothing is voided).
+        A capability of the SIMULATED venue; a real adapter needs an equivalent guarantee before re-deciding."""
+        self._check_up()
+        with self.sf.begin() as s:
+            lock(s, self.lock_name)
+            row = self._order_row(s, client_order_id)
+            if row is None:
+                row = VenueOrderRow(account=self.account, client_order_id=client_order_id, symbol=symbol, side=side,
+                                    type=type_.value, quantity=0.0, status=VenueStatus.CANCELED.value,
+                                    filled_qty=0.0, cum_quote=0.0, locked_asset="", locked_amount=0.0,
+                                    created_at=now, updated_at=now)
+                s.add(row)
+                s.flush()
+            return self._model(row)
+
     def amend_quantity(self, client_order_id: str, new_qty: float, now: datetime) -> VenueOrder:
         """Reduce an open SELL order's total quantity in place. The order keeps working (no unprotected gap);
         reducing to the already filled quantity closes it."""
@@ -472,8 +491,10 @@ class PaperVenue:
                 return min(bar.open, o.limit_price) if bar.low <= o.limit_price else None
             return max(bar.open, o.limit_price) if bar.high >= o.limit_price else None
         if t is OrderType.STOP_MARKET:
-            if o.filled_qty > 0 or bar.low <= o.stop_price:   # triggered (a partially filled stop stays triggered)
-                ref = min(bar.open, o.stop_price) if o.filled_qty == 0 else bar.open
-                return ref * (1 - self.impact)
+            if o.triggered_at is not None:      # triggered earlier, not (fully) filled yet: market at this open
+                return bar.open * (1 - self.impact)
+            if bar.low <= o.stop_price:
+                o.triggered_at = bar.ts         # persists even if the volume budget allows no fill on this bar
+                return min(bar.open, o.stop_price) * (1 - self.impact)
             return None
         return None

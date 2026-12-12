@@ -15,6 +15,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from aiq.config import load_yaml
 from aiq.execution.models import Bar, OrderRequest, OrderType, client_order_id, load_markets
+from aiq.execution.paper_engine import ensure_paper_schema
 from aiq.execution.paper_venue import FaultPlan, PaperVenue, VenueFillRow, VenueOrderRow
 from aiq.execution.service import ExecOrderRow, ExecutionService
 from aiq.portfolio.tracker import ExecFillRow, PortfolioTracker
@@ -35,6 +36,7 @@ class Worker:
 
     def __init__(self, url: str, account: str, faults: FaultPlan | None = None):
         self.sf = make_session_factory(url)
+        ensure_paper_schema(self.sf)   # fails closed on a pre-hardening schema
         self.venue = PaperVenue(self.sf, RULES, account=account, faults=faults or FaultPlan(),
                                 orders_per_second=1e6)
         self.tracker = PortfolioTracker(self.sf, account, 100_000.0)
@@ -213,6 +215,7 @@ def test_pg_durable_kill_switch_is_enforced_across_connections(acct):
 def test_pg_frozen_enrollment_trigger(pg_url):
     from aiq.execution.paper_engine import PaperEnrollmentRow
     sf = make_session_factory(pg_url)
+    ensure_paper_schema(sf)
     sid = f"pg-frozen-{uuid.uuid4().hex[:8]}"
     with sf.begin() as s:
         s.add(PaperEnrollmentRow(strategy_id=sid, account="pg-frozen", config_hash="h", spec={"a": 1},

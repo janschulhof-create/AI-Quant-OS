@@ -164,13 +164,16 @@ def test_rate_limited_submit_waits_and_succeeds(p):
 
 
 def test_connectivity_loss_marks_unknown_engages_kill_switch_and_resolves(p):
-    p["venue"].faults.unavailable = True
     svc = p["service"]
-    rows = [sub(p, f"down-{i}", qty=0.5) for i in range(3)]
+    p["venue"].faults.unavailable = True                         # venue unreachable before authorisation
+    r = sub(p, "down-0", qty=0.5)
+    assert r.status == "RISK_REJECTED" and "venue unreachable" in r.reason   # ledger can't be made current
+    p["venue"].faults.unavailable = False
+    p["venue"].faults.fail_before_accept = 8                     # requests never reach the venue
+    rows = [sub(p, f"down-{i}", qty=0.5) for i in range(1, 3)]
     assert all(r.status == "SUBMIT_UNKNOWN" and r.attempts == 4 for r in rows)
     assert p["kill"].mode is Mode.HALT_NEW_ORDERS                # 3 consecutive venue failures
     assert sub(p, "down-9").status == "RISK_REJECTED"            # halted: nothing sent
-    p["venue"].faults.unavailable = False
     svc.sync(T0)
     assert all(svc.order(r.client_order_id).status == "NOT_SENT" for r in rows)   # confirmed absent, never resent
     assert p["venue"].open_orders() == []

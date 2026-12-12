@@ -31,7 +31,7 @@ _Last updated: 2026-12-12 (Phase 4 execution audit / hardening)_
       after crashes (NOT_SENT + fresh per-generation authorisation), strictly causal fills, venue-attached protective
       stops + protection policy, atomic reservations under DB locks, emergency actions without a new bar, DB unique
       constraints, PostgreSQL concurrency tests, frozen-config guards, paper vs theoretical metrics; all 7 findings
-      reproduced on the pre-fix code; 231 tests green on PostgreSQL 16; multi-strategy real-data replay
+      reproduced on the pre-fix code; 243 tests green on PostgreSQL 16; independent review: 9 of 10 findings fixed; multi-strategy real-data replay
       (`docs/evidence/PHASE4_EXECUTION_AUDIT.md`)
 
 ## Outstanding
@@ -53,6 +53,9 @@ _Last updated: 2026-12-12 (Phase 4 execution audit / hardening)_
   The Phase 4 hardening changed the paper tables (`exec_orders`, `paper_venue_*`, `exec_fills`, `exec_cursor`,
   `paper_enrollments` trigger): a database created before it must drop and recreate those tables (they held no
   positions: no strategy has reached PAPER_TRADING).
+- Exit hand-over gap (simulation): a stop reduced for a market exit leaves the rest of the current bar uncovered
+  until the exit fills at the next open; planned fix: OCO link between exit and stop.
+- Connection-pool liveness under many threads per account (review R10): fails closed; one worker per account today.
 - Owner decisions pending from the execution audit: aggregate planned-risk cap (= daily loss limit), risk-reducing
   orders exempt from stale-data/breaker checks, stops cancelled under CANCEL_AND_HALT (see the audit's open questions).
 - Development container can't reach exchange APIs (proxy allowlist). Only the S3 archive origin is reachable.

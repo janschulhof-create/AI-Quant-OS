@@ -27,7 +27,7 @@ import json
 import logging
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import JSON, Boolean, DateTime, Float, Integer, String, Text, UniqueConstraint, event, select
 from sqlalchemy.exc import IntegrityError
@@ -293,6 +293,8 @@ class ExecutionService:
         if dup:
             self.log_event(now, "duplicate_decision_ignored", coid=row.client_order_id, status=row.status)
             return row
+        if row.status == "RISK_REJECTED" and row.reason.startswith("venue unreachable"):
+            self._venue_failed(now, row.reason)   # after commit: never take the account lock twice
         self.log_event(now, "risk_approved" if row.status == "PENDING_SUBMIT" else row.status.lower(),
                        coid=row.client_order_id, reasons=row.reason, generation=row.generation,
                        reducing=row.reducing)
@@ -326,8 +328,16 @@ class ExecutionService:
             pre.append(f"quantity {intent.quantity} rounds to {qty} < min qty {rules.min_qty}")
         elif ref is None or qty * ref < rules.min_notional:
             pre.append(f"notional below exchange minimum {rules.min_notional}")
-        auth = None if pre or authorize is None else authorize()
-        if pre:
+        ingest_err = None
+        if not pre:
+            try:   # the ledger must include every fill already made at the venue before reserving headroom
+                self._ingest(s, now)
+            except VenueError as exc:
+                ingest_err = f"venue unreachable, ledger may be incomplete (fail closed): {exc}"
+        auth = None if pre or ingest_err or authorize is None else authorize()
+        if ingest_err:
+            row.status, row.reason = "RISK_REJECTED", ingest_err
+        elif pre:
             row.status, row.reason = "PRECHECK_REJECTED", "; ".join(pre)
         elif auth:
             row.status, row.reason = "AUTH_REJECTED", auth
@@ -383,51 +393,81 @@ class ExecutionService:
         return self._update(coid, status=vo.status.value, venue_order_id=vo.venue_order_id, filled_qty=vo.filled_qty,
                             avg_price=vo.avg_price, accepted_at=vo.created_at, quantity=vo.quantity, updated_at=now)
 
+    def _void_unsent(self, coid: str, now: datetime, reason: str) -> ExecOrderRow | None:
+        """Make sure a recorded order can never reach the venue later: burn its client id at the venue, then mark it
+        NOT_SENT. If the venue already has it (a late arrival), adopt the venue state instead."""
+        row = self.order(coid)
+        try:
+            vo = self.venue.void_client_order_id(coid, row.symbol, row.side, OrderType(row.type), now)
+        except VenueError:
+            return None   # can't guarantee it: leave it pending, retried by the next sync / cancel
+        if vo.quantity > 0:   # it was accepted after all
+            return self._adopt(coid, vo, now)
+        return self._update(coid, status="NOT_SENT", reason=reason, updated_at=now)
+
+    def _blocked(self, row: ExecOrderRow) -> Mode | None:
+        mode = self._mode()
+        if mode is Mode.CANCEL_AND_HALT or (not row.reducing and mode is not Mode.NORMAL):
+            return mode
+        return None
+
     def _transmit(self, coid: str, now: datetime) -> ExecOrderRow:
         row = self.order(coid)
         if row.status != "PENDING_SUBMIT":   # cancelled / recovered meanwhile: never transmit
             return row
-        mode = self._mode()
-        if mode is Mode.CANCEL_AND_HALT or (not row.reducing and mode is not Mode.NORMAL):
-            self.log_event(now, "not_sent_kill_switch", "warning", coid, mode=mode.value)
-            return self._update(coid, status="NOT_SENT", reason=f"kill switch {mode.value} before transmission",
-                                updated_at=now)
         req = OrderRequest(client_order_id=coid, symbol=row.symbol, side=row.side, type=OrderType(row.type),
                            quantity=row.quantity, limit_price=row.limit_price,
                            stop_price=row.stop_price if row.type == OrderType.STOP_MARKET.value else None,
                            attached_stop_price=row.attached_stop_price)
         last_err = ""
+        waited = 0.0
         for attempt in range(1, self.max_retries + 1):
+            t_attempt = now + timedelta(seconds=waited)   # retries/backoff happen later than the decision
+            cur = self.order(coid)
+            if cur.status != "PENDING_SUBMIT":
+                return cur
+            mode = self._blocked(cur)   # re-read the durable kill switch before EVERY attempt
+            if mode is not None:
+                self.log_event(t_attempt, "not_sent_kill_switch", "warning", coid, mode=mode.value, attempt=attempt)
+                voided = self._void_unsent(coid, t_attempt, f"kill switch {mode.value} before transmission")
+                return voided or self.order(coid)
             self.limiter.acquire()
-            self._update(coid, attempts=attempt, submitted_at=row.submitted_at or now)
+            self._update(coid, attempts=attempt, submitted_at=row.submitted_at or t_attempt)
             try:
-                vo = self.venue.place_order(req, now)
+                vo = self.venue.place_order(req, t_attempt)
                 self._venue_ok()
-                self.log_event(now, "submitted", coid=coid, attempt=attempt, venue_order_id=vo.venue_order_id,
+                self.log_event(t_attempt, "submitted", coid=coid, attempt=attempt, venue_order_id=vo.venue_order_id,
                                accepted_at=vo.created_at)
-                return self._adopt(coid, vo, now)
-            except DuplicateClientOrderId as dup:   # an earlier attempt did reach the venue
-                self.log_event(now, "duplicate_adopted", "warning", coid, attempt=attempt)
-                return self._adopt(coid, dup.existing, now)
+                return self._adopt(coid, vo, t_attempt)
+            except DuplicateClientOrderId as dup:   # an earlier attempt arrived, or the id was voided meanwhile
+                self.log_event(t_attempt, "duplicate_adopted", "warning", coid, attempt=attempt,
+                               venue_status=dup.existing.status.value)
+                if dup.existing.quantity == 0:   # voided by recovery / cancel: it must not be sent
+                    return self._update(coid, status="NOT_SENT", reason="client id voided before transmission",
+                                        updated_at=t_attempt)
+                return self._adopt(coid, dup.existing, t_attempt)
             except OrderRejected as exc:
                 self._venue_ok()
-                self.log_event(now, "venue_rejected", "warning", coid, reason=str(exc))
-                return self._update(coid, status="REJECTED", reason=str(exc), updated_at=now)
+                self.log_event(t_attempt, "venue_rejected", "warning", coid, reason=str(exc))
+                return self._update(coid, status="REJECTED", reason=str(exc), updated_at=t_attempt)
             except RateLimited as exc:
                 last_err = str(exc)
-                self.log_event(now, "rate_limited", "warning", coid, attempt=attempt, retry_after=exc.retry_after)
+                self.log_event(t_attempt, "rate_limited", "warning", coid, attempt=attempt, retry_after=exc.retry_after)
                 self.sleeper(exc.retry_after)
+                waited += exc.retry_after
             except VenueNetworkError as exc:
                 last_err = str(exc)
-                self.log_event(now, "network_error", "warning", coid, attempt=attempt, error=str(exc))
+                self.log_event(t_attempt, "network_error", "warning", coid, attempt=attempt, error=str(exc))
                 try:   # did it arrive? look it up by client id before retrying
                     vo = self.venue.get_order(coid)
                     self._venue_ok()
-                    self.log_event(now, "found_after_network_error", "warning", coid, attempt=attempt)
-                    return self._adopt(coid, vo, now)
+                    self.log_event(t_attempt, "found_after_network_error", "warning", coid, attempt=attempt)
+                    return self._adopt(coid, vo, t_attempt)
                 except VenueError:
                     pass
-                self.sleeper(self.backoff[min(attempt - 1, len(self.backoff) - 1)])
+                pause = self.backoff[min(attempt - 1, len(self.backoff) - 1)]
+                self.sleeper(pause)
+                waited += pause
         self._venue_failed(now, last_err)
         self.log_event(now, "submit_unknown", "incident", coid, error=last_err, attempts=self.max_retries)
         return self._update(coid, status="SUBMIT_UNKNOWN", reason=f"no confirmation after {self.max_retries} "
@@ -438,15 +478,12 @@ class ExecutionService:
         if row is None or row.status not in OPEN_LOCAL:
             return row
         if row.status in ("PENDING_SUBMIT", "SUBMIT_UNKNOWN"):   # make sure it can never be transmitted later
-            try:
-                vo = self.venue.get_order(coid)
-            except OrderNotFound:
-                self.log_event(now, "unsent_cancelled", "warning", coid, reason=reason)
-                return self._update(coid, status="NOT_SENT", reason=f"cancelled before transmission: {reason}",
-                                    updated_at=now)
-            except VenueError:
+            voided = self._void_unsent(coid, now, f"cancelled before transmission: {reason}")
+            if voided is None:
                 return row
-            self._adopt(coid, vo, now)
+            if voided.status == "NOT_SENT":
+                self.log_event(now, "unsent_cancelled", "warning", coid, reason=reason)
+                return voided
         try:
             vo = self.venue.cancel_order(coid, now)
             self._venue_ok()
@@ -481,6 +518,51 @@ class ExecutionService:
                     n += 1
         return n
 
+    def _ingest(self, s: Session, now: datetime) -> tuple[int, int]:
+        """Copy new venue fills and venue-created child orders into the local ledger. Caller holds the account lock.
+        Also called inside every risk authorisation, so reservations never miss fills already made at the venue."""
+        added = adopted_children = 0
+        cur = self._cursor(s)
+        fills = self.venue.fills_since(cur.last_fill_seq)
+        for vo in self.venue.orders_since(cur.last_venue_order_id):
+            cur.last_venue_order_id = max(cur.last_venue_order_id, vo.venue_order_id)
+            if s.get(ExecOrderRow, vo.client_order_id) is not None:
+                continue
+            parent = s.get(ExecOrderRow, vo.parent_client_order_id) if vo.parent_client_order_id else None
+            if parent is None:   # an order at the venue that we did not create
+                s.add(ExecEventRow(account=self.account, ts=now, kind="unknown_venue_order",
+                                   severity="incident", client_order_id=vo.client_order_id,
+                                   detail=jsonable(vo.model_dump())))
+                continue
+            s.add(ExecOrderRow(
+                client_order_id=vo.client_order_id, account=self.account, environment=self.environment,
+                decision_key=f"child:{vo.client_order_id}", generation=0, strategy_id=parent.strategy_id,
+                strategy_version=parent.strategy_version, config_hash=parent.config_hash,
+                purpose="protective_stop", reducing=True, symbol=vo.symbol, side="sell", type=vo.type.value,
+                requested_qty=vo.quantity, quantity=vo.quantity, stop_price=vo.stop_price,
+                parent_client_order_id=parent.client_order_id, status=vo.status.value,
+                filled_qty=vo.filled_qty, avg_price=vo.avg_price, venue_order_id=vo.venue_order_id,
+                decision_ts=vo.created_at, submitted_at=vo.created_at, accepted_at=vo.created_at,
+                created_at=vo.created_at, updated_at=now, reason="attached stop created by the venue"))
+            s.flush()
+            adopted_children += 1
+        for f in fills:
+            if s.get(ExecFillRow, f.fill_id) is not None:
+                continue
+            o = s.get(ExecOrderRow, f.client_order_id)
+            if o is None:
+                s.add(ExecEventRow(account=self.account, ts=now, kind="unknown_fill", severity="incident",
+                                   client_order_id=f.client_order_id, detail=jsonable(f.model_dump())))
+            s.add(ExecFillRow(fill_id=f.fill_id, account=self.account, venue_seq=f.seq,
+                              client_order_id=f.client_order_id,
+                              strategy_id=o.strategy_id if o else "UNKNOWN", symbol=f.symbol, side=f.side,
+                              qty=f.qty, price=f.price, fee=f.fee,
+                              decision_price=o.decision_price if o else None, ts=f.ts))
+            added += 1
+        if fills:
+            cur.last_fill_seq = max(cur.last_fill_seq, max(f.seq for f in fills))
+        return added, adopted_children
+
     # ---- sync & reconciliation -------------------------------------------------------------------------------
     def sync(self, now: datetime) -> dict:
         """Copy new venue fills and venue-created child orders (idempotent, under the lock) and refresh every open
@@ -489,45 +571,7 @@ class ExecutionService:
         try:
             with self.sf.begin() as s:
                 lock(s, self.lock_name)
-                cur = self._cursor(s)
-                fills = self.venue.fills_since(cur.last_fill_seq)
-                for vo in self.venue.orders_since(cur.last_venue_order_id):
-                    cur.last_venue_order_id = max(cur.last_venue_order_id, vo.venue_order_id)
-                    if s.get(ExecOrderRow, vo.client_order_id) is not None:
-                        continue
-                    parent = s.get(ExecOrderRow, vo.parent_client_order_id) if vo.parent_client_order_id else None
-                    if parent is None:   # an order at the venue that we did not create
-                        s.add(ExecEventRow(account=self.account, ts=now, kind="unknown_venue_order",
-                                           severity="incident", client_order_id=vo.client_order_id,
-                                           detail=jsonable(vo.model_dump())))
-                        continue
-                    s.add(ExecOrderRow(
-                        client_order_id=vo.client_order_id, account=self.account, environment=self.environment,
-                        decision_key=f"child:{vo.client_order_id}", generation=0, strategy_id=parent.strategy_id,
-                        strategy_version=parent.strategy_version, config_hash=parent.config_hash,
-                        purpose="protective_stop", reducing=True, symbol=vo.symbol, side="sell", type=vo.type.value,
-                        requested_qty=vo.quantity, quantity=vo.quantity, stop_price=vo.stop_price,
-                        parent_client_order_id=parent.client_order_id, status=vo.status.value,
-                        filled_qty=vo.filled_qty, avg_price=vo.avg_price, venue_order_id=vo.venue_order_id,
-                        decision_ts=vo.created_at, submitted_at=vo.created_at, accepted_at=vo.created_at,
-                        created_at=vo.created_at, updated_at=now, reason="attached stop created by the venue"))
-                    s.flush()
-                    adopted_children += 1
-                for f in fills:
-                    if s.get(ExecFillRow, f.fill_id) is not None:
-                        continue
-                    o = s.get(ExecOrderRow, f.client_order_id)
-                    if o is None:
-                        s.add(ExecEventRow(account=self.account, ts=now, kind="unknown_fill", severity="incident",
-                                           client_order_id=f.client_order_id, detail=jsonable(f.model_dump())))
-                    s.add(ExecFillRow(fill_id=f.fill_id, account=self.account, venue_seq=f.seq,
-                                      client_order_id=f.client_order_id,
-                                      strategy_id=o.strategy_id if o else "UNKNOWN", symbol=f.symbol, side=f.side,
-                                      qty=f.qty, price=f.price, fee=f.fee,
-                                      decision_price=o.decision_price if o else None, ts=f.ts))
-                    added += 1
-                if fills:
-                    cur.last_fill_seq = max(cur.last_fill_seq, max(f.seq for f in fills))
+                added, adopted_children = self._ingest(s, now)
         except VenueError as exc:
             self._venue_failed(now, str(exc))
             self.log_event(now, "sync_failed", "warning", error=str(exc))
@@ -539,10 +583,11 @@ class ExecutionService:
             except OrderNotFound:
                 age = (now - _aware(o.created_at)).total_seconds()
                 if o.status == "SUBMIT_UNKNOWN" or (o.status == "PENDING_SUBMIT" and age > self.pending_recovery):
-                    self._update(o.client_order_id, status="NOT_SENT", updated_at=now,
-                                 reason="confirmed absent at venue; never retransmitted (needs a fresh decision)")
-                    self.log_event(now, "unsent_order_recovered", "warning", o.client_order_id, prior=o.status,
-                                   age_s=age)
+                    r = self._void_unsent(o.client_order_id, now,
+                                          "absent at venue; client id voided, never retransmitted (needs a fresh decision)")
+                    if r is not None and r.status == "NOT_SENT":
+                        self.log_event(now, "unsent_order_recovered", "warning", o.client_order_id, prior=o.status,
+                                       age_s=age)
                     updated += 1
                 continue
             except VenueError as exc:

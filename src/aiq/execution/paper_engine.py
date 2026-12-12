@@ -28,7 +28,7 @@ from datetime import UTC, datetime
 
 import numpy as np
 import pandas as pd
-from sqlalchemy import DDL, JSON, DateTime, Float, String, Text, event, inspect, select
+from sqlalchemy import JSON, DateTime, Float, String, Text, event, inspect, select
 from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
 
 from ..market_data.live_feed import BarFeed, FeedUnavailable
@@ -69,7 +69,7 @@ class PaperEnrollmentRow(Base):
 
 
 FROZEN_FIELDS = ("config_hash", "spec", "params", "symbol", "timeframe", "version", "forward_start", "strategy_id",
-                 "account", "enrolled_at")
+                 "account", "enrolled_at", "validation_max_drawdown")
 
 
 @event.listens_for(PaperEnrollmentRow, "before_update")
@@ -81,20 +81,44 @@ def _frozen_guard(_mapper, _conn, target) -> None:
         raise PermissionError(f"paper enrolment {target.strategy_id}: frozen fields cannot change: {changed}")
 
 
-# Database-level guard as well (also blocks raw SQL updates).
-_FROZEN_COLS = ("config_hash", "spec", "params", "symbol", "timeframe", "version", "forward_start")
-event.listen(PaperEnrollmentRow.__table__, "after_create", DDL(
-    "CREATE TRIGGER paper_enrollments_frozen BEFORE UPDATE ON paper_enrollments FOR EACH ROW WHEN "
+# Database-level guard as well (also blocks raw SQL updates). Installed idempotently by `ensure_paper_schema`,
+# so databases created before the guard existed get it too.
+_FROZEN_COLS = ("config_hash", "spec", "params", "symbol", "timeframe", "version", "forward_start",
+                "validation_max_drawdown")
+_SQLITE_TRIGGER = (
+    "CREATE TRIGGER IF NOT EXISTS paper_enrollments_frozen BEFORE UPDATE ON paper_enrollments FOR EACH ROW WHEN "
     + " OR ".join(f"CAST(NEW.{c} AS TEXT) IS NOT CAST(OLD.{c} AS TEXT)" for c in _FROZEN_COLS)
-    + " BEGIN SELECT RAISE(ABORT, 'paper enrollment configuration is frozen'); END").execute_if(dialect="sqlite"))
-event.listen(PaperEnrollmentRow.__table__, "after_create", DDL(
+    + " BEGIN SELECT RAISE(ABORT, 'paper enrollment configuration is frozen'); END")
+_PG_GUARDS = (
     "CREATE OR REPLACE FUNCTION paper_enrollments_frozen() RETURNS trigger AS $$ BEGIN IF "
     + " OR ".join(f"NEW.{c}::text IS DISTINCT FROM OLD.{c}::text" for c in _FROZEN_COLS)
-    + " THEN RAISE EXCEPTION 'paper enrollment configuration is frozen'; END IF; RETURN NEW; END; $$ "
-      "LANGUAGE plpgsql").execute_if(dialect="postgresql"))
-event.listen(PaperEnrollmentRow.__table__, "after_create", DDL(
+    + " THEN RAISE EXCEPTION 'paper enrollment configuration is frozen'; END IF; RETURN NEW; END; $$ LANGUAGE plpgsql",
+    "DROP TRIGGER IF EXISTS paper_enrollments_frozen ON paper_enrollments",
     "CREATE TRIGGER paper_enrollments_frozen BEFORE UPDATE ON paper_enrollments FOR EACH ROW "
-    "EXECUTE FUNCTION paper_enrollments_frozen()").execute_if(dialect="postgresql"))
+    "EXECUTE FUNCTION paper_enrollments_frozen()",
+)
+_REQUIRED = {"exec_orders": {"decision_key", "generation", "accepted_at"}, "paper_venue_orders": {"triggered_at"},
+             "exec_cursor": {"last_venue_order_id"}}
+
+
+def ensure_paper_schema(sf: sessionmaker[Session]) -> None:
+    """Install the frozen-configuration trigger (idempotent) and fail closed on a pre-hardening schema (no migrations
+    exist yet: such tables must be dropped and recreated)."""
+    from sqlalchemy import inspect as sa_inspect
+    eng = sf.kw["bind"]
+    insp = sa_inspect(eng)
+    for table, cols in _REQUIRED.items():
+        have = {c["name"] for c in insp.get_columns(table)} if insp.has_table(table) else cols
+        if not cols <= have:
+            raise RuntimeError(f"table {table} predates the Phase 4 hardening (missing {sorted(cols - have)}); "
+                               "drop and recreate the paper tables (see docs/PAPER_TRADING_GUIDE.md)")
+    with eng.begin() as con:
+        if eng.dialect.name == "postgresql":
+            con.exec_driver_sql("SELECT pg_advisory_xact_lock(424242)")   # concurrent installers
+            for stmt in _PG_GUARDS:
+                con.exec_driver_sql(stmt)
+        elif eng.dialect.name == "sqlite":
+            con.exec_driver_sql(_SQLITE_TRIGGER)
 
 
 def decision_key(kind: str, *parts: object) -> str:
@@ -120,6 +144,7 @@ class PaperTradingEngine:
         self.venue, self.risk, self.tracker = service.venue, service.risk, service.tracker
         self.account = cfg["account"]
         self.rcfg = research_cfg or {}
+        ensure_paper_schema(sf)
 
     # ---- enrolment -------------------------------------------------------------------------------------------
     def enrol(self, strategy_id: str, spec: dict, params: dict, now: datetime,
@@ -277,11 +302,13 @@ class PaperTradingEngine:
             qty = rules.floor_qty(held - selling)
             if qty < rules.min_qty:
                 continue
+            attempt = sum(1 for o in self.svc.orders(None, e.strategy_id)
+                          if o.symbol == e.symbol and o.purpose == "flatten" and o.status not in WORKING)
             if not self._resize_stops(e, max(held - selling - qty, 0.0), now, "free units for FLATTEN"):
                 out["flatten"][e.strategy_id] = "stop could not be reduced; position stays protected, retry next step"
                 continue
             row = self.svc.submit(self._intent(e, "sell", qty, None), prices, MarketState(last_bar_close_time={}), now,
-                                  decision_key=decision_key("flatten", e.strategy_id, e.symbol, epoch, selling),
+                                  decision_key=decision_key("flatten", e.strategy_id, e.symbol, epoch, attempt),
                                   purpose="flatten", decision_price=prices.get(e.symbol),
                                   data_available_at=now, config_hash=e.config_hash)
             out["flatten"][e.strategy_id] = {"qty": qty, "status": row.status, "reason": row.reason}
@@ -383,8 +410,6 @@ class PaperTradingEngine:
                         "enrollments": self.sync_enrollments(now), "frozen_mismatch": self.verify_frozen(now),
                         "decisions": {}, "no_trade": {}}
         report["sync"] = self.svc.sync(now)
-        # emergency first, with the last known prices: no new bar or signal needed
-        report["emergency"] = self.emergency(mode, now, self._prices({}, self.tracker.book()))
         rows = [r for r in self.enrollments() if r.status == "ACTIVE" or abs(self._held(r.strategy_id, r.symbol)) > 0]
         frames: dict[tuple[str, str], pd.DataFrame] = {}
         for key in sorted({(r.symbol, r.timeframe) for r in rows}):
@@ -413,6 +438,11 @@ class PaperTradingEngine:
                     if (r.symbol, r.timeframe) == key:
                         self._set(r.strategy_id, last_bar_ts=new.index[-1].to_pydatetime())
         report["sync_after_match"] = self.svc.sync(now)
+        # emergency actions AFTER matching the bars that closed by `now` (orders and stops were live during those
+        # bars; cancelling first would rewrite history). They need no new bar or signal: run on every step.
+        mode = self.risk.kill.refresh() if hasattr(self.risk.kill, "refresh") else self.risk.kill.mode
+        report["kill_switch"] = mode.value
+        report["emergency"] = self.emergency(mode, now, self._prices(frames, self.tracker.book()))
         book = self.tracker.book()
         prices = self._prices(frames, book)
         if any(s not in prices for s in book["positions"]):

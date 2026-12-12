@@ -1,6 +1,6 @@
 {
   "label": "ENGINEERING SIMULATION on real development-split data (2022). Probe strategies are NOT validated. Simulated fills. NOT a prospective paper trading result and NOT trading evidence.",
-  "generated_at": "2026-12-12T21:44:57.594160+00:00",
+  "generated_at": "2026-12-12T22:12:02.327020+00:00",
   "datasets": {
     "BTCUSDT:1d": "2e925ab2f7ece7ec5f90e3a181141e08092632ca26e5ba685e8d1e754f1e8b4b",
     "ETHUSDT:1d": "f076828cdf0778f05f8618c2a948d09e36b47982e5ac15263cbc7c7f467c2b46",
@@ -12,7 +12,7 @@
   ],
   "latency_seconds_after_bar_close": 60,
   "steps": 2183,
-  "elapsed_seconds": 282.9,
+  "elapsed_seconds": 296.3,
   "scripted_scenarios": {
     "process_restart_at": "2022-07-02 00:00:00+00:00",
     "flatten_engaged": "2022-02-07 16:00:00+00:00",
@@ -29,15 +29,15 @@
     "duplicate_fill_ids": 0
   },
   "orders_by_status": {
-    "FILLED": 185,
+    "FILLED": 186,
     "RISK_REJECTED": 127,
-    "CANCELED": 91
+    "CANCELED": 90
   },
-  "fills": 185,
+  "fills": 186,
   "account_SIMULATED": {
-    "equity": 96911.04031417382,
-    "return": -0.03088959685826176,
-    "max_drawdown": -0.0400610789782897,
+    "equity": 96991.33870627162,
+    "return": -0.030086612937283763,
+    "max_drawdown": -0.039888955140854665,
     "snapshots": 2183,
     "since": "2022-01-01 04:01:00"
   },
@@ -49,11 +49,11 @@
       "paper_execution_SIMULATED": {
         "source": "paper fills and portfolio snapshots (SIMULATED execution)",
         "fills": 23,
-        "fees": 33.5712791444874,
+        "fees": 33.59173428016795,
         "snapshots": 2183,
-        "return_on_allocation": -0.08031412138705782,
-        "sharpe": -2.174218619188132,
-        "max_drawdown_pct_of_allocation": 8.56703564214659,
+        "return_on_allocation": -0.08036288615987644,
+        "sharpe": -2.174055596410897,
+        "max_drawdown_pct_of_allocation": 8.572045392258373,
         "since": "2022-01-01 04:01:00"
       },
       "paper_fills_by_purpose": {
@@ -74,11 +74,11 @@
       "paper_execution_SIMULATED": {
         "source": "paper fills and portfolio snapshots (SIMULATED execution)",
         "fills": 11,
-        "fees": 14.012732849409,
+        "fees": 13.820721147497999,
         "snapshots": 2183,
-        "return_on_allocation": -0.04193623681467741,
-        "sharpe": -0.934660243027417,
-        "max_drawdown_pct_of_allocation": 5.716636434734921,
+        "return_on_allocation": -0.03716586978271977,
+        "sharpe": -0.8300707657354147,
+        "max_drawdown_pct_of_allocation": 5.721246174651555,
         "since": "2022-01-01 04:01:00"
       },
       "paper_fills_by_purpose": {
@@ -98,16 +98,16 @@
       "forward_start": "2022-01-01 04:00:00+00:00",
       "paper_execution_SIMULATED": {
         "source": "paper fills and portfolio snapshots (SIMULATED execution)",
-        "fills": 151,
-        "fees": 366.1839740748655,
+        "fills": 152,
+        "fees": 367.5239741007571,
         "snapshots": 2183,
-        "return_on_allocation": -0.03974153707568074,
-        "sharpe": -1.0023210201299264,
-        "max_drawdown_pct_of_allocation": 7.1427578202683835,
+        "return_on_allocation": -0.03934021991280353,
+        "sharpe": -0.990671707072731,
+        "max_drawdown_pct_of_allocation": 7.148616457782564,
         "since": "2022-01-01 04:01:00"
       },
       "paper_fills_by_purpose": {
-        "rebalance": 141,
+        "rebalance": 142,
         "protective_stop": 9,
         "flatten": 1
       },
@@ -121,13 +121,13 @@
   },
   "kill_switch_events": [
     {
-      "ts": "2026-12-12 21:40:27.478718",
+      "ts": "2026-12-12 22:07:21.480599",
       "mode": "FLATTEN",
       "actor": "risk_guardian",
       "reason": "SCRIPTED SCENARIO in scratch replay"
     },
     {
-      "ts": "2026-12-12 21:40:27.935041",
+      "ts": "2026-12-12 22:07:21.950514",
       "mode": "NORMAL",
       "actor": "owner",
       "reason": "SCRIPTED SCENARIO in scratch replay (not a real owner action)"

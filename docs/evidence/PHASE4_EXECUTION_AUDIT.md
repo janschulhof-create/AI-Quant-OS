@@ -147,8 +147,8 @@ the behaviour in `docs/evidence/paper/prefix_reproduction.json`:
   sync → each fill once, concurrent reconciliation during matching → no false incident, rollback inside the locked
   transaction → no partial state and the lock is released, restart recovery, durable kill switch across connections,
   frozen-enrolment trigger (`tests/integration/test_postgres_execution.py`, 10 tests).
-- **Results:** `uv run pytest` with `AIQ_TEST_DATABASE_URL`: **231 passed, 2 skipped** (the 2 opt-in real Claude API
-  tests). Without PostgreSQL: 219 passed, 14 skipped.
+- **Results:** `uv run pytest` with `AIQ_TEST_DATABASE_URL`: **243 passed, 2 skipped** (the 2 opt-in real Claude API
+  tests).
 - **Limitations:** tests use threads with separate connection pools in one process, not separate OS processes;
   SQLite (tests, single-user dev) serialises writers with its database lock instead of row locks.
 
@@ -184,18 +184,19 @@ FLATTEN (engaged 2022-02-07 16:00 while the 4h strategy held a position, release
 | Reconciliation with the venue OK | 2,183 / 2,183 |
 | Held units (not being sold) without a protective stop | 0 |
 | Dust below the exchange minimum left unprotected | 0 (1,259 before the lot-step fix) |
-| Fills earlier than their order's acceptance | 0 of 185 |
+| Fills earlier than their order's acceptance | 0 of 186 |
 | Duplicate client order ids / fill ids | 0 / 0 |
 | Incidents | 0 |
 
-Orders: 185 FILLED, 127 RISK_REJECTED (aggregate planned risk), 91 CANCELED. Fills by purpose: rebalance 173,
-protective stop 11, flatten 1. Simulated account: −3.09 % return, −4.01 % max drawdown (risk-capped sizing).
+Orders: 186 FILLED, 127 RISK_REJECTED (aggregate planned risk), 90 CANCELED. Fills by purpose: rebalance 174,
+protective stop 11, flatten 1. Simulated account: −3.01 % return, −3.99 % max drawdown (risk-capped sizing).
+Final run after the independent-review fixes.
 
 | Strategy | Paper execution (SIMULATED, from fills) | Theoretical backtest, 100 % exposure |
 |---|---|---|
 | BTCUSDT 1d MA50 | 23 fills, −8.0 % on allocation, max DD 8.6 % of allocation | −50.5 %, max DD −51.0 %, 11 trades |
-| ETHUSDT 1d MA50 | 11 fills, −4.2 % on allocation, max DD 5.7 % | −30.8 %, max DD −36.8 %, 8 trades |
-| BTCUSDT 4h MA100 | 151 fills, −4.0 % on allocation, max DD 7.1 % | −33.7 %, max DD −39.6 %, 44 trades |
+| ETHUSDT 1d MA50 | 11 fills, −3.7 % on allocation, max DD 5.7 % | −30.8 %, max DD −36.8 %, 8 trades |
+| BTCUSDT 4h MA100 | 152 fills, −3.9 % on allocation, max DD 7.2 % | −33.7 %, max DD −39.6 %, 44 trades |
 
 The two columns are not expected to match: paper positions are capped by the risk engine (0.25 % planned risk per
 trade, 3×ATR stops, inverse-volatility allocation, aggregate planned risk) and fill one bar later. 2022 was a falling
@@ -206,14 +207,41 @@ market; these probes are not strategies anyone validated.
 before strict causality).
 
 ## Test suite
-- `uv run pytest` (SQLite): **219 passed, 14 skipped** (12 PostgreSQL, 2 real-API opt-in).
-- `AIQ_TEST_DATABASE_URL=postgresql+psycopg://… uv run pytest` (PostgreSQL 16): **231 passed, 2 skipped**.
+- `uv run pytest` (SQLite): **231 passed, 14 skipped** (12 PostgreSQL, 2 real-API opt-in).
+- `AIQ_TEST_DATABASE_URL=postgresql+psycopg://… uv run pytest` (PostgreSQL 16): **243 passed, 2 skipped**.
 - New tests in this PR: 17 `tests/unit/test_execution_hardening.py`, 18 `tests/integration/test_paper_hardening.py`,
-  10 `tests/integration/test_postgres_execution.py`; existing paper tests migrated to the new API.
+  10 `tests/integration/test_postgres_execution.py`, 10 `tests/integration/test_review_findings.py`; existing paper
+  tests migrated to the new API.
 - `ruff check src tests scripts`: only the pre-existing E501 in `agents/credentials.py`.
 
 ## Independent review
-REVIEW_SECTION
+An independent reviewer (separate `risk-security-auditor` agent, no access to the implementer's reasoning) reviewed
+`git diff af358ab..HEAD` adversarially, ran the tests and wrote its own failure scenarios. It confirmed by execution
+that config/risk and config/validation.yaml are unchanged, no secrets were added and live trading stays blocked, and
+reported 10 findings. Each confirmed scenario was re-run after the fix; regression tests are in
+`tests/integration/test_review_findings.py`.
+
+| # | Severity | Finding | Status |
+|---|---|---|---|
+| R1 | High | Emergency actions ran BEFORE the step matched the bars that closed by `now`, so a stop that was live during that bar was removed retroactively (crash bar: no stop fill under FLATTEN) | Fixed: emergency runs after matching + sync. `test_r1_flatten_runs_after_the_bars_closed_by_now_are_matched` |
+| R2 | High | A rejected FLATTEN exit had the same decision key forever (dedup), so FLATTEN never completed | Fixed: attempt counter in the key; the stop is re-placed in the same step. `test_r2_rejected_flatten_exit_is_retried_with_a_new_decision` |
+| R3 | High | A transmission that stalled > 120 s was recovered as NOT_SENT and re-decided; the stalled call then also landed (two orders for one decision, 80 % > 50 %) | Fixed: recovery and cancel VOID the client id at the venue before marking NOT_SENT; a late placement gets `DuplicateClientOrderId` and is recorded NOT_SENT. `test_r3_…` |
+| R4 | Medium | CANCEL_AND_HALT during an in-flight transmission left a live buy; retries didn't re-check the kill switch | Fixed: same void mechanism; kill switch and row status re-checked before every attempt. `test_r4_…` (2 tests) |
+| R5 | High | Reservations missed fills already made at the venue but not yet copied to the ledger (order adopted as FILLED, position not in the book) | Fixed: every authorisation ingests venue fills and child orders inside the locked transaction; if the venue is unreachable the buy is rejected (fail closed) and counted as a venue failure. `test_r5_…` |
+| R6 | Medium | A stop that triggered on a bar without volume budget was forgotten on the next bar | Fixed: persistent `triggered_at`; a triggered stop fills at the next open. `test_r6_…` |
+| R7 | Low/Med | Acceptance time was the decision time even after retries/backoff | Fixed: each attempt is stamped decision time + elapsed backoff/throttle time. `test_r7_…` |
+| R8 | Low | Frozen-config trigger only on new tables; `validation_max_drawdown` not frozen | Fixed: idempotent `ensure_paper_schema` installs the trigger on existing databases and fails closed on a pre-hardening schema; field frozen. `test_r8_…` |
+| R9 | Low | An automated HALT could downgrade an owner's FLATTEN / CANCEL_AND_HALT set by another process | Fixed: non-owner engage never lowers the mode; check + append under a row lock. `test_r9_…` |
+| R10 | Low (liveness) | Inside the locked transaction, authorisation and kill-switch refresh open a second pooled connection; with many threads on one pool this can wait for the pool timeout (fails closed) | Open, documented. Production runs one worker per account; a follow-up can pass the locked session to these reads |
+
+Remaining limitation found while verifying R1/R2 (not fixed in this PR): when a stop is handed over to a market exit
+(strategy sell or FLATTEN), the stop is reduced at decision time and the exit fills at the next bar's open, so the
+position is uncovered for the rest of the current bar (bar-level simulation has no intrabar prices). The same gap
+existed before. Planned fix: an OCO link (exit consumes the stop's lock only when it fills; whichever fills first
+cancels the other). Recorded in PROGRESS.md and the matrix.
+
+Note: the reviewer's own repository-level confirmation (`git status` clean) and scratch scripts were outside the
+repository; its scenarios were re-implemented as the tests above.
 
 ## Schema note
 No migrations exist yet (known issue). The hardening changed paper tables; a database created before this PR must

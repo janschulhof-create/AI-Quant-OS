@@ -4,9 +4,8 @@ The agent never runs code, never trades and cannot approve anything. Its only si
 validated hypothesis through the tool gateway, where the registry de-duplicates it (DISCOVERED state)."""
 from __future__ import annotations
 
-from enum import StrEnum
-
 import re
+from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.1 — 2026-12-12 (real Claude API acceptance run)
+## 0.5.1 — 2026-12-12 (real Claude API acceptance run)
 - Seven genuine AI research runs with the owner's key; evidence in `docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md`
   and `docs/evidence/real_llm/` (logs, DB export, AI-generated code).
 - Fixes found by the real runs: JSON-safe dates in run sources; billed usage and request ids kept for schema-invalid
@@ -8,6 +8,21 @@
   universe check; grammar designs no longer use the daily code budget; prompts describe the sandboxed-code path;
   unusable output from every model is `LLMOutputRejected`, not an outage; two descriptive length limits widened.
 - Tests are hermetic against a real key in the environment. New: `scripts/export_ai_evidence.py`.
+
+## 0.5.0 — 2026-12-12 (Phase 4: paper trading)
+- Simulated venue (`execution/paper_venue.py`) matched on real closed bars: next-open market fills with spread and
+  slippage, limit and protective stop orders (gaps fill through the stop), volume-capped partial fills, fees, symbol
+  precision and min-notional filters, venue rate limit, fault injection for tests. Separate persistent book.
+- Execution service: risk gate on every order, deterministic idempotent client ids, write-ahead order rows, bounded
+  retries with lookup after lost responses, client-side token bucket, cancels, idempotent fill sync, crash recovery
+  of unsent orders, reconciliation against the venue (mismatch → incident + HALT_NEW_ORDERS), append-only audit log.
+- Durable kill switch (`risk/persistence.py`); FLATTEN and CANCEL_AND_HALT now act on the paper venue.
+- Portfolio tracker (event-sourced from fills, per-strategy attribution, snapshots) and inverse-volatility allocator.
+- Paper engine: auto-enrols PAPER_TRADING strategies with a frozen config, forward-only, ATR protective stops, stale
+  data → NO TRADE; forward validation; paper performance auditor (may suspend, never promotes).
+- Real feed from checksum-verified Binance daily archives. Scheduled `paper_step`, `paper_reconcile`, `paper_audit`.
+  CLI `aiq paper status|step|reconcile|audit|feed-check`, `aiq kill-switch show|engage|release`.
+- Config: `config/paper.yaml` v1, `config/markets/binance_spot.yaml`. Risk limits and validation thresholds unchanged.
 
 ## 0.4.0 — 2026-12-12 (AI research engine)
 - Hybrid research: AI engine (`ai_research_cycle` → `ai_develop` → `ai_evaluate`) next to the grammar engine,

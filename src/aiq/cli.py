@@ -39,6 +39,13 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("ext_id", nargs="?")
     g.add_argument("--note", default="")
     sub.add_parser("secret-scan", help="scan git-tracked files for secret-shaped strings (exit 3 if any)")
+    pp = sub.add_parser("paper", help="paper trading (SIMULATED venue, real market data): status/step/reconcile/audit")
+    pp.add_argument("action", choices=["status", "step", "reconcile", "audit", "feed-check"])
+    ks = sub.add_parser("kill-switch", help="paper kill switch: show, engage a mode, or release (owner only)")
+    ks.add_argument("action", choices=["show", "engage", "release"])
+    ks.add_argument("--mode", choices=["HALT_NEW_ORDERS", "CANCEL_AND_HALT", "FLATTEN"], default="HALT_NEW_ORDERS")
+    ks.add_argument("--reason", default="")
+    ks.add_argument("--i-am-the-owner", action="store_true", help="required to release")
     a = ap.parse_args(argv)
     # Secrets: gitignored .env (never overrides real environment variables), then redact secrets in every log line.
     from .agents.credentials import install_log_redaction, load_dotenv
@@ -125,6 +132,8 @@ def main(argv: list[str] | None = None) -> int:
             if not a.ext_id:
                 ap.error("ext_id required")
             print(json.dumps(ai.decide_extension(a.ext_id, a.action == "adopt", "owner", a.note), indent=2))
+    elif a.cmd in ("paper", "kill-switch"):
+        return _paper_cli(s, a)
     elif a.cmd == "secret-scan":
         import subprocess
         from pathlib import Path
@@ -134,6 +143,60 @@ def main(argv: list[str] | None = None) -> int:
         hits = scan_for_secrets([REPO_ROOT / f for f in files if (REPO_ROOT / f).is_file()])
         print(json.dumps({"files_scanned": len(files), "hits": hits}, indent=2))
         return 3 if hits else 0
+    return 0
+
+
+def _paper_cli(s: Settings, a) -> int:
+    from datetime import UTC, datetime
+
+    from .agents.runtime import build_runtime
+    from .risk.engine import Mode
+    p = build_runtime(s)["paper"]()
+    now = datetime.now(UTC)
+    if a.cmd == "kill-switch":
+        if a.action == "engage":
+            p["kill"].engage(Mode(a.mode), "operator_cli", a.reason or "manual")
+        elif a.action == "release":
+            if not a.i_am_the_owner:
+                print("release requires --i-am-the-owner (only the owner may release the kill switch)")
+                return 2
+            p["kill"].release("owner", a.reason or "manual release")
+        print(json.dumps({"mode": p["kill"].refresh().value, "events": p["kill"].events()[-10:]}, indent=2))
+        return 0
+    if a.action == "step":
+        out = p["engine"].step(now)
+    elif a.action == "reconcile":
+        p["service"].sync(now)
+        out = p["service"].reconcile(now, p["cfg"]["quote_asset"])
+    elif a.action == "audit":
+        out = p["auditor"].audit(now)
+    elif a.action == "feed-check":
+        out = {}
+        for sym in ("BTCUSDT", "ETHUSDT"):
+            for tf in ("1h", "4h", "1d"):
+                try:
+                    df = p["engine"].feed.closed_bars(sym, tf, now, 3)
+                    import pandas as pd
+
+                    from .market_data.models import TIMEFRAME_FREQ
+                    close = df.index[-1] + pd.Timedelta(TIMEFRAME_FREQ[tf])
+                    age = (pd.Timestamp(now) - close).total_seconds()
+                    lim = p["risk"].limits.max_data_age_seconds[tf]
+                    out[f"{sym}:{tf}"] = {"last_bar_open": str(df.index[-1]), "last_close": float(df["close"].iloc[-1]),
+                                          "age_s": round(age), "max_age_s": lim, "fresh_enough": age <= lim}
+                except Exception as exc:  # noqa: BLE001
+                    out[f"{sym}:{tf}"] = {"error": str(exc)}
+    else:
+        book = p["tracker"].book()
+        out = {"simulated": True, "kill_switch": p["kill"].refresh().value, "cash": book["cash"],
+               "positions": book["positions"], "realized_pnl": book["realized_pnl"], "fees": book["fees"],
+               "enrollments": [{"strategy_id": e.strategy_id, "status": e.status, "symbol": e.symbol,
+                                "timeframe": e.timeframe, "forward_start": str(e.forward_start),
+                                "last_decision": e.last_decision} for e in p["engine"].enrollments()],
+               "open_orders": [{"coid": o.client_order_id, "side": o.side, "type": o.type, "qty": o.quantity,
+                                "status": o.status} for o in p["service"].orders({"NEW", "PARTIALLY_FILLED"})],
+               "recent_incidents": [e for e in p["service"].events() if e["severity"] == "incident"][-10:]}
+    print(json.dumps(out, indent=2, default=str))
     return 0
 
 

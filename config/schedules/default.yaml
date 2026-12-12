@@ -11,3 +11,8 @@ schedules:
   # Connector health check: one real call per literature provider; results in connector_health / source_calls.
   - {kind: connector_health, every_seconds: 21600, payload: {}}
   # alpha_discovery (LLM) is also enqueued by deterministic cycles' literature scans when LLM use is enabled.
+# Paper trading (SIMULATED venue, real market data from checksum-verified public archives). Forward-only, risk-gated.
+# Each step is idempotent (deterministic client order ids), so retries and restarts never duplicate orders.
+  - {kind: paper_step, every_seconds: 3600, payload: {}}
+  - {kind: paper_reconcile, every_seconds: 900, payload: {}}
+  - {kind: paper_audit, every_seconds: 86400, payload: {}}

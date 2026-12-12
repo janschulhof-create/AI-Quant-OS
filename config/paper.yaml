@@ -1,0 +1,42 @@
+# Paper trading configuration v1. SIMULATION ONLY: no exchange credentials, no real orders, live trading disabled.
+# Changing these values creates a new version and needs owner review. Risk limits live in config/risk/, not here.
+version: 1
+account: paper-default
+initial_cash: 100000.0
+quote_asset: USDT
+venue: simulated            # only "simulated" exists; any other value fails closed
+markets: markets/binance_spot.yaml   # relative to the config directory
+fill_model:                 # same assumptions as research (config/research.yaml costs) so paper and backtest compare
+  fee_bps: 10.0
+  half_spread_bps: 2.0
+  slippage_bps: 3.0
+  max_participation: 0.01   # max fraction of a bar's quote volume per order per bar -> partial fills above it
+  buy_lock_buffer: 0.01     # quote locked for a market buy = qty * reference price * (1 + buffer)
+  market_fill_grace_seconds: 300   # a market order sent <=5 min after a bar opened fills at that open
+execution:
+  max_submit_retries: 4     # bounded retries per order (network errors, rate limits)
+  backoff_seconds: [0.5, 1, 2, 4]
+  client_orders_per_second: 5
+  max_order_age_bars: 2     # unfilled remainders older than this are cancelled
+  max_consecutive_venue_failures: 3   # then the kill switch is engaged (HALT_NEW_ORDERS)
+  reconcile_qty_tolerance: 1.0e-8
+  reconcile_cash_tolerance: 0.01
+sizing:
+  rebalance_threshold: 0.02 # ignore target changes smaller than 2% of the strategy's capital
+  protective_stop: {atr_period: 14, atr_mult: 3.0}   # every buy carries a stop (required by the risk engine)
+allocation:
+  method: inverse_volatility
+  vol_lookback_bars: 60
+feed:
+  source: binance_public_archive_daily   # checksum-verified daily archives; no exchange API access
+  lookback_bars: {1h: 2000, 4h: 1200, 1d: 900}
+  max_catchup_bars: 500
+auditor:                    # Performance Auditor: may SUSPEND, never promotes to live
+  suspend_drawdown_pct: 15.0
+  max_shortfall_multiple: 3.0      # realised fill shortfall vs assumed half-spread+slippage
+  min_fills_for_shortfall: 5
+forward_validation:         # prospective evidence on bars after enrolment; never used for tuning
+  min_forward_days: 90
+  min_trades: 5
+  min_sharpe: 0.0
+  max_drawdown_multiple: 1.5       # forward max drawdown may not exceed 1.5x the validation-period drawdown

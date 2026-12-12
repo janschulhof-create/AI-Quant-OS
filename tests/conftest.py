@@ -47,7 +47,8 @@ def _no_real_llm_or_network(request, monkeypatch):
     """Tests never spend money or depend on the network unless marked `real_llm` / `network`.
     The real-API integration test (tests/real/) is opt-in and needs an explicit credential."""
     if request.node.get_closest_marker("real_llm") is None:
-        for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY_FILE", "ANTHROPIC_AUTH_TOKEN_FILE"):
+        for k in ("ANTHROPIC_API_KEY", "AIQ_ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY_FILE",
+                  "ANTHROPIC_AUTH_TOKEN_FILE"):
             monkeypatch.delenv(k, raising=False)
     if request.node.get_closest_marker("network") is None and request.node.get_closest_marker("real_llm") is None:
         import aiq.research.sources as src
@@ -56,14 +57,3 @@ def _no_real_llm_or_network(request, monkeypatch):
             raise src.SourceError("network disabled in tests (mark with @pytest.mark.network)")
         monkeypatch.setattr(src, "_get", offline)
 
-
-_CREDENTIAL_VARS = ("ANTHROPIC_API_KEY", "AIQ_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY_FILE")
-
-
-@pytest.fixture(autouse=True)
-def _no_real_credentials(request, monkeypatch):
-    """Hermetic tests: a real Anthropic key in the host environment (e.g. a cloud session that has
-    AIQ_ANTHROPIC_API_KEY) must not change test outcomes or cause billed calls. Only tests marked real_llm see it."""
-    if request.node.get_closest_marker("real_llm") is None:
-        for k in _CREDENTIAL_VARS:
-            monkeypatch.delenv(k, raising=False)

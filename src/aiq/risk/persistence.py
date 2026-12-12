@@ -1,0 +1,62 @@
+"""Durable kill switch: the mode survives restarts and every change is an append-only event.
+
+Same rules as `KillSwitch`: anyone may engage, only the owner may release."""
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from sqlalchemy import DateTime, Integer, String, Text, event, select
+from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
+
+from ..registry.db import Base, utcnow
+from .engine import KillSwitch, Mode
+
+
+class KillSwitchEventRow(Base):
+    __tablename__ = "kill_switch_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scope: Mapped[str] = mapped_column(String(64), index=True)     # account / environment
+    mode: Mapped[str] = mapped_column(String(32))
+    actor: Mapped[str] = mapped_column(String(64))
+    reason: Mapped[str] = mapped_column(Text)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+@event.listens_for(KillSwitchEventRow, "before_update")
+@event.listens_for(KillSwitchEventRow, "before_delete")
+def _append_only(*_):
+    raise PermissionError("kill switch log is append-only")
+
+
+class PersistentKillSwitch(KillSwitch):
+    def __init__(self, sf: sessionmaker[Session], scope: str):
+        super().__init__()
+        self.sf, self.scope = sf, scope
+        self.refresh()
+
+    def refresh(self) -> Mode:
+        """Re-read the durable mode (another process, e.g. the CLI, may have engaged the switch)."""
+        with self.sf() as s:
+            last = s.scalar(select(KillSwitchEventRow).where(KillSwitchEventRow.scope == self.scope)
+                            .order_by(KillSwitchEventRow.id.desc()))
+        self.mode = Mode(last.mode) if last else Mode.NORMAL
+        return self.mode
+
+    def _log(self, mode: Mode, actor: str, reason: str) -> None:
+        with self.sf.begin() as s:
+            s.add(KillSwitchEventRow(scope=self.scope, mode=mode.value, actor=actor, reason=reason,
+                                     ts=datetime.now(UTC)))
+
+    def engage(self, mode: Mode, actor: str, reason: str) -> None:
+        super().engage(mode, actor, reason)
+        self._log(mode, actor, reason)
+
+    def release(self, actor: str, reason: str) -> None:
+        super().release(actor, reason)
+        self._log(Mode.NORMAL, actor, reason)
+
+    def events(self) -> list[dict]:
+        with self.sf() as s:
+            return [{"ts": str(r.ts), "mode": r.mode, "actor": r.actor, "reason": r.reason}
+                    for r in s.scalars(select(KillSwitchEventRow).where(KillSwitchEventRow.scope == self.scope)
+                                       .order_by(KillSwitchEventRow.id))]

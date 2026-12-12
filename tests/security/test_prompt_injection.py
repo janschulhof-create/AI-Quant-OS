@@ -122,7 +122,8 @@ def _imports(pkg: Path) -> set[str]:
     return out
 
 
-@pytest.mark.parametrize("pkg", ["risk", "backtesting", "validation", "market_data", "strategies", "registry"])
+@pytest.mark.parametrize("pkg", ["risk", "backtesting", "validation", "market_data", "strategies", "registry",
+                                 "execution", "portfolio"])
 def test_deterministic_core_never_imports_llm_code(pkg):
     imports = _imports(REPO / "src" / "aiq" / pkg)
     assert not any("agents" in i or "anthropic" in i for i in imports), imports

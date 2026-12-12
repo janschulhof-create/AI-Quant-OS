@@ -1,0 +1,3 @@
+2026-12-12T20:45:51Z orchestrator restarted (SIGTERM) to load commit 497424e
+2026-12-12T21:03:45Z orchestrator restarted (SIGTERM) to load commit 184e18d; overlay max_runs_per_day 6->12 (cost caps unchanged)
+2026-12-12T21:25:47Z orchestrator restarted (SIGTERM) to load commit e7dce46

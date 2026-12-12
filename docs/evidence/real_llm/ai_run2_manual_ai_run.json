@@ -1,0 +1,128 @@
+{
+  "ai_engine": {
+    "runs": [
+      {
+        "n": 2,
+        "status": "DONE",
+        "started": "2026-12-12 20:10:23.009439+00:00",
+        "summary": {
+          "directions": 3,
+          "sources": 8,
+          "source_errors": 14,
+          "hypotheses": 3,
+          "designs": [
+            {
+              "id": "ai:2:0",
+              "approach": "grammar"
+            },
+            {
+              "id": "ai:2:1",
+              "approach": "grammar"
+            }
+          ]
+        },
+        "availability": "ACTIVE"
+      },
+      {
+        "n": 1,
+        "status": "FAILED",
+        "started": "2026-12-12 20:01:42.663322+00:00",
+        "summary": {
+          "reason": "interrupted; no task left in flight"
+        },
+        "availability": "ACTIVE"
+      }
+    ],
+    "strategies": [
+      {
+        "id": "ai:2:0",
+        "status": "GRAMMAR",
+        "verdict": null,
+        "strategy_id": null,
+        "family": "trend_following",
+        "pass_fraction": null
+      },
+      {
+        "id": "ai:2:1",
+        "status": "GRAMMAR",
+        "verdict": null,
+        "strategy_id": null,
+        "family": "breakout",
+        "pass_fraction": null
+      }
+    ],
+    "grammar_extensions": []
+  },
+  "usage": [
+    {
+      "agent": "research_orchestrator",
+      "model": "claude-haiku-5-5",
+      "status": "cached",
+      "calls": 1,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cost_usd": 0.0,
+      "avg_latency_ms": 0
+    },
+    {
+      "agent": "quant_research",
+      "model": "claude-sonnet-5-5",
+      "status": "ok",
+      "calls": 1,
+      "input_tokens": 2869,
+      "output_tokens": 1159,
+      "cost_usd": 0.017328,
+      "avg_latency_ms": 10174
+    },
+    {
+      "agent": "quant_research",
+      "model": "claude-sonnet-5-5",
+      "status": "fatal_error",
+      "calls": 1,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cost_usd": 0.0,
+      "avg_latency_ms": 14406
+    },
+    {
+      "agent": "alpha_discovery",
+      "model": "claude-sonnet-5-5",
+      "status": "ok",
+      "calls": 1,
+      "input_tokens": 5179,
+      "output_tokens": 2828,
+      "cost_usd": 0.038638,
+      "avg_latency_ms": 21990
+    },
+    {
+      "agent": "research_orchestrator",
+      "model": "claude-haiku-5-5",
+      "status": "ok",
+      "calls": 1,
+      "input_tokens": 1642,
+      "output_tokens": 998,
+      "cost_usd": 0.003316,
+      "avg_latency_ms": 6931
+    },
+    {
+      "agent": "quant_research",
+      "model": "claude-haiku-5-5",
+      "status": "ok",
+      "calls": 1,
+      "input_tokens": 2906,
+      "output_tokens": 3414,
+      "cost_usd": 0.009988,
+      "avg_latency_ms": 15889
+    }
+  ],
+  "availability": {
+    "status": "ACTIVE",
+    "available": true,
+    "reason": "API reachable, credential present, budget available",
+    "spent_today_usd": 0.06927,
+    "spent_month_usd": 0.06927,
+    "daily_cap_usd": 2.0,
+    "monthly_cap_usd": 30.0,
+    "credential_source": "env:AIQ_ANTHROPIC_API_KEY (fingerprint 392f44f1)"
+  }
+}

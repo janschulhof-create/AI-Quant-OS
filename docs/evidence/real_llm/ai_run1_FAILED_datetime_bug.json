@@ -1,0 +1,37 @@
+{
+  "ai_engine": {
+    "runs": [
+      {
+        "n": 1,
+        "status": "RUNNING",
+        "started": "2026-12-12 20:01:42.663322+00:00",
+        "summary": null,
+        "availability": "ACTIVE"
+      }
+    ],
+    "strategies": [],
+    "grammar_extensions": []
+  },
+  "usage": [
+    {
+      "agent": "research_orchestrator",
+      "model": "claude-haiku-5-5",
+      "status": "ok",
+      "calls": 1,
+      "input_tokens": 1642,
+      "output_tokens": 998,
+      "cost_usd": 0.003316,
+      "avg_latency_ms": 6931
+    }
+  ],
+  "availability": {
+    "status": "ACTIVE",
+    "available": true,
+    "reason": "API reachable, credential present, budget available",
+    "spent_today_usd": 0.003316,
+    "spent_month_usd": 0.003316,
+    "daily_cap_usd": 2.0,
+    "monthly_cap_usd": 30.0,
+    "credential_source": "env:AIQ_ANTHROPIC_API_KEY (fingerprint 392f44f1)"
+  }
+}

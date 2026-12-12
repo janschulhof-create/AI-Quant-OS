@@ -1,0 +1,10 @@
+diff -r config/research_loop.yaml /tmp/aiq-config-accel/research_loop.yaml
+21c21
+<   max_runs_per_day: 6               # AI research runs (each: directions -> literature -> hypotheses -> designs)
+---
+>   max_runs_per_day: 12              # AI research runs (each: directions -> literature -> hypotheses -> designs)
+diff -r config/schedules/default.yaml /tmp/aiq-config-accel/schedules/default.yaml
+10c10
+<   - {kind: ai_research_cycle, every_seconds: 10800, payload: {}}
+---
+>   - {kind: ai_research_cycle, every_seconds: 1200, payload: {}}

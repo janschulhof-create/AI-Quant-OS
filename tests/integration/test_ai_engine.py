@@ -131,7 +131,9 @@ def test_ai_pipeline_end_to_end_simulated(env):  # noqa: F811
     # every agent ran, through the gateway, with its configured model tier
     used = {n for n, _ in prov.calls}
     assert used == set(SCRIPT)
-    assert ("StrategyCode", "claude-opus-5-5") in prov.calls and ("ResearchDirections", "claude-haiku-5-5") in prov.calls
+    code_models = [m for n, m in prov.calls if n == "StrategyCode"]
+    assert code_models == ["claude-sonnet-5-5", "claude-opus-5-5"]        # escalation after the failed attempt
+    assert ("ResearchDirections", "claude-haiku-5-5") in prov.calls
     agents = {r["agent"] for r in rt["llm"].usage_by_agent()}
     assert {"research_orchestrator", "alpha_discovery", "quant_research", "strategy_developer", "optimization",
             "critic"} <= agents
@@ -183,6 +185,42 @@ def test_interrupted_ai_task_resumes_without_redoing_paid_work(env):  # noqa: F8
     assert strat.status == "EVALUATED"
     assert [n for n, _ in prov.calls].count("StrategyCode") == 2     # not developed again after the crash
     assert [n for n, _ in prov.calls].count("OptimizationProposal") == 2
+
+
+def test_grammar_extension_is_proposed_reviewed_and_generalised(env):  # noqa: F811
+    import yaml
+    cfg = env / "config" / "research_loop.yaml"
+    loop = yaml.safe_load(cfg.read_text())
+    loop["ai_engine"]["grammar_extension_min_pass"] = 0.0   # test only: propose whatever was evaluated
+    cfg.write_text(yaml.safe_dump(loop))
+    clock = Clock()
+    rt = _rt(SimulatedProvider(SCRIPT), clock)
+    rt["store"].enqueue("ai_research_cycle", {}, "ai-ext")
+    _drain(rt, clock)
+    [ext] = rt["ai"].extensions()
+    assert ext["status"] == "PROPOSED" and ext["version"] == 1 and ext["evidence"]["lookahead_passed"]
+    out = rt["ai"].decide_extension(ext["id"], adopt=True, note="test review")
+    assert out["status"] == "ADOPTED" and out["generalisation_runs"] == ["ai:1:0:gen:ETHUSDT:1d"]
+    _drain(rt, clock)
+    gen = [a for a in rt["ai"].ai_strategies() if ":gen:" in a["id"]]
+    assert gen and gen[0]["status"] in ("EVALUATED", "DUPLICATE_BEHAVIOUR", "CRITIC_VETO")
+    with rt["store"].sf() as s:
+        assert s.scalars(select(ExperimentRow).where(ExperimentRow.kind == "grammar_extension_decision")).first()
+
+
+def test_repeated_hypothesis_is_not_developed_again(env):  # noqa: F811
+    clock = Clock()
+    prov = SimulatedProvider(SCRIPT)
+    rt = _rt(prov, clock)
+    rt["store"].enqueue("ai_research_cycle", {}, "ai-a")
+    _drain(rt, clock)
+    clock.now += timedelta(days=1)
+    rt["store"].enqueue("ai_research_cycle", {}, "ai-b")          # the "model" proposes the same idea again
+    _drain(rt, clock)
+    runs = sorted(_rows(rt, AIRunRow), key=lambda r: r.n)
+    assert len(runs) == 2 and runs[1].summary["designs"] == [{"id": "ai:2:0", "skipped": "duplicate hypothesis"}]
+    assert len(_rows(rt, AIStrategyRow)) == 1
+    assert [n for n, _ in prov.calls].count("StrategyDesign") == 1
 
 
 def test_thresholds_and_risk_limits_unchanged():

@@ -244,6 +244,53 @@ def test_model_choice_by_agent_and_per_agent_accounting(sf):
     g, prov = gw(sf, [{"value": 1}, {"value": 2}])
     g.run_agent("strategy_developer", instructions="i", task="t1", schema=Answer)
     g.run_agent("research_orchestrator", instructions="i", task="t2", schema=Answer)
-    assert prov.calls == ["claude-opus-5-5", "claude-haiku-5-5"]
+    assert prov.calls == ["claude-sonnet-5-5", "claude-haiku-5-5"]
     by = {r["agent"]: r for r in g.usage_by_agent()}
     assert by["strategy_developer"]["cost_usd"] > by["research_orchestrator"]["cost_usd"] > 0
+
+
+def test_escalation_tier(sf):
+    g, prov = gw(sf, [{"value": 1}])
+    g.run_agent("strategy_developer", escalate=True, instructions="i", task="t", schema=Answer)
+    assert prov.calls == ["claude-opus-5-5"]
+
+
+def test_concurrent_reservations_never_exceed_the_daily_cap(tmp_path):
+    """20 threads ask at the same time for a call whose worst case is 0.16 USD+. While all are in flight, the open
+    reservations must never exceed the 2 USD cap, so at most 12 may start; the rest are refused before sending."""
+    import threading
+    sf2 = make_session_factory(f"sqlite:///{tmp_path / 'conc.db'}")
+    started, refused, ok = [], [], []
+    release = threading.Event()
+
+    class Blocking(FakeProvider):
+        def complete(self, **kw):
+            started.append(1)
+            release.wait(timeout=20)
+            return ProviderResponse(Answer(value=1), 1000, 200, kw["model"], "msg_test | req_test")
+
+    g = LLMGateway(policy(), Blocking([]), sf2, runtime_enabled=True, sleep=lambda s: None)
+
+    def one(i):
+        try:
+            g.run(agent="critic", tier="reasoning", instructions="i", task=f"t{i}", schema=Answer, max_tokens=8000,
+                  use_cache=False)
+            ok.append(i)
+        except BudgetExceeded:
+            refused.append(i)
+    ts = [threading.Thread(target=one, args=(i,)) for i in range(20)]
+    [t.start() for t in ts]
+    import time as _t
+    deadline = _t.time() + 20
+    while len(started) + len(refused) < 20 and _t.time() < deadline:
+        _t.sleep(0.02)
+    in_flight = len(started)
+    release.set()
+    [t.join() for t in ts]
+    worst = g.cost("claude-opus-5-5", 0, 8000)
+    assert in_flight <= int(2.0 // worst) and len(refused) == 20 - in_flight, (in_flight, len(refused))
+    from sqlalchemy import select
+    with sf2() as s:
+        rows = list(s.scalars(select(UsageRow).where(UsageRow.status == "ok")))
+    assert len(rows) == in_flight and all(r.request_id == "msg_test | req_test" for r in rows)
+    assert not [r for r in g.usage_by_agent() if r["status"] == "reserved"]

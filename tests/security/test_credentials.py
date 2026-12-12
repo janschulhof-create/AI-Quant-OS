@@ -106,3 +106,10 @@ def test_key_provided_at_runtime_is_picked_up_without_restart(tmp_path, monkeypa
     monkeypatch.setenv("ANTHROPIC_API_KEY", FAKE)
     a = g.availability(probe=False)
     assert a["status"] == "ACTIVE" and g.enabled and FAKE not in a["credential_source"]
+
+
+def test_anthropic_key_alias_for_hosts_that_strip_the_standard_name():
+    c = anthropic_credential({"AIQ_ANTHROPIC_API_KEY": FAKE})
+    assert c.present and c.source == "env:AIQ_ANTHROPIC_API_KEY" and FAKE not in repr(c)
+    # the standard name still wins when both are set
+    assert anthropic_credential({"ANTHROPIC_API_KEY": FAKE, "AIQ_ANTHROPIC_API_KEY": FAKE + "x"}).name == "ANTHROPIC_API_KEY"

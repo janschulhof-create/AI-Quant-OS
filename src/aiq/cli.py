@@ -34,6 +34,10 @@ def main(argv: list[str] | None = None) -> int:
     ds.add_argument("--port", type=int, default=8765)
     cr = sub.add_parser("cost-report", help="write the dashboard as a static HTML file")
     cr.add_argument("--out", default="reports/operations_dashboard.html")
+    g = sub.add_parser("grammar", help="list / adopt / reject proposed grammar extensions (owner review)")
+    g.add_argument("action", choices=["list", "adopt", "reject"])
+    g.add_argument("ext_id", nargs="?")
+    g.add_argument("--note", default="")
     sub.add_parser("secret-scan", help="scan git-tracked files for secret-shaped strings (exit 3 if any)")
     a = ap.parse_args(argv)
     # Secrets: gitignored .env (never overrides real environment variables), then redact secrets in every log line.
@@ -112,6 +116,15 @@ def main(argv: list[str] | None = None) -> int:
             Path(a.out).parent.mkdir(parents=True, exist_ok=True)
             Path(a.out).write_text(render_html(snapshot(rt)))
             print(a.out)
+    elif a.cmd == "grammar":
+        from .agents.runtime import build_runtime
+        ai = build_runtime(s)["ai"]
+        if a.action == "list":
+            print(json.dumps(ai.extensions(), indent=2, default=str))
+        else:
+            if not a.ext_id:
+                ap.error("ext_id required")
+            print(json.dumps(ai.decide_extension(a.ext_id, a.action == "adopt", "owner", a.note), indent=2))
     elif a.cmd == "secret-scan":
         import subprocess
         from pathlib import Path

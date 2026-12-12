@@ -1,0 +1,8 @@
+# Sandbox isolation check (test fixture code, SYNTHETIC data), run as uid 0
+isolation: {'process': True, 'empty_env': True, 'rlimits': True, 'dropped_to_nobody': True, 'network_namespace': True, 'static_check': True}
+net_probe inside sandbox: network blocked (OSError)
+USER       PID CMD
+nobody    2418 /home/user/ai-quant-os/.venv/bin/python3 -I -S /tmp/aiq-sbx-3ulfrwv5/runner.py /tmp/aiq-sbx-3ulfrwv5
+root      2422 ps -o user,pid,cmd --ppid 2408
+clean fixture lookahead: True
+leaky fixture lookahead passed: False violations: 2

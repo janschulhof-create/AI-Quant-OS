@@ -4,6 +4,7 @@
 # (ANTHROPIC_API_KEY / ANTHROPIC_API_KEY_FILE / gitignored .env) AND the kill switch AIQ_LLM_ENABLED is not `false`.
 version: 2
 enabled: true             # owner approved paid API use on 2026-12-12 (with the caps below)
+reservation_ttl_seconds: 1800   # open worst-case reservations (concurrent calls) count against the caps
 min_remaining_usd: 0.05   # AI research pauses when less than this remains of the daily or monthly cap
 provider_cooldown_seconds: 900   # API unreachable -> pause, then free probe (Models API) before resuming
 auth_cooldown_seconds: 3600      # 401/403 -> pause; re-probed hourly (e.g. after the key is replaced)
@@ -22,13 +23,13 @@ tiers:                     # primary model first, then fallbacks (verified again
   reasoning: [claude-opus-5-5, claude-sonnet-5-5]
   general: [claude-sonnet-5-5, claude-haiku-5-5]
   cheap: [claude-haiku-5-5, claude-sonnet-5-5]
-# Model choice by task complexity. Writing executable code and adversarial review get the strongest model;
-# planning and parameter suggestions use the cheap tier.
+# Model choice by task complexity: adversarial review gets the strongest model; code starts on Sonnet and ESCALATES to
+# Opus after a failed attempt (escalation_tier); planning and parameter suggestions use the cheap tier.
 agents:
   research_orchestrator: {tier: cheap, effort: medium, max_tokens: 4000}
   alpha_discovery: {tier: general, effort: high, max_tokens: 6000}
-  quant_research: {tier: general, effort: high, max_tokens: 5000}
-  strategy_developer: {tier: reasoning, effort: high, max_tokens: 6000}
+  quant_research: {tier: general, escalation_tier: reasoning, effort: high, max_tokens: 5000}
+  strategy_developer: {tier: general, escalation_tier: reasoning, effort: high, max_tokens: 6000}  # retry -> Opus
   optimization: {tier: cheap, effort: medium, max_tokens: 2000}
   critic: {tier: reasoning, effort: high, max_tokens: 4000}
 pricing_usd_per_mtok:      # conservative list prices; Haiku uses its >100K-prompt rate as worst case

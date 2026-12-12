@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0 — 2026-12-12 (AI research engine)
+- Hybrid research: AI engine (`ai_research_cycle` → `ai_develop` → `ai_evaluate`) next to the grammar engine,
+  sharing registry, validation, lifecycle and the new research memory.
+- Runtime agents: research orchestrator, alpha discovery, quant research, strategy developer, optimization, critic.
+  Model by task complexity with escalation (Sonnet → Opus) after a failed attempt.
+- Sandbox for AI code: AST contract, `nobody`, network namespace, rlimits, empty env; never receives holdout bars.
+- Connectors: OpenAlex, Crossref, arXiv, Semantic Scholar, GitHub with call records, health, cool-down fallback.
+- Claude API: credentials from env / *_FILE / .env, log redaction, secret scan, automatic activation, pause/resume
+  (budget, outage, auth), atomic worst-case budget reservations, request ids, per-agent cost dashboard.
+- Grammar extensions: proposed automatically, adopted only by the owner (ledgered), generalised over the universe.
+- DSR uses the stricter of dev-trial and validation-reuse contexts. Thresholds and risk limits unchanged.
+
 ## 0.3.0 — 2026-12-12 (Continuous Autonomous Research Loop)
 - Audit result: Phase 2 had a scheduler and restart recovery, but research was a weekly re-run of the fixed library
   (a re-run skipped everything), with no failure analysis, no new strategy generation and no budgets beyond LLM caps.

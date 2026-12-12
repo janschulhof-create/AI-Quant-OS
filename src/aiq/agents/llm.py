@@ -138,6 +138,8 @@ class AnthropicProvider:
                 anthropic.InternalServerError) as exc:
             raise TransientProviderError(f"{type(exc).__name__}") from exc
         except anthropic.APIStatusError as exc:
+            if exc.status_code in (401, 403):  # an invalid key must keep the state PAUSED_AUTH, not PAUSED_PROVIDER
+                raise AuthError(f"HTTP {exc.status_code}: authentication/permission failed") from exc
             raise FatalProviderError(f"HTTP {exc.status_code}") from exc
 
     def complete(self, *, model, system, user, schema, max_tokens, effort):

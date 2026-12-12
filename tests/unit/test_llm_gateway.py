@@ -305,3 +305,18 @@ def test_concurrent_reservations_never_exceed_the_daily_cap(tmp_path):
         rows = list(s.scalars(select(UsageRow).where(UsageRow.status == "ok")))
     assert len(rows) == in_flight and all(r.request_id == "msg_test | req_test" for r in rows)
     assert not [r for r in g.usage_by_agent() if r["status"] == "reserved"]
+
+
+def test_probe_maps_401_to_auth_error():
+    # Found while testing a real invalid key on 2026-12-12: the free Models API probe mapped 401 to a provider error.
+    import anthropic
+    import httpx
+
+    class Models:
+        def retrieve(self, model):
+            req = httpx.Request("GET", "https://api.anthropic.com/v1/models/x")
+            raise anthropic.AuthenticationError("invalid x-api-key", response=httpx.Response(401, request=req), body=None)
+
+    from aiq.agents.llm import AuthError
+    with pytest.raises(AuthError):
+        AnthropicProvider(client=SimpleNamespace(models=Models())).probe("claude-haiku-5-5")

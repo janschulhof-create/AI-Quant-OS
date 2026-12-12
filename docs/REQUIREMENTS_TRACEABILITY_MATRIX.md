@@ -166,7 +166,7 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 |---|---|---|
 | Scheduled data updates, evaluation, discovery, backtesting, validation, health | ✅ / ⏳ | `config/schedules/default.yaml` (data_refresh, research_cycle watchdog, ai_research_cycle, connector_health, strategy_monitor, system_health) |
 | Persistent state across restarts, bounded concurrency, recovery, safe shutdown | ✅ | Real kill -9 / Docker restart run; `test_restart_recovery_*`, `test_interrupted_ai_task_resumes_*` |
-| Daily/weekly/monthly reports | ❌ | Per-cycle reports only (`reports/cycles/`) |
+| Daily/weekly/monthly reports (performance, costs, risks, failed strategies, successful experiments, operational issues, recommended actions) | ✅ | `monitoring/reports.py`, scheduled `periodic_reports` (hourly tick, one report per closed UTC day / ISO week / month), `aiq report`; generated from the real platform DB (`docs/evidence/reports/`) | `test_periodic_reports.py` (4); delivery by Telegram/email ❌ (needs a bot token: owner decision) |
 
 ## §19 Deployment and promotion
 | Req | Status | Evidence |

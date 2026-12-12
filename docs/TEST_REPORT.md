@@ -1,6 +1,14 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-12 (periodic reports), Python 3.13, PostgreSQL 16, pytest 9.2.0
+- Command: `uv run pytest`. Result: **193 passed, 2 skipped** (opt-in real Claude API tests). Ruff: only the
+  pre-existing E501 in `agents/credentials.py`.
+- New: `tests/unit/test_periodic_reports.py` (4 tests, SYNTHETIC records: calendar-aligned periods, figures read
+  only from the period, recommendations, idempotent writing, empty database reports nothing invented).
+- Real: `aiq report daily` against the development PostgreSQL (`docs/evidence/reports/`).
+
+## Run before that
 - Date: 2026-12-12 (Phase 4 paper trading), Python 3.13, SQLite, pytest 9.2.0
 - Command: `uv run pytest`. Result: **187 passed, 4 skipped** (2 PostgreSQL tests: `AIQ_TEST_DATABASE_URL` not set in
   this container; 2 opt-in real Claude API tests). `ruff check src tests scripts`: 1 pre-existing E501 in

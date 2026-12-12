@@ -33,6 +33,16 @@
 To disable immediately, set `AIQ_LLM_ENABLED=false`. Research agents stop. Data refresh, backtesting, risk and
 (later) paper trading keep running.
 
+## Periodic reports (§18)
+- The orchestrator's hourly `periodic_reports` task writes, once per closed UTC period, `reports/periodic/daily/<YYYY-MM-DD>.md`,
+  `weekly/<YYYY-Www>.md` and `monthly/<YYYY-MM>.md` (plus `.json`). A missed tick or a restart only delays a report.
+- Manually: `uv run aiq report daily|weekly|monthly [--label 2026-12-11|2026-W50|2026-11] [--overwrite]`, or
+  `uv run aiq report due` for everything still missing.
+- Content: paper performance (SIMULATED venue), LLM and simulated trading costs, kill-switch changes, order rejections,
+  execution incidents, holdout accesses, lifecycle transitions (failed and successful), ledgered experiments, task
+  failures, LLM availability changes, unhealthy connectors, market-data age, and rule-based recommended actions. A
+  section whose source table does not exist yet says so; nothing is estimated.
+
 ## Failure handling
 | Symptom | Behaviour | Action |
 |---|---|---|

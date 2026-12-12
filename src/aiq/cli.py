@@ -39,6 +39,10 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("ext_id", nargs="?")
     g.add_argument("--note", default="")
     sub.add_parser("secret-scan", help="scan git-tracked files for secret-shaped strings (exit 3 if any)")
+    rp = sub.add_parser("report", help="write the daily / weekly / monthly operating report (default: last closed period)")
+    rp.add_argument("period", choices=["daily", "weekly", "monthly", "due"])
+    rp.add_argument("--label", default=None, help="e.g. 2026-12-11, 2026-W50, 2026-11")
+    rp.add_argument("--overwrite", action="store_true")
     pp = sub.add_parser("paper", help="paper trading (SIMULATED venue, real market data): status/step/reconcile/audit")
     pp.add_argument("action", choices=["status", "step", "reconcile", "audit", "feed-check"])
     ks = sub.add_parser("kill-switch", help="paper kill switch: show, engage a mode, or release (owner only)")
@@ -70,6 +74,18 @@ def main(argv: list[str] | None = None) -> int:
         for row in out["results"]:
             print(f"{row['strategy_id']:45s} {row['verdict']:20s} "
                   f"OOS SR={row.get('oos_sharpe', float('nan')):6.2f} fails={row.get('failed_hard', '')}")
+    elif a.cmd == "report":
+        from datetime import UTC, datetime
+
+        from .monitoring.reports import builder_for, generate_due, parse_period, write_report
+        from .registry.db import make_session_factory
+        b = builder_for(s, make_session_factory(s.database_url).kw["bind"])
+        out_dir = s.reports_dir / "periodic"
+        if a.period == "due":
+            print(json.dumps(generate_due(b, out_dir), indent=2))
+        else:
+            path = write_report(b, parse_period(a.period, a.label, datetime.now(UTC)), out_dir, a.overwrite)
+            print(path or "report exists (use --overwrite)")
     elif a.cmd == "verify-ledger":
         from .registry.db import Registry, make_session_factory
         ok, n = Registry(make_session_factory(s.database_url)).verify_ledger()

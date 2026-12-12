@@ -141,12 +141,18 @@ class AnthropicProvider:
             raise FatalProviderError(f"HTTP {exc.status_code}") from exc
 
     def complete(self, *, model, system, user, schema, max_tokens, effort):
+        """One billed call with a JSON-schema output format. Parsing is done here, not inside the SDK, so a reply
+        that violates a constraint the API does not enforce (e.g. maxLength) still reports its billed usage and
+        request id (real run 2026-12-12: the SDK's parse() raised before usage could be read)."""
         import anthropic
+        from anthropic.lib._parse._transform import transformed_json_schema
+        from pydantic import TypeAdapter
+        fmt = {"type": "json_schema", "schema": transformed_json_schema(TypeAdapter(schema))}
         try:
-            resp = self.client.messages.parse(
+            resp = self.client.messages.create(
                 model=model, max_tokens=max_tokens, system=system,
                 messages=[{"role": "user", "content": user}],
-                output_format=schema, output_config={"effort": effort},
+                output_config={"effort": effort, "format": fmt},
             )
         except (anthropic.RateLimitError, anthropic.APIConnectionError, anthropic.APITimeoutError,
                 anthropic.InternalServerError) as exc:
@@ -162,9 +168,14 @@ class AnthropicProvider:
         billed = (usage.input_tokens, usage.output_tokens, resp.model, rid)
         if resp.stop_reason == "refusal":
             raise FatalProviderError(f"refusal: {getattr(resp.stop_details, 'category', None)}", billed)
-        if resp.stop_reason == "max_tokens" or resp.parsed_output is None:
-            raise FatalProviderError(f"no valid structured output (stop_reason={resp.stop_reason})", billed)
-        return ProviderResponse(resp.parsed_output, usage.input_tokens, usage.output_tokens, resp.model, rid)
+        if resp.stop_reason == "max_tokens":
+            raise FatalProviderError("no valid structured output (stop_reason=max_tokens)", billed)
+        text = "".join(getattr(b, "text", "") for b in resp.content if getattr(b, "type", None) == "text")
+        try:
+            parsed = schema.model_validate_json(text)
+        except ValidationError as exc:
+            raise FatalProviderError(f"structured output failed schema validation: {str(exc)[:400]}", billed) from exc
+        return ProviderResponse(parsed, usage.input_tokens, usage.output_tokens, resp.model, rid)
 
 
 # ------------------------------------------------------------------ gateway

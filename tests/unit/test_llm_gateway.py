@@ -148,29 +148,40 @@ def test_unknown_model_pricing_fails_closed(sf):
         run(g)
 
 
+def _msg(stop, text, out=5, rid="msg_x"):
+    return SimpleNamespace(stop_reason=stop, content=[SimpleNamespace(type="text", text=text)], model="claude-opus-5-5",
+                           id=rid, _request_id="req_x", usage=SimpleNamespace(input_tokens=10, output_tokens=out),
+                           stop_details=SimpleNamespace(category="cyber"))
+
+
+class _Msgs:
+    def __init__(self, resp, captured=None):
+        self.resp, self.captured = resp, captured if captured is not None else {}
+
+    def create(self, **kw):
+        self.captured.update(kw)
+        return self.resp
+
+
 def test_anthropic_provider_maps_request_and_refusal():
     captured = {}
-
-    class Msgs:
-        def __init__(self, resp):
-            self.resp = resp
-
-        def parse(self, **kw):
-            captured.update(kw)
-            return self.resp
-
-    ok = SimpleNamespace(stop_reason="end_turn", parsed_output=Answer(value=3), model="claude-opus-5-5",
-                         usage=SimpleNamespace(input_tokens=10, output_tokens=5), stop_details=None)
-    p = AnthropicProvider(client=SimpleNamespace(messages=Msgs(ok)))
+    p = AnthropicProvider(client=SimpleNamespace(messages=_Msgs(_msg("end_turn", '{"value": 3}'), captured)))
     r = p.complete(model="claude-opus-5-5", system="s", user="u", schema=Answer, max_tokens=100, effort="high")
-    assert r.parsed.value == 3 and captured["output_format"] is Answer
-    assert captured["output_config"] == {"effort": "high"} and captured["messages"][0]["role"] == "user"
-    refusal = SimpleNamespace(stop_reason="refusal", parsed_output=None, model="m",
-                              usage=SimpleNamespace(input_tokens=1, output_tokens=0),
-                              stop_details=SimpleNamespace(category="cyber"))
+    assert r.parsed.value == 3 and r.request_id == "msg_x | req_x"
+    cfg = captured["output_config"]
+    assert cfg["effort"] == "high" and cfg["format"]["type"] == "json_schema" and captured["messages"][0]["role"] == "user"
     with pytest.raises(FatalProviderError, match="refusal"):
-        AnthropicProvider(client=SimpleNamespace(messages=Msgs(refusal))).complete(
+        AnthropicProvider(client=SimpleNamespace(messages=_Msgs(_msg("refusal", "")))).complete(
             model="m", system="s", user="u", schema=Answer, max_tokens=1, effort="low")
+
+
+def test_schema_violating_output_is_billed_with_request_id(sf):
+    # Regression (real run 2026-12-12): a reply violating maxLength raised inside the SDK and its billed tokens were
+    # recorded as 0. Now the provider validates itself and the gateway records the real usage before falling back.
+    with pytest.raises(FatalProviderError) as ei:
+        AnthropicProvider(client=SimpleNamespace(messages=_Msgs(_msg("end_turn", '{"value": "x"}', out=7)))).complete(
+            model="m", system="s", user="u", schema=Answer, max_tokens=50, effort="low")
+    assert "schema validation" in str(ei.value) and ei.value.usage[:2] == (10, 7) and "msg_x" in ei.value.usage[3]
 
 
 # ---------------------------------------------------------------- availability: automatic pause / resume

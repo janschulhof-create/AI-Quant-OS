@@ -45,7 +45,8 @@ _Last updated: 2026-12-13 (integration of PRs #7–#11)_
 - [ ] Deploy the orchestrator as a long-running service on a host the owner controls (the dev container is ephemeral)
 - [ ] A strategy that reaches PAPER_TRADING (none so far: every research run ended NO TRADE)
 - [ ] Fresher market data for 1h/4h paper trading (exchange API access needs owner approval of a network host)
-- [ ] Dashboard, reports, Telegram (Phase 5)
+- [x] Daily/weekly/monthly reports (§18), scheduled; `docs/evidence/reports/`
+- [ ] Dashboard, Telegram/email delivery of reports (Phase 5; Telegram needs a bot token = owner decision)
 - [ ] Deliverables still to write: DEPLOYMENT_GUIDE, CONNECTOR_REGISTRY,
       INTEGRATION_ARCHITECTURE (in their phases); OPERATIONS_RUNBOOK covers Phase 2 only
 

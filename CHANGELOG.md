@@ -22,6 +22,10 @@
   theoretical forward backtest separately; forward validation detects missing bars and feed delay.
 - PostgreSQL concurrency/crash tests; multi-strategy real-data replay; `docs/evidence/PHASE4_EXECUTION_AUDIT.md`.
   Risk limit values and validation thresholds unchanged.
+## 0.6.0 (unreleased) — periodic reports (§18, PR #10)
+- `monitoring/reports.py`: daily / weekly / monthly operating reports (Markdown + JSON) from the real platform state,
+  with rule-based recommended actions. Scheduled `periodic_reports` (hourly tick, idempotent per closed period),
+  CLI `aiq report daily|weekly|monthly|due`.
 
 ## 0.5.0 — 2026-12-12 (Phase 4: paper trading)
 - Simulated venue (`execution/paper_venue.py`) matched on real closed bars: next-open market fills with spread and

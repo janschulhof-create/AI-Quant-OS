@@ -232,6 +232,12 @@ def build_runtime(settings: Settings | None = None, provider: Provider | None = 
                                                  "forward": v["forward_validation"].get("status")}
                                              for k, v in rep["strategies"].items()}})
     handlers.update(paper_step=paper_step, paper_reconcile=paper_reconcile, paper_audit=paper_audit)
+
+    def periodic_reports(task: TaskRow) -> HandlerResult:
+        from ..monitoring.reports import builder_for, generate_due
+        written = generate_due(builder_for(settings, sf.kw["bind"]), settings.reports_dir / "periodic")
+        return HandlerResult({"written": written})
+    handlers["periodic_reports"] = periodic_reports
     schedules = [Schedule(**s) for s in load_yaml(settings.config_dir / "schedules" / "default.yaml")["schedules"]]
     return {"orchestrator": Orchestrator(store, handlers, worker_id, concurrency, lease_seconds),
             "scheduler": Scheduler(store, schedules), "store": store, "registry": registry, "llm": llm,

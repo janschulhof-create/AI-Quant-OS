@@ -51,6 +51,18 @@ class AuthError(FatalProviderError):
     """Credential missing, invalid or revoked. Pauses all AI research until the credential changes."""
 
 
+class BillingError(AuthError):
+    """The provider account cannot pay for calls (credit balance exhausted, HTTP 402 or the 400 "credit balance is
+    too low" reply). Like an auth error it pauses AI research (PAUSED_BILLING) instead of trying every fallback
+    model; the free Models API probe cannot see it, so the pause holds for the auth cooldown and is re-tested with
+    one real call (real check 2026-12-13)."""
+
+
+def _is_billing(status_code: int, message: str) -> bool:
+    m = (message or "").lower()
+    return status_code == 402 or (status_code == 400 and ("credit balance" in m or "billing" in m))
+
+
 class BudgetExceeded(LLMError):
     pass
 
@@ -75,7 +87,8 @@ class UsageRow(Base):
     ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     agent: Mapped[str] = mapped_column(String(64), index=True)
     model: Mapped[str] = mapped_column(String(64))
-    # status: reserved | ok | cached | transient_error | fatal_error | auth_error | unavailable | output_rejected
+    # status: reserved | ok | cached | transient_error | fatal_error | auth_error | billing_error | unavailable |
+    # output_rejected
     #         | released | budget_refused | probe_ok
     status: Mapped[str] = mapped_column(String(32))
     request_id: Mapped[str | None] = mapped_column(String(160), nullable=True)  # "msg_... | req_..." from the API
@@ -169,6 +182,8 @@ class AnthropicProvider:
                 raise TransientProviderError(f"HTTP {exc.status_code}") from exc
             if exc.status_code in (401, 403):
                 raise AuthError(f"HTTP {exc.status_code}: authentication/permission failed") from exc
+            if _is_billing(exc.status_code, str(exc.message)):
+                raise BillingError(f"HTTP {exc.status_code}: provider account has no usable credit balance") from exc
             raise FatalProviderError(f"HTTP {exc.status_code}: {str(exc.message)[:300]}") from exc
         usage = resp.usage
         rid = f"{getattr(resp, 'id', None) or '-'} | {getattr(resp, '_request_id', None) or '-'}"
@@ -242,7 +257,8 @@ class LLMGateway:
     def _recent_failure(self) -> tuple[str, datetime] | None:
         """Most recent provider-level failure that has not been followed by a success."""
         with self.sf() as s:
-            row = s.scalar(select(UsageRow).where(UsageRow.status.in_(["ok", "auth_error", "unavailable", "probe_ok"]))
+            row = s.scalar(select(UsageRow).where(UsageRow.status.in_(["ok", "auth_error", "billing_error", "unavailable",
+                                                                    "probe_ok"]))
                            .order_by(UsageRow.id.desc()).limit(1))
         if row is None or row.status in ("ok", "probe_ok"):
             return None
@@ -276,9 +292,10 @@ class LLMGateway:
                                                "resumes next UTC month")
         elif (fail := self._recent_failure()) is not None:
             kind, ts = fail
-            wait = self.p.auth_cooldown_seconds if kind == "auth_error" else self.p.provider_cooldown_seconds
+            wait = self.p.auth_cooldown_seconds if kind in ("auth_error", "billing_error") \
+                else self.p.provider_cooldown_seconds
             if now < ts + timedelta(seconds=wait):
-                status = "PAUSED_AUTH" if kind == "auth_error" else "PAUSED_PROVIDER"
+                status = {"auth_error": "PAUSED_AUTH", "billing_error": "PAUSED_BILLING"}.get(kind, "PAUSED_PROVIDER")
                 reason = f"last API failure ({kind}) at {ts.isoformat()}; next probe after {wait}s cooldown"
             elif probe and hasattr(self.provider, "probe"):
                 model = self.p.tiers["cheap"][0] if "cheap" in self.p.tiers else next(iter(self.p.tiers.values()))[0]
@@ -408,7 +425,8 @@ class LLMGateway:
                             self.sleep(min(2 ** attempt, 30))
                         continue
                     except AuthError as exc:
-                        self._settle(rid, status="auth_error", latency_ms=int((time.monotonic() - t0) * 1000),
+                        st = "billing_error" if isinstance(exc, BillingError) else "auth_error"
+                        self._settle(rid, status=st, latency_ms=int((time.monotonic() - t0) * 1000),
                                      detail=str(exc)[:500])
                         settled = True
                         raise LLMUnavailable(f"{model}: {exc}") from exc

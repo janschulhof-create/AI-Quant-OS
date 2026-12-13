@@ -332,3 +332,32 @@ def test_invalid_output_on_every_model_does_not_pause_ai_research(sf):
         run(g)
     assert isinstance(ei.value, LLMUnavailable)  # callers keep retrying it like before
     assert g.availability(probe=False)["status"] == "ACTIVE"
+
+
+def test_exhausted_credit_balance_pauses_ai_research_without_fallback_storm(sf):
+    # Real check 2026-12-13: HTTP 400 "Your credit balance is too low" was treated as an unusable OUTPUT, every
+    # fallback model was tried and AI research stayed ACTIVE. It is an account (billing) problem: pause.
+    import anthropic
+    import httpx
+
+    from aiq.agents.llm import BillingError
+
+    class Messages:
+        calls = 0
+
+        def create(self, **kw):
+            Messages.calls += 1
+            req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+            raise anthropic.BadRequestError("Your credit balance is too low to access the Anthropic API.",
+                                            response=httpx.Response(400, request=req), body=None)
+    with pytest.raises(BillingError):
+        AnthropicProvider(client=SimpleNamespace(messages=Messages())).complete(
+            model="claude-haiku-5-5", system="s", user="u", schema=Answer, max_tokens=10, effort="low")
+    clock = Clock()
+    prov = ProbeProvider([BillingError("HTTP 400: no credit")])
+    g = LLMGateway(policy(), prov, sf, runtime_enabled=True, clock=clock, sleep=lambda s: None)
+    with pytest.raises(LLMUnavailable):
+        run(g)
+    assert len(prov.calls) == 1                       # no fallback model on an empty account
+    a = g.availability()
+    assert a["status"] == "PAUSED_BILLING" and a["available"] is False

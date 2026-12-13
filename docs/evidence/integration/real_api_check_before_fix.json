@@ -1,0 +1,53 @@
+{
+  "credential_source": "env:AIQ_ANTHROPIC_API_KEY (fingerprint 392f44f1)",
+  "enabled": true,
+  "availability": {
+    "status": "ACTIVE",
+    "available": true,
+    "reason": "API reachable, credential present, budget available",
+    "spent_today_usd": 0.0,
+    "spent_month_usd": 0.0,
+    "daily_cap_usd": 2.0,
+    "monthly_cap_usd": 30.0,
+    "credential_source": "env:AIQ_ANTHROPIC_API_KEY (fingerprint 392f44f1)"
+  },
+  "call_error": "LLMOutputRejected: claude-haiku-5-5: HTTP 400: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_redacted_4a29dbb3, path: /v1/messages, type: invalid_request_error); claude-sonnet-5-5: HTTP 400: 400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits. (request_id: req_redacted_c6c690ef, path: /v1/messages, type: invalid_request_error)",
+  "usage_all_time": [
+    {
+      "agent": "runtime_check",
+      "model": "claude-haiku-5-5",
+      "status": "fatal_error",
+      "calls": 1,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cost_usd": 0.0,
+      "avg_latency_ms": 99
+    },
+    {
+      "agent": "runtime_check",
+      "model": "claude-haiku-5-5",
+      "status": "output_rejected",
+      "calls": 1,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cost_usd": 0.0,
+      "avg_latency_ms": 0
+    },
+    {
+      "agent": "runtime_check",
+      "model": "claude-sonnet-5-5",
+      "status": "fatal_error",
+      "calls": 1,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cost_usd": 0.0,
+      "avg_latency_ms": 48
+    }
+  ],
+  "usage_summary": {
+    "today_usd": 0.0,
+    "month_usd": 0.0,
+    "daily_cap_usd": 2.0,
+    "monthly_cap_usd": 30.0
+  }
+}

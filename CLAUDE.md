@@ -50,6 +50,32 @@ These rules apply to every Claude Code session and development subagent working 
   unnecessary infrastructure, no increase of the approved API spend, no real money. Communicate with the owner in
   Czech.
 
+## Autonomous project management and execution policy (owner, 2026-12-13 13:01 UTC; mandatory, persistent)
+- Perform every technically feasible task within the approved scope yourself: repository configuration (branch
+  protection, rulesets, required checks), PR management, branch sync and conflict resolution, testing, security
+  audits, dependencies, migrations, configuration, documentation, infrastructure and deployment preparation,
+  monitoring, and integration of available connectors and services. Use connectors, MCP servers, skills, gh CLI,
+  official APIs, browser automation and other authorised tools. Do not delegate technical work to the owner because
+  it needs research or effort.
+- If a GitHub or other operation is blocked by permissions or the environment, investigate authorised alternatives
+  first; involve the owner only when unavoidable: financial expenditure, authentication/authorisation of external
+  accounts, sensitive security permissions, owner signing keys, irreversible operations, production deployment,
+  real capital. Then state the exact blocker, the alternatives tried, and the minimum action needed, and continue
+  other work meanwhile. Never bypass authentication, access controls or required owner approval; never request
+  private keys, passwords or credentials through chat.
+- Owner priorities after PR #12 (in order): FastAPI + Next.js dashboard; authentication + RBAC; Market Intelligence
+  Agent; Telegram notifications; autonomous paper strategy promotion; prospective forward validation; complete
+  Champion–Challenger; autonomous portfolio optimisation; automatic strategy replacement; operational monitoring;
+  backup + disaster recovery; secure VPS deployment preparation. Proceed automatically to the next incomplete
+  mandatory requirement; never ask the owner what to implement next when the specification defines it.
+- After every milestone: run relevant tests, verify actual results, independent code review, check security and
+  statistical weaknesses, fix confirmed defects, update the traceability matrix, record evidence, continue.
+- Safety stays: 2 USD/day and 30 USD/month API caps, no purchases without authorisation, validation thresholds never
+  weakened, holdout preserved, real money disabled, `live_venue_available: false`, live capital 0, no live Full
+  Autonomy Mode without explicit authorisation.
+- Reports to the owner (Czech, concise): completed work, verified results, remaining requirements, risks, current
+  priorities, genuine blockers. No manual tutorials for tasks Claude can perform.
+
 ## Conventions
 - Python 3.13, `uv` for environments, dependencies pinned in `pyproject.toml`. Package code lives in `src/aiq/`.
 - English for code, identifiers, docs and agent instructions. The owner is addressed in Czech.

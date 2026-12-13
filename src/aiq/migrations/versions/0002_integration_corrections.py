@@ -6,6 +6,8 @@ Create Date: 2026-12-13
 
 ADDITIVE ONLY: new tables and nullable columns; no existing record is changed or dropped.
 """
+import re
+
 import sqlalchemy as sa
 from alembic import op
 
@@ -24,6 +26,18 @@ def _tables() -> set[str]:
 
 def _has_column(table: str, col: str) -> bool:
     return col in {c["name"] for c in sa.inspect(op.get_bind()).get_columns(table)}
+
+
+_TRIGGER_SQL = ("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='@T@_append_only') THEN "
+                "CREATE TRIGGER @T@_append_only BEFORE UPDATE OR DELETE ON @T@ "
+                "FOR EACH ROW EXECUTE FUNCTION aiq_append_only(); END IF; END $$")
+
+
+def _trigger_sql(table: str) -> str:
+    """Append-only trigger DDL for a code-defined table name (validated identifier, never user input)."""
+    if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", table):
+        raise ValueError(f"invalid table identifier {table!r}")
+    return _TRIGGER_SQL.replace("@T@", table)
 
 
 def upgrade() -> None:
@@ -132,9 +146,7 @@ def upgrade() -> None:
     if not _has_column('paper_venue_orders', 'oco_with'):
         op.add_column('paper_venue_orders', sa.Column('oco_with', sa.String(length=36), nullable=True))
     for t in APPEND_ONLY:
-        op.get_bind().exec_driver_sql(f"""DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='{t}_append_only')
-            THEN CREATE TRIGGER {t}_append_only BEFORE UPDATE OR DELETE ON {t}
-            FOR EACH ROW EXECUTE FUNCTION aiq_append_only(); END IF; END $$""")
+        op.get_bind().exec_driver_sql(_trigger_sql(t))
 
 
 def downgrade() -> None:

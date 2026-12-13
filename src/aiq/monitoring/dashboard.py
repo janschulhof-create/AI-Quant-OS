@@ -94,10 +94,17 @@ def serve(rt: dict, host: str = "127.0.0.1", port: int = 8765) -> None:
         def _ok(self) -> bool:
             if not token:
                 return True
+            import hmac
             got = self.headers.get("Authorization", "")
-            return got == f"Bearer {token}" or f"token={token}" in (self.path.split("?", 1) + [""])[1]
+            return hmac.compare_digest(got.encode(), f"Bearer {token}".encode())
 
         def do_GET(self):  # noqa: N802
+            if self.path == "/healthz":                  # unauthenticated liveness probe: no data, no secrets
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.end_headers()
+                self.wfile.write(b"ok")
+                return
             if not self._ok():
                 self.send_response(401)
                 self.end_headers()

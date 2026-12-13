@@ -1,42 +1,95 @@
-# Runtime stack: PostgreSQL + the always-on orchestrator (continuous research loop). Paper/live trading: not here.
+# AI Quant OS runtime stack: PostgreSQL, one-shot schema migration, the always-on orchestrator (research loop, paper
+# trading on the SIMULATED venue, reports) and the read-only dashboard. Live trading does not exist here.
+# Deployment: docs/DEPLOYMENT_GUIDE.md. Secrets come from the gitignored .env next to this file or Docker secrets.
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "20m", max-file: "5"}     # log rotation: at most ~100 MB per service
+
+x-app: &app
+  build: .
+  image: aiq:${AIQ_IMAGE_TAG:-local}
+  logging: *logging
+  read_only: true                               # code and config are immutable at run time
+  tmpfs: ["/tmp"]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  environment: &env
+    AIQ_DATABASE_URL: postgresql+psycopg://aiq:${AIQ_POSTGRES_PASSWORD:?set AIQ_POSTGRES_PASSWORD in .env}@postgres:5432/aiq
+    AIQ_DB_AUTO_MIGRATE: "0"                    # only the `migrate` service changes the schema
+    AIQ_LIVE_TRADING_ENABLED: "false"
+    AIQ_LLM_ENABLED: ${AIQ_LLM_ENABLED:-true}
+    HOME: /tmp
+    XDG_CACHE_HOME: /tmp/.cache
+    MPLCONFIGDIR: /tmp/.mpl
+
 services:
   postgres:
     image: postgres:16.6-alpine
+    restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_USER: aiq
       POSTGRES_PASSWORD: ${AIQ_POSTGRES_PASSWORD:?set AIQ_POSTGRES_PASSWORD in .env}
       POSTGRES_DB: aiq
-    ports: ["127.0.0.1:5432:5432"]   # bound to localhost only
+    ports: ["127.0.0.1:5432:5432"]              # bound to localhost only
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U aiq -d aiq"]
       interval: 10s
       timeout: 5s
       retries: 5
-  orchestrator:
-    build: .
-    restart: unless-stopped          # crash or host reboot -> restarted; tasks resume from the database
+    deploy: {resources: {limits: {memory: 1g}}}
+
+  migrate:                                      # additive Alembic migrations, then exits (back up first!)
+    <<: *app
+    restart: "no"
+    command: ["/app/.venv/bin/aiq", "db", "upgrade"]
     depends_on: {postgres: {condition: service_healthy}}
+
+  orchestrator:
+    <<: *app
+    restart: unless-stopped                     # crash or host reboot -> restarted; tasks resume from the database
+    depends_on:
+      postgres: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
     environment:
-      AIQ_DATABASE_URL: postgresql+psycopg://aiq:${AIQ_POSTGRES_PASSWORD}@postgres:5432/aiq
-      # Kill switch: AI agents run automatically when a credential exists; set AIQ_LLM_ENABLED=false to stop them.
-      AIQ_LLM_ENABLED: ${AIQ_LLM_ENABLED:-true}
-      # Claude API key: from the gitignored .env next to this file, or (preferred) a Docker secret file:
-      #   put the key in ./secrets/anthropic_api_key (chmod 600, gitignored) and uncomment `secrets` below.
+      <<: *env
+      AIQ_HEARTBEAT_FILE: /tmp/aiq-orchestrator.heartbeat
+      # Claude API key: preferably a Docker secret file (./secrets/anthropic_api_key, chmod 600, gitignored);
+      # uncomment `secrets` below. The env variable is the fallback.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       # ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
     # secrets: [anthropic_api_key]
     volumes: ["./data:/app/data", "./reports:/app/reports"]
-    stop_grace_period: 2m            # SIGTERM: finish in-flight tasks, claim nothing new
-  dashboard:                         # read-only cost/AI status dashboard, localhost only
-    build: .
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/aiq", "health", "--orchestrator", "--max-age", "180"]
+      interval: 60s
+      timeout: 30s
+      retries: 3
+      start_period: 120s
+    stop_grace_period: 2m                       # SIGTERM: finish in-flight tasks, claim nothing new
+    deploy: {resources: {limits: {cpus: "${AIQ_ORCHESTRATOR_CPUS:-3}", memory: "${AIQ_ORCHESTRATOR_MEMORY:-6g}"}}}
+
+  dashboard:                                    # read-only status dashboard, localhost only (use an SSH tunnel)
+    <<: *app
     restart: unless-stopped
-    depends_on: {postgres: {condition: service_healthy}}
+    depends_on:
+      postgres: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
     command: ["/app/.venv/bin/aiq", "dashboard", "--host", "0.0.0.0", "--port", "8765"]
     environment:
-      AIQ_DATABASE_URL: postgresql+psycopg://aiq:${AIQ_POSTGRES_PASSWORD}@postgres:5432/aiq
+      <<: *env
       AIQ_DASHBOARD_TOKEN: ${AIQ_DASHBOARD_TOKEN:-}
     ports: ["127.0.0.1:8765:8765"]
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-c",
+             "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=5).status == 200 else 1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy: {resources: {limits: {cpus: "1", memory: 1g}}}
+
 volumes:
   pgdata:
 # secrets:

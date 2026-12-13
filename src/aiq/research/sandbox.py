@@ -104,14 +104,23 @@ def check_code(code: str) -> dict[str, list]:
     return params
 
 
-def _unshare_available() -> bool:
+def _unshare_args() -> list[str] | None:
+    """`unshare -n` (root / CAP_SYS_ADMIN) or, as an unprivileged fallback, `unshare -rn` (user + network namespace,
+    e.g. a non-root container user where the host allows unprivileged user namespaces). None: not available."""
     exe = shutil.which("unshare")
     if not exe:
-        return False
-    try:
-        return subprocess.run([exe, "-n", "true"], capture_output=True, timeout=5).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+        return None
+    for flags in (["-n"], ["-r", "-n"]):
+        try:
+            if subprocess.run([exe, *flags, "true"], capture_output=True, timeout=5).returncode == 0:
+                return [exe, *flags]
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+    return None
+
+
+def _unshare_available() -> bool:
+    return _unshare_args() is not None
 
 
 class SandboxWorker:
@@ -128,11 +137,12 @@ class SandboxWorker:
         shutil.copy(runner, self.dir / "runner.py")
         drop = os.geteuid() == 0
         if drop:
-            os.chmod(self.dir, 0o755)
+            os.chmod(self.dir, 0o755)  # nosec B103 - read-only for the dropped `nobody` runner
             for f in self.dir.iterdir():
                 os.chmod(f, 0o644)
-        self.network_isolated = _unshare_available()
-        cmd = ([shutil.which("unshare"), "-n"] if self.network_isolated else []) + \
+        ns = _unshare_args()
+        self.network_isolated = ns is not None
+        cmd = (ns or []) + \
               [sys.executable, "-I", "-S", str(self.dir / "runner.py"), str(self.dir)]
         site = [p for p in sys.path if p.endswith("site-packages")]
         env = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1", "OMP_NUM_THREADS": "1",

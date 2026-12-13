@@ -3,9 +3,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 from .config import REPO_ROOT, Settings
+
+
+def _heartbeat_file() -> str:
+    from .monitoring.health import DEFAULT_HEARTBEAT
+    return os.environ.get("AIQ_HEARTBEAT_FILE", DEFAULT_HEARTBEAT)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -78,6 +84,10 @@ def main(argv: list[str] | None = None) -> int:
     ml.add_argument("--token-file", default=None)
     ml.add_argument("--reason", default="")
     ml.add_argument("--auto-rollback", action="store_true", help="drift: roll back automatically on PSI alert")
+    hc = sub.add_parser("health", help="container health check: database reachable, schema current, orchestrator "
+                                       "heartbeat fresh (exit 0 healthy, 1 unhealthy)")
+    hc.add_argument("--orchestrator", action="store_true", help="also require a fresh orchestrator heartbeat")
+    hc.add_argument("--max-age", type=float, default=180.0, help="heartbeat max age in seconds")
     db = sub.add_parser("db", help="versioned PostgreSQL schema: current / upgrade / backup (see BACKUP_AND_RECOVERY)")
     db.add_argument("action", choices=["current", "upgrade", "backup"])
     db.add_argument("--out", default=None, help="backup directory (default data/backups)")
@@ -105,6 +115,12 @@ def main(argv: list[str] | None = None) -> int:
         for row in out["results"]:
             print(f"{row['strategy_id']:45s} {row['verdict']:20s} "
                   f"OOS SR={row.get('oos_sharpe', float('nan')):6.2f} fails={row.get('failed_hard', '')}")
+    elif a.cmd == "health":
+        from .monitoring.health import check_health
+        res = check_health(s.database_url, orchestrator=a.orchestrator, max_age=a.max_age,
+                           heartbeat_path=_heartbeat_file())
+        print(json.dumps(res))
+        return 0 if res["healthy"] else 1
     elif a.cmd == "db":
         from sqlalchemy import create_engine
 
@@ -191,7 +207,8 @@ def main(argv: list[str] | None = None) -> int:
                                                    a.worker_id, a.concurrency, a.lease, a.poll)
         signal.signal(signal.SIGTERM, lambda *_: rt["orchestrator"].stop())
         try:
-            rt["orchestrator"].run_forever(a.poll, tick=rt["scheduler"].tick)
+            rt["orchestrator"].run_forever(a.poll, tick=rt["scheduler"].tick,
+                                           heartbeat_path=_heartbeat_file())
         except KeyboardInterrupt:
             rt["orchestrator"].stop()
     elif a.cmd == "status":

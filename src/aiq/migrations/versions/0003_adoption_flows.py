@@ -6,6 +6,8 @@ Create Date: 2026-12-13
 
 ADDITIVE ONLY: two new tables; no existing record is changed or dropped.
 """
+import re
+
 import sqlalchemy as sa
 from alembic import op
 
@@ -15,6 +17,18 @@ branch_labels = None
 depends_on = None
 
 APPEND_ONLY = ("research_adoptions", "capital_flows")
+
+
+_TRIGGER_SQL = ("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='@T@_append_only') THEN "
+                "CREATE TRIGGER @T@_append_only BEFORE UPDATE OR DELETE ON @T@ "
+                "FOR EACH ROW EXECUTE FUNCTION aiq_append_only(); END IF; END $$")
+
+
+def _trigger_sql(table: str) -> str:
+    """Append-only trigger DDL for a code-defined table name (validated identifier, never user input)."""
+    if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", table):
+        raise ValueError(f"invalid table identifier {table!r}")
+    return _TRIGGER_SQL.replace("@T@", table)
 
 
 def upgrade() -> None:
@@ -51,9 +65,7 @@ def upgrade() -> None:
         op.create_index(op.f("ix_capital_flows_account"), "capital_flows", ["account"], unique=False)
         op.create_index(op.f("ix_capital_flows_ts"), "capital_flows", ["ts"], unique=False)
     for t in APPEND_ONLY:
-        op.get_bind().exec_driver_sql(f"""DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='{t}_append_only')
-            THEN CREATE TRIGGER {t}_append_only BEFORE UPDATE OR DELETE ON {t}
-            FOR EACH ROW EXECUTE FUNCTION aiq_append_only(); END IF; END $$""")
+        op.get_bind().exec_driver_sql(_trigger_sql(t))
 
 
 def downgrade() -> None:

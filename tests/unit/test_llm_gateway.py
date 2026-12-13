@@ -361,3 +361,19 @@ def test_exhausted_credit_balance_pauses_ai_research_without_fallback_storm(sf):
     assert len(prov.calls) == 1                       # no fallback model on an empty account
     a = g.availability()
     assert a["status"] == "PAUSED_BILLING" and a["available"] is False
+
+
+def test_billing_pause_recovers_automatically_after_top_up(sf):
+    # Owner topped up the account (2026-12-13): no restart, no manual step. After the cool-down the next
+    # availability check probes, goes ACTIVE, and the next real call succeeds.
+    from aiq.agents.llm import BillingError
+    clock = Clock()
+    prov = ProbeProvider([BillingError("HTTP 400: no credit"), {"value": 7}])
+    g = LLMGateway(policy(), prov, sf, runtime_enabled=True, clock=clock, sleep=lambda s: None)
+    with pytest.raises(LLMUnavailable):
+        run(g)
+    assert g.availability()["status"] == "PAUSED_BILLING"
+    clock.now += timedelta(seconds=g.p.auth_cooldown_seconds + 1)
+    assert g.availability()["status"] == "ACTIVE" and prov.probes == 1
+    assert run(g).value == 7
+    assert [e["status"] for e in reversed(g.recent_events())][-2:] == ["PAUSED_BILLING", "ACTIVE"]

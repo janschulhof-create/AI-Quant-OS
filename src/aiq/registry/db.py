@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 import threading
 from datetime import UTC, date, datetime
 from typing import Any
@@ -146,13 +147,22 @@ def _immutable_log(*_):
 # ("tuple concurrently updated"): every transaction that installs guards takes this advisory lock first.
 GUARD_DDL_LOCK = "SELECT pg_advisory_xact_lock(727101)"
 
+_TRIGGER_SQL = ("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='@T@_append_only') THEN "
+                "CREATE TRIGGER @T@_append_only BEFORE UPDATE OR DELETE ON @T@ "
+                "FOR EACH ROW EXECUTE FUNCTION aiq_append_only(); END IF; END $$")
+
+
+def _trigger_sql(table: str) -> str:
+    """Append-only trigger DDL for a code-defined table name (validated identifier, never user input)."""
+    if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", table):
+        raise ValueError(f"invalid table identifier {table!r}")
+    return _TRIGGER_SQL.replace("@T@", table)
+
+
 POSTGRES_GUARDS = [
     """CREATE OR REPLACE FUNCTION aiq_append_only() RETURNS trigger AS $$
        BEGIN RAISE EXCEPTION 'append-only table %%', TG_TABLE_NAME; END; $$ LANGUAGE plpgsql""",
-    *[f"""DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='{t}_append_only') THEN
-          CREATE TRIGGER {t}_append_only BEFORE UPDATE OR DELETE ON {t}
-          FOR EACH ROW EXECUTE FUNCTION aiq_append_only(); END IF; END $$"""
-      for t in ("experiments", "lifecycle_transitions", "holdout_access_ledger")],
+    *[_trigger_sql(t) for t in ("experiments", "lifecycle_transitions", "holdout_access_ledger")],
     # Schema upgrade for databases created before prev_hash became unique. A ledger that already forked keeps
     # failing `verify-ledger` (correctly) and gets a warning instead of the index.
     """DO $$ BEGIN CREATE UNIQUE INDEX IF NOT EXISTS experiments_prev_hash_key ON experiments (prev_hash);
@@ -169,9 +179,7 @@ def install_append_only(engine, tables: list[str]) -> None:
         con.exec_driver_sql(GUARD_DDL_LOCK)
         con.exec_driver_sql(POSTGRES_GUARDS[0])
         for t in tables:
-            con.exec_driver_sql(f"""DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='{t}_append_only')
-                THEN CREATE TRIGGER {t}_append_only BEFORE UPDATE OR DELETE ON {t}
-                FOR EACH ROW EXECUTE FUNCTION aiq_append_only(); END IF; END $$""")
+            con.exec_driver_sql(_trigger_sql(t))
 
 
 def make_session_factory(url: str, **engine_kw) -> sessionmaker[Session]:

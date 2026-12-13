@@ -150,7 +150,7 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 | Req | Status | Evidence |
 |---|---|---|
 | Historical OHLCV ingestion with validation, UTC, raw vs processed, versioned datasets, documented sources | ✅ | `market_data/*`, checksums; `test_data_and_config.py` |
-| Real-time ingestion | 🟡 | `ArchiveBarFeed`: checksum-verified Binance DAILY archives (real, ~1 day latency; `docs/evidence/paper/feed_check_real.json`). Exchange REST/WebSocket blocked by network policy |
+| Real-time ingestion | ⏳ | Public, credential-free providers with failover (`market_data/rest_feed.py`, `config/markets/data_feeds.yaml`): Binance public REST primary, checksum-verified daily archives fallback, Coinbase public reference cross-check; decision-time integrity gate (`market_data/integrity.py`: incomplete, duplicates, off-grid/unclosed timestamps, missing bars, inconsistent prices, reference deviation, outages) → NO TRADE. **Externally verified** from a GitHub-hosted runner: all 6 series fresh + valid (`docs/evidence/market_data/ci_binance_rest_check_run49105526385.json`); archive fallback verified here (`archive_check_20261213.json`). Pending: the same check on the owner's VPS. Tests `test_market_data_integrity.py` |
 | Extensible interfaces (trades, order book, funding) | 🟡 | `DataNeed` enum; only OHLCV implemented |
 | Synthetic data only in labelled tests | ✅ | `synthetic_ohlcv` docstrings, test headers |
 
@@ -162,8 +162,8 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 | Prompt-injection protection | ✅ | `untrusted.py`, schema-only outputs; `test_prompt_injection.py` |
 | Generated code in a restricted environment without secrets | ✅ | Sandbox (nobody, no network, rlimits, empty env); `test_sandbox.py`, `docs/evidence/ai_engine/sandbox_isolation.txt` |
 | Least privilege, separate keys, trade-only/no-withdrawal, IP restriction | 🟡 | Policy in `SECURITY.md`; PostgreSQL runtime role without UPDATE/DELETE on audit tables (`infrastructure/postgres/roles.sql`, `test_postgres_database_role_cannot_rewrite_append_only_logs`); runtime container user cannot edit config; exchange keys not used yet |
-| Authentication, RBAC, audit logging | 🟡 | Owner actions need Ed25519-signed, scoped, expiring, single-use tokens (`security/owner_auth.py`, `test_autonomy_mode.py`) ✅; tool-call audit + ledgers with recomputed hash chains ✅; dashboard token only, no RBAC ❌ |
-| Dependency scanning, backups | 🟡 | pip-audit run on the lock file 2026-12-13 (cryptography upgraded, 0 known vulnerabilities; not yet in CI); `aiq db backup` (pg_dump, 0600) + restore docs (`docs/BACKUP_AND_RECOVERY.md`, `test_backup_and_restore_round_trip`); off-host copies and restore drills: operator |
+| Authentication, RBAC, audit logging | 🟡 | Owner actions need Ed25519-signed, scoped, expiring, single-use tokens ✅; owner key `owner-1` registered (owner-confirmed 2026-12-13); key-set pinning against unauthorised key replacement, signed rotation, immediate revocation, 72 h recovery, passphrase-encrypted keys (`security/owner_auth.py`, migration 0004, `tests/security/test_owner_key_security.py`, guide `docs/OWNER_KEY_SECURITY_GUIDE.md`) 🧪; tool-call audit + ledgers with recomputed hash chains ✅; dashboard token only, no multi-user RBAC ❌ |
+| Dependency scanning, backups | 🟡 | CI (`.github/workflows/ci.yml`, job `security`): pip-audit on the locked export + secret scan, bandit in `lint` ✅ (green on GitHub runners); `aiq db backup` (pg_dump, 0600) + restore docs (`docs/BACKUP_AND_RECOVERY.md`, `test_backup_and_restore_round_trip`), cron + off-host procedure in `docs/DEPLOYMENT_GUIDE.md` §8; restore drills on the VPS: operator, not yet done |
 | Authorization before paid services / real money | ✅ | Owner approved Claude API with caps; live disabled |
 
 ## §17 Dashboard
@@ -186,6 +186,7 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 | Default research/paper; live needs owner authorization | ✅ | `Settings._fail_closed`; `test_live_mode_fails_closed`, `test_unauthorized_live_activation_is_blocked` |
 | Material modification returns to validation; AI strategies never bypass paper | ✅ | Code-hash versioning; AI strategies max state VALIDATED; validated components are adopted automatically into the isolated experimental RESEARCH registry only (`research/adoption.py`, no lifecycle/paper/live effect; `test_ai_engine.py` adoption tests) |
 | Environments 1–5 | 🟡 | Dev, research sandbox, backtesting ✅; paper 🧪 (simulated venue, real data); live ❌ (disabled) |
+| Deployment package (VPS), CI | 🟡 | `docs/DEPLOYMENT_GUIDE.md`; hardened `docker-compose.yml` (health checks, limits, log rotation, read-only FS, localhost-only ports, migrate one-shot); GitHub Actions CI: Docker image build + Compose startup + health checks pass on a GitHub-hosted runner (isolated staging) ✅; not deployed to the owner's server (needs authorisation); branch protection must be enabled by the owner (proxy refuses settings writes) |
 
 ## §20 Repository structure, CLAUDE.md, subagents
 ✅ Layout per §20 (`src/aiq/...`, `config/`, `tests/{unit,integration,regression,security}`), `CLAUDE.md`,
@@ -253,14 +254,22 @@ See `docs/TEST_REPORT.md`:
 | 27.8 Deliverables CONNECTORS, CONNECTOR_SECURITY_POLICY, templates, health monitoring, integration tests | ✅ | `docs/CONNECTORS.md`, `docs/CONNECTOR_SECURITY_POLICY.md`, `config/connectors/_template.yaml`, `connector_health`, `test_ai_engine.py` (fixture), real calls |
 | 27.8 CONNECTOR_REGISTRY.md, INTEGRATION_ARCHITECTURE.md | ❌ | To write (content partly in CONNECTOR_STATUS / AI_RESEARCH_ENGINE) |
 
-## Biggest open items (prioritised, 2026-12-13)
-1. **Anthropic account has no credit** (real check 2026-12-13: HTTP 400 "credit balance is too low"). AI research
-   pauses as `PAUSED_BILLING`; deterministic research continues. Owner action: top up the API account (the 2 / 30 USD
-   caps stay). Then: real-LLM run of the Docker deployment on an owner host, real repair escalation, real
-   budget-exhaustion pause.
-2. **Fresh real-time public market data** (archive ends 2026-11-30; exchange hosts blocked): blocks 1h/4h paper
-   trading and prospective forward validation. Needs an allowed public data host (owner decision).
-3. **Docker image build** cannot run in this cloud environment (deb.debian.org blocked); verify on the owner host.
-4. **Phase 5:** FastAPI + Next.js dashboard, Telegram delivery (bot token), Market Intelligence agent, RBAC,
-   dependency scanning in CI, off-host backups.
-5. **ML:** re-run the study under protocol v2 (`ml-eval-v2`), ML models in the strategy lifecycle (none eligible).
+## Remaining mandatory requirements (prioritised, 2026-12-13 final integration acceptance)
+Resolved since the previous list: Anthropic credit topped up and automatic `PAUSED_BILLING` recovery verified for
+real; Docker build + Compose start verified on GitHub-hosted CI; fresh public market data verified from CI
+(`docs/evidence/FINAL_INTEGRATION_ACCEPTANCE.md`).
+
+| # | Requirement (spec) | Status | Next step |
+|---|---|---|---|
+| 1 | Secure deployment + disaster recovery (§13, §16, §19) | 🟡 package + staging CI | owner authorises a VPS; run DEPLOYMENT_GUIDE; restore drill |
+| 2 | Real-time market data on the deployment (§15, §27.2) | ⏳ verified from CI | `aiq market-data-check --require-fresh` on the VPS |
+| 3 | Prospective forward validation (§10, §26) | 🟡 engine exists; needs fresh data + a paper strategy | runs automatically once 2 holds and a strategy reaches paper |
+| 4 | Operational monitoring + Telegram notifications (§6.14, §17, §18, §27.2) | 🟡 health checks, reports; ❌ Telegram | owner creates a bot token (free) → delivery of incidents/reports |
+| 5 | Professional FastAPI + Next.js dashboard (§13, §17) | ❌ (interim stdlib dashboard) | Phase 5 |
+| 6 | Authentication + role-based access control (§16, §17) | 🟡 owner Ed25519 ✅; ❌ user roles | with the FastAPI dashboard |
+| 7 | Market Intelligence Agent (§6.8) | ❌ | point-in-time news/sentiment from allowed public sources |
+| 8 | Champion–Challenger lifecycle with forward testing (§26) | 🟡 | forward-test gate for challengers (needs 2–3) |
+| 9 | Autonomous paper promotion and replacement (§26) | 🟡 | after 3/8 |
+| 10 | Portfolio optimisation (§6.10) | 🟡 inverse-vol + caps | correlation/risk-budget optimiser when ≥2 strategies |
+| 11 | Full Autonomy Mode integration (§26) | 🟡 switch + mandate binding, **disabled** | stays disabled; only with owner-signed authorisation |
+| 12 | ML in the strategy lifecycle (§9) | ❌ none eligible | re-run study protocol v2 |

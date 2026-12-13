@@ -1,0 +1,44 @@
+# Real autonomous AI research run, 2026-12-13 11:17-12:04 UTC (scratch DB aiq_real, overlay: ai_research_cycle every 1200 s)
+## ai_research_runs (n | status | started | finished | summary)
+1|IDLE|2026-12-13 11:17:47.053232+00|2026-12-13 11:17:51.476431+00|{"reason": "No direction is justified this run. The failure analysis has zero verdicts, no dominant causes, no lost-to-buy-and-hold share and no near misses, so there is no failure evidence to target. The memory's open opportunities are grammar components (filter:none, exit:trailing_atr, exit:signal_off, exit:rsi_recovery, exit:donchian_low, entry:rsi_oversold, entry:pullback_in_uptrend, entry:price_above_ma) that the deterministic generator already explores automatically, so proposing them as directions would duplicate that work. The memory also does not describe the content of the 6 tested hypotheses, so I cannot confirm that any new_feature, new_family, new_exit or new_sizing idea is genuinely new. Running unjustified experiments is worse than idling, so I return no directions until a failure analysis with verdicts or a clearer gap in memory is available."}
+2|DONE|2026-12-13 11:20:04.95591+00|2026-12-13 11:21:13.704776+00|{"directions": 3, "sources": 8, "source_errors": 3, "hypotheses": 3, "designs": [{"id": "ai:2:0", "approach": "grammar"}, {"id": "ai:2:1", "approach": "grammar"}]}
+3|DONE|2026-12-13 11:40:01.873984+00|2026-12-13 11:42:54.843176+00|{"directions": 3, "sources": 8, "source_errors": 4, "hypotheses": 3, "designs": [{"id": "ai:3:0", "approach": "code"}, {"id": "ai:3:1", "approach": "code"}]}
+4|DONE|2026-12-13 12:00:02.735093+00|2026-12-13 12:00:42.249633+00|{"directions": 3, "sources": 8, "source_errors": 1, "hypotheses": 1, "designs": [{"id": "ai:4:0", "skipped": "daily AI strategy budget reached"}]}
+## ai_strategies (id | status | approach | verdict | critic veto)
+ai:2:0|GRAMMAR|grammar||
+ai:2:1|GRAMMAR|grammar||
+ai:3:0|EVALUATED|code|REJECTED|false
+ai:3:0:gen:BTCUSDT:1h|EVALUATED|code|REJECTED|false
+ai:3:0:gen:BTCUSDT:4h|EVALUATED|code|REJECTED|false
+ai:3:0:gen:ETHUSDT:1d|EVALUATED|code|REJECTED|false
+ai:3:0:gen:ETHUSDT:1h|EVALUATED|code|REJECTED|false
+ai:3:0:gen:ETHUSDT:4h|EVALUATED|code|REJECTED|false
+ai:3:1|CRITIC_VETO|code|REJECTED|true
+## research_adoptions
+2026-12-13 11:41:45.551256+00|ext:c0c264252a5330b2|ADOPTED|experimental_research|{"proposed": true, "code_hash": true, "sandbox_contract": true, "lookahead_and_isolation": true, "full_pipeline": true, "pass_fraction": true, "critic_review_ledgered": true, "ledger_verified": true, "holdout_untouched": true, "daily_budget": true}
+## llm_usage by agent/model (calls, input tok, output tok, USD)
+alpha_discovery|claude-sonnet-5-5|4|26052|14110|0.1932
+critic|claude-opus-5-5|7|21419|12833|0.3423
+optimization|claude-haiku-5-5|2|3322|1429|0.0052
+quant_research|claude-sonnet-5-5|4|13768|8060|0.1081
+research_orchestrator|claude-haiku-5-5|4|11065|3858|0.0152
+strategy_developer|claude-sonnet-5-5|2|5148|3601|0.0463
+## llm_usage total
+ok|23|0.7104
+## source_calls (provider, status, count)
+arxiv|error|1
+arxiv|ok|2
+arxiv|skipped_cooldown|2
+crossref|error|1
+crossref|ok|2
+crossref|skipped_cooldown|1
+github|ok|10
+openalex|ok|13
+semantic_scholar|error|3
+semantic_scholar|skipped_cooldown|4
+## AI tasks
+ai_evaluate|SUCCEEDED|7
+ai_develop|SUCCEEDED|2
+ai_research_cycle|SUCCEEDED|4
+## holdout_access_ledger rows
+0

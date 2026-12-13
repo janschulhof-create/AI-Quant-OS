@@ -1,6 +1,6 @@
 # PROGRESS
 
-_Last updated: 2026-12-13 (integration of PRs #7–#11)_
+_Last updated: 2026-12-13 (final integration acceptance of PR #12)_
 
 ## Completed (verified by tests or runs)
 - [x] Phase 0 discovery and architecture docs
@@ -48,22 +48,33 @@ _Last updated: 2026-12-13 (integration of PRs #7–#11)_
       reports, automatic research adoption (experimental scope), evidence redaction and citation check, billing-aware
       AI pause. Full suite on PostgreSQL + real data green (`docs/evidence/INTEGRATED_SYSTEM_ACCEPTANCE.md`)
 
+- [x] Final integration acceptance of PR #12 (2026-12-13, `docs/evidence/FINAL_INTEGRATION_ACCEPTANCE.md`):
+      GitHub Actions CI (lint/bandit, full suite on PostgreSQL + real data, migrations, secret scan, pip-audit,
+      Docker image build + Compose startup + health checks on GitHub runners); real billing recovery from
+      `PAUSED_BILLING` after the top-up; 4 genuine autonomous AI runs (2 code strategies beyond the grammar, Critic
+      veto, REJECTED → NO TRADE, 1 automatic experimental adoption, 0.71 USD); owner key `owner-1` registered;
+      key-set pinning/rotation/revocation/72 h recovery and encrypted owner keys; public market-data failover with an
+      integrity gate (Binance REST fresh 6/6 verified from CI); VPS deployment guide. 396 tests green.
+
 ## Outstanding
-- [ ] **Blocker (owner):** Anthropic API account has no credit (real check 2026-12-13); AI research is
-      `PAUSED_BILLING`, deterministic research continues
-- [ ] **Blocker (environment):** Docker image build needs deb.debian.org (not allowed here); verify on the owner host
+- [x] Anthropic credit topped up 2026-12-13; automatic recovery from `PAUSED_BILLING` verified for real
+- [x] Docker image build + Compose startup verified on GitHub-hosted CI (blocked only in the dev container)
+- [ ] **Owner action:** enable branch protection on `main` with required checks lint/tests/security/docker (the
+      environment's GitHub proxy refuses settings writes)
+- [ ] **Owner authorisation:** deploy to a VPS per `docs/DEPLOYMENT_GUIDE.md`; run `aiq market-data-check` there
 - [ ] ML study under protocol v2 (`ml-eval-v2`)
-- [ ] CI (GitHub Actions) running tests on every PR
+- [x] CI (GitHub Actions) running tests on every PR (`.github/workflows/ci.yml`)
 - [ ] Portfolio-level evaluation, regime analysis (Phase 3); cross-run trial accounting done for loop candidates
 - [ ] Deploy the orchestrator as a long-running service on a host the owner controls (the dev container is ephemeral)
 - [ ] A strategy that reaches PAPER_TRADING (none so far: every research run ended NO TRADE)
-- [ ] Fresher market data for 1h/4h paper trading (exchange API access needs owner approval of a network host)
+- [x] Fresh public market data: Binance public REST primary + archive fallback + Coinbase reference, integrity gate;
+      verified fresh from CI (still to be checked on the VPS)
 - [x] Daily/weekly/monthly reports (§18), scheduled; `docs/evidence/reports/`
 - [ ] Dashboard, Telegram/email delivery of reports (Phase 5; Telegram needs a bot token = owner decision)
 - [ ] ML study v2: 1h timeframe, volatility-normalised features (pre-register before running); wire an eligible
       model into the Critic / paper path (none eligible so far)
-- [ ] Deliverables still to write: DEPLOYMENT_GUIDE, CONNECTOR_REGISTRY,
-      INTEGRATION_ARCHITECTURE (in their phases); OPERATIONS_RUNBOOK covers Phase 2 only
+- [x] DEPLOYMENT_GUIDE, OWNER_KEY_SECURITY_GUIDE (Czech), MARKET_DATA_PROVIDERS; runbook production section
+- [ ] Deliverables still to write: CONNECTOR_REGISTRY, INTEGRATION_ARCHITECTURE (in their phases)
 
 ## Known issues / limitations
 - arXiv is blocked by the dev container's network policy; LLM discovery is off until a credential exists. The loop
@@ -72,8 +83,11 @@ _Last updated: 2026-12-13 (integration of PRs #7–#11)_
 - Resolved 2026-12-13: migrations (Alembic), exit hand-over gap (OCO), pool liveness (R10), and the owner's answers to
   the execution-audit questions (1 % cap kept; strictly reducing orders allowed; stops kept under CANCEL_AND_HALT).
 - Protective stops are not a guaranteed maximum loss (gaps fill beyond the stop).
-- No owner public key is configured yet: every owner-only action fails closed until the owner adds one.
-- Development container can't reach exchange APIs (proxy allowlist). Only the S3 archive origin is reachable.
+- Owner public key `owner-1` registered 2026-12-13 (owner-confirmed). The key set is pinned on first use; changes
+  need a signed rotation.
+- Development container can't reach exchange APIs (proxy allowlist); CI runners and a VPS can.
+- The repository is public: evidence must stay free of secrets (provider request ids in old PR #7 history are not
+  credentials; squash merge does not remove them from PR history).
 - Datasets end 2026-11-30 (monthly archives only); daily archives are planned for Phase 3.
 - Operator jurisdiction / exchange accessibility not confirmed (assumption A8).
 

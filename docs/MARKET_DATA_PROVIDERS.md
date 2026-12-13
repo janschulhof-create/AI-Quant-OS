@@ -49,7 +49,13 @@ interpolated, repaired or fabricated.
   - the last bars are 1h 2026-12-12 23:00 and 1d 2026-12-12;
   - age is 42,087 s;
   - **1d is fresh, 1h and 4h are stale**. Through the archive, 1h/4h strategies correctly produce NO TRADE.
-- **Primary REST and Coinbase reference**: unit-tested with mocked HTTP (`tests/unit/test_market_data_integrity.py`). Real connectivity from a GitHub-hosted runner is reported by the CI job `market-data`. Until that job (or a run on the VPS) shows `tradable: true`, the low-latency path is **not externally verified**.
+- **Primary REST and Coinbase reference: externally verified.**
+  - CI run 49105526385 (GitHub-hosted runner, commit c6c9131, 2026-12-13 11:45 UTC) ran `aiq market-data-check --provider binance_public_rest --require-fresh`.
+  - **All 6 series fresh, integrity OK, tradable.** Last 1h bar 10:00 UTC (age 2,751 s), 4h 04:00, 1d 2026-12-12.
+  - The Coinbase reference deviated by at most about 0.06 % (BTC 1h: 47,690.01 vs 47,664.32 USD).
+  - Evidence: `docs/evidence/market_data/ci_binance_rest_check_run49105526385.json`.
+  - Mocked-HTTP tests: `tests/unit/test_market_data_integrity.py`.
+  - The VPS must allow these hosts (section Configuration). Until it does, the archive fallback keeps 1h/4h at NO TRADE.
 
 Operators run `aiq market-data-check [--provider NAME] [--require-fresh]` (JSON; exit 1 if the first provider is not
 fresh and valid).

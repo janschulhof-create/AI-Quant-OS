@@ -1,6 +1,22 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-13 (final integration acceptance), commit `c6c9131` on `claude/project-thread-em1245`, Python 3.13,
+  PostgreSQL 16 (`AIQ_TEST_DATABASE_URL`), real Binance archive data, pytest 9.2.0.
+- Command: `uv run pytest -ra`. Result: **396 passed, 2 skipped** (the 2 opt-in real Claude API tests), 333 s.
+  Ruff and bandit (-ll) clean; `aiq secret-scan` 0 hits; pip-audit 0 known vulnerabilities (CI job `security`).
+- GitHub Actions (run 49105526385, same commit): lint ✅, security ✅, docker ✅ (image build, Compose startup with
+  health checks), market-data ✅ (informational, real public providers); tests: see
+  `docs/evidence/FINAL_INTEGRATION_ACCEPTANCE.md` §9.
+- New: `tests/security/test_owner_key_security.py` (8: key generation 0600/encrypted, first-use pinning, silent key
+  replacement fails closed, signed rotation single use, immediate revocation, 72 h recovery, concurrent single use,
+  expiry/scope/lifetime, no private-key use in runtime code); `tests/unit/test_market_data_integrity.py` (16: each
+  integrity failure, reference deviation, failover + cool-down, REST paging without credentials, outage, reference
+  hour, config wiring); `tests/unit/test_health.py`; 2 billing-pause tests in `test_llm_gateway.py`.
+- Found by CI: tests inherited `AIQ_LLM_ENABLED=false` from the runner (13 failures) → scrubbed in `conftest.py`;
+  dashboard container crashed on the read-only filesystem → fixed.
+
+## Run before that (integration of PRs #7–#11)
 - Date: 2026-12-13 (integration of PRs #7–#11), commit `e2cfa89` on `claude/project-thread-em1245`, Python 3.13,
   PostgreSQL 16 (`AIQ_TEST_DATABASE_URL`), real Binance archive data built locally (`aiq data-build`), pytest 9.2.0.
 - Command: `uv run pytest`. Result: **370 passed, 2 skipped** (the 2 opt-in real Claude API tests), 327 s.

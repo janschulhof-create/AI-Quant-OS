@@ -34,7 +34,14 @@ def main(argv: list[str] | None = None) -> int:
     au.add_argument("--token-file", default=None,
                     help="owner-signed authorisation (aiq owner sign --action autonomy.authorize ...) - required")
     ow = sub.add_parser("owner", help="owner keys and signed authorisations (run on the OWNER's machine, not the server)")
-    ow.add_argument("action", choices=["keygen", "sign", "binding"])
+    ow.add_argument("action", choices=["keygen", "protect", "fingerprint", "sign", "binding",
+                                       "keyset", "rotate", "recover"],
+                    help="owner machine: keygen|protect|fingerprint|sign; server: binding|keyset|rotate|recover")
+    ow.add_argument("--encrypt", action="store_true", help="keygen: protect the private key with a passphrase")
+    ow.add_argument("--out", default=None, help="protect: path of the NEW encrypted key file")
+    ow.add_argument("--token-file", default=None, help="rotate: owner-signed keys.rotate authorisation")
+    ow.add_argument("--confirm-recovery", action="store_true",
+                    help="recover: start the 72 h recovery of the configured key set (all pinned keys lost)")
     ow.add_argument("--key", default="~/.aiq/owner_ed25519.pem", help="owner PRIVATE key path (outside the repo)")
     ow.add_argument("--key-id", default="owner-1")
     ow.add_argument("--auth-action", default=None, help="owner action to authorise, e.g. autonomy.authorize")
@@ -148,17 +155,72 @@ def main(argv: list[str] | None = None) -> int:
             path = write_report(b, parse_period(a.period, a.label, datetime.now(UTC)), out_dir, a.overwrite)
             print(path or "report exists (use --overwrite)")
     elif a.cmd == "owner":
+        import getpass
         from datetime import timedelta
 
-        from .security.owner_auth import generate_keypair, sign_authorization
+        from .security import owner_auth as oa
+
+        def new_passphrase() -> bytes:
+            p1 = getpass.getpass("New owner key passphrase (min 12 chars): ")
+            if len(p1) < 12 or p1 != getpass.getpass("Repeat passphrase: "):
+                raise SystemExit("passphrase too short or not repeated identically")
+            return p1.encode()
         if a.action == "keygen":
-            entry = generate_keypair(Path(a.key), a.key_id, forbidden_roots=[REPO_ROOT, s.data_dir])
+            entry = oa.generate_keypair(Path(a.key), a.key_id, forbidden_roots=[REPO_ROOT, s.data_dir],
+                                        passphrase=new_passphrase() if a.encrypt else None)
             print("Private key written to", Path(a.key).expanduser(), "(keep it OFF the server).")
+            print("Public-key fingerprint:", oa.public_key_fingerprint(entry["public_key"]))
             print("Add this PUBLIC key to config/owner_keys.yaml under `keys:` (owner-reviewed change):")
             print(json.dumps(entry))
-        elif a.action == "sign":
-            print(sign_authorization(Path(a.key), a.key_id, a.auth_action, json.loads(a.scope),
-                                     ttl=timedelta(hours=a.ttl_hours)))
+            return 0
+        if a.action == "protect":
+            if not a.out:
+                raise SystemExit("protect needs --out <new encrypted key path>")
+            out = oa.protect_private_key(Path(a.key), Path(a.out), new_passphrase())
+            print("Encrypted copy written to", Path(a.out).expanduser(), "- fingerprint", out["fingerprint"])
+            print("Check `aiq owner fingerprint --key", a.out, "` then securely delete the unencrypted file.")
+            return 0
+        if a.action == "fingerprint":
+            from cryptography.hazmat.primitives import serialization
+            pub = oa.load_private_key(Path(a.key)).public_key().public_bytes(
+                serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+            pub_b64 = oa._b64(pub)
+            print(json.dumps({"public_key": pub_b64, "fingerprint": oa.public_key_fingerprint(pub_b64)}))
+            return 0
+        if a.action == "sign":
+            print(oa.sign_authorization(Path(a.key), a.key_id, a.auth_action, json.loads(a.scope),
+                                        ttl=timedelta(hours=a.ttl_hours)))
+            return 0
+        if a.action in ("keyset", "rotate", "recover"):
+            from datetime import UTC, datetime
+
+            from .registry.db import make_session_factory
+            v = oa.OwnerVerifier(s.config_dir, make_session_factory(s.database_url))
+            configured = v.configured_keys()
+            if a.action == "rotate":
+                if not a.token_file:
+                    print("rotate needs --token-file signed with a PINNED key for scope "
+                          + json.dumps({"new_keyset_hash": oa.keyset_hash(configured)}))
+                    return 2
+                row = v.rotate(Path(a.token_file).read_text())
+                print("rotated: key set", row.keyset_hash[:16], "authorised by", row.authorized_by)
+                return 0
+            if a.action == "recover":
+                if not a.confirm_recovery:
+                    print("recover replaces the pinned key set after a 72 h delay (owner actions disabled meanwhile)."
+                          " Re-run with --confirm-recovery.")
+                    return 2
+                row = v.recover()
+                print("recovery pending until", row.effective_at.isoformat(), "- key set", row.keyset_hash[:16])
+                return 0
+            with v.sf() as ss:
+                eff, pending = v.pinned(ss, datetime.now(UTC))
+            print(json.dumps({
+                "configured_keyset": oa.keyset_hash(configured) if configured else None,
+                "configured_keys": {k: oa.public_key_fingerprint(p) for k, p in configured.items()},
+                "pinned_keyset": eff.keyset_hash if eff else None, "pinned_method": eff.method if eff else None,
+                "pending_recovery_until": pending.effective_at.isoformat() if pending else None}, indent=2))
+            return 0
         else:
             from .registry.db import make_session_factory
             from .risk.autonomy import AutonomyMode

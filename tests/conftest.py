@@ -48,7 +48,7 @@ def _no_real_llm_or_network(request, monkeypatch):
     The real-API integration test (tests/real/) is opt-in and needs an explicit credential."""
     if request.node.get_closest_marker("real_llm") is None:
         for k in ("ANTHROPIC_API_KEY", "AIQ_ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY_FILE",
-                  "ANTHROPIC_AUTH_TOKEN_FILE"):
+                  "ANTHROPIC_AUTH_TOKEN_FILE", "AIQ_LLM_ENABLED"):   # tests set the kill switch explicitly
             monkeypatch.delenv(k, raising=False)
     if request.node.get_closest_marker("network") is None and request.node.get_closest_marker("real_llm") is None:
         import aiq.research.sources as src

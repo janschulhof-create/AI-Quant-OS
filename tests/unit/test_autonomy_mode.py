@@ -2,6 +2,7 @@
 
 Regression and adversarial tests for the integration review of PR #11 (findings A1-A5 in
 docs/evidence/INTEGRATED_SYSTEM_ACCEPTANCE.md). All records are SYNTHETIC test fixtures (software behaviour only)."""
+import base64
 import shutil
 import threading
 from datetime import UTC, datetime, timedelta
@@ -92,7 +93,11 @@ def test_repository_default_is_disabled_live_off_and_zero_capital():
     cfg = yaml.safe_load((REPO / "config" / "autonomy.yaml").read_text())
     assert cfg["full_autonomy_mode"] == "disabled" and cfg["live_venue_available"] is False
     assert cfg["mandate"]["max_capital_usd"] == 0
-    assert yaml.safe_load((REPO / "config" / "owner_keys.yaml").read_text())["keys"] == []
+    # only owner-confirmed PUBLIC keys (32-byte Ed25519) are registered; no private key material in the repo
+    keys = yaml.safe_load((REPO / "config" / "owner_keys.yaml").read_text())["keys"]
+    assert all(set(k) <= {"key_id", "public_key", "added", "revoked"} for k in keys)
+    assert all(len(base64.b64decode(k["public_key"])) == 32 for k in keys)
+    assert "PRIVATE KEY" not in (REPO / "config" / "owner_keys.yaml").read_text()
 
 
 # ---- A2 owner authentication ---------------------------------------------------------------------------------------

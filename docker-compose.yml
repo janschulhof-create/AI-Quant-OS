@@ -80,6 +80,7 @@ services:
     environment:
       <<: *env
       AIQ_DASHBOARD_TOKEN: ${AIQ_DASHBOARD_TOKEN:-}
+    volumes: ["./data:/app/data:ro", "./reports:/app/reports:ro"]
     ports: ["127.0.0.1:8765:8765"]
     healthcheck:
       test: ["CMD", "/app/.venv/bin/python", "-c",

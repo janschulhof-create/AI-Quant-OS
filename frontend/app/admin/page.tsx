@@ -21,6 +21,15 @@ export default function Admin() {
     try { await api(`/api/admin/users/${encodeURIComponent(u)}/disable`, { method: "POST" }); users.reload(); audit.reload(); }
     catch (ex: any) { setMsg(ex.message); }
   }
+  async function act(path: string, body: object | null, confirm: string) {
+    if (!window.confirm(confirm)) return;
+    try { await api(path, { method: "POST", body: body ? JSON.stringify(body) : undefined }); users.reload(); audit.reload(); }
+    catch (ex: any) { setMsg(ex.message); }
+  }
+  function resetPw(u: string) {
+    const pw = window.prompt(`New password for ${u} (min 12 chars). Their sessions will be revoked.`);
+    if (pw) act(`/api/admin/users/${encodeURIComponent(u)}/password`, { new_password: pw }, `Reset password of ${u}?`);
+  }
   if (!users.data) return <Loading error={users.error} loading={users.loading} />;
   return (
     <>
@@ -31,7 +40,15 @@ export default function Admin() {
             { key: "username", label: "User" }, { key: "role", label: "Role", render: (r) => <Badge v={r.role} /> },
             { key: "active", label: "Active", render: (r) => <Badge v={r.active ? "ACTIVE" : "disabled"} /> },
             { key: "created_at", label: "Created", render: (r) => ts(r.created_at) }, { key: "created_by", label: "By" },
-            { key: "x", label: "", render: (r) => r.active ? <button className="link" onClick={() => disable(r.username)}>Disable</button> : null },
+            { key: "x", label: "", render: (r) => (
+              <div className="row">
+                {r.active ? <button className="link" onClick={() => disable(r.username)}>Disable</button>
+                  : <button className="link" onClick={() => act(`/api/admin/users/${encodeURIComponent(r.username)}/enable`, null, `Enable ${r.username}?`)}>Enable</button>}
+                <select value={r.role} onChange={(e) => act(`/api/admin/users/${encodeURIComponent(r.username)}/role`, { role: e.target.value }, `Change role of ${r.username} to ${e.target.value}? Their sessions will be revoked.`)}>
+                  <option value="viewer">viewer</option><option value="operator">operator</option><option value="admin">admin</option>
+                </select>
+                <button className="link" onClick={() => resetPw(r.username)}>Reset password</button>
+              </div>) },
           ]} />
         </Card>
         <Card title="Add user">

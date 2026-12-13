@@ -1,10 +1,11 @@
-// Same-origin API client. The session token lives in sessionStorage (cleared when the tab closes) and is sent as a
-// bearer header, never as a cookie, so other sites cannot make authenticated requests on the user's behalf.
+// Same-origin API client. The session token is an HttpOnly, SameSite=Strict cookie that page scripts cannot read;
+// sessionStorage only keeps the display identity (username, role, expiry). State-changing requests send the
+// double-submit CSRF token from the (readable) aiq_csrf cookie.
 "use client";
 
-const KEY = "aiq.session";
+const KEY = "aiq.identity";
 
-export type Session = { token: string; username: string; role: "viewer" | "operator" | "admin"; expires_at: string };
+export type Session = { username: string; role: "viewer" | "operator" | "admin"; expires_at: string };
 
 export function getSession(): Session | null {
   if (typeof window === "undefined") return null;
@@ -18,8 +19,13 @@ export function getSession(): Session | null {
 }
 
 export function setSession(s: Session | null) {
-  if (s) window.sessionStorage.setItem(KEY, JSON.stringify(s));
+  if (s) window.sessionStorage.setItem(KEY, JSON.stringify({ username: s.username, role: s.role, expires_at: s.expires_at }));
   else window.sessionStorage.removeItem(KEY);
+}
+
+function csrf(): string {
+  const m = document.cookie.match(/(?:^|;\s*)aiq_csrf=([^;]+)/);
+  return m ? decodeURIComponent(m[1]) : "";
 }
 
 export class ApiError extends Error {
@@ -29,17 +35,17 @@ export class ApiError extends Error {
 }
 
 export async function api<T = any>(path: string, init: RequestInit = {}): Promise<T> {
-  const s = getSession();
+  const method = (init.method || "GET").toUpperCase();
   const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (s) headers["Authorization"] = `Bearer ${s.token}`;
-  const r = await fetch(path, { ...init, headers: { ...headers, ...(init.headers as any) }, cache: "no-store" });
-  if (r.status === 401) {
+  if (method !== "GET") headers["X-CSRF-Token"] = csrf();
+  const r = await fetch(path, { ...init, method, headers, credentials: "same-origin", cache: "no-store" });
+  if (r.status === 401 && !path.endsWith("/auth/login")) {
     setSession(null);
     if (!window.location.pathname.startsWith("/login")) window.location.href = "/login/";
     throw new ApiError(401, "session expired");
   }
   const body = await r.json().catch(() => ({}));
-  if (!r.ok) throw new ApiError(r.status, typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail));
+  if (!r.ok) throw new ApiError(r.status, typeof body.detail === "string" ? body.detail : "request failed");
   return body as T;
 }
 

@@ -275,7 +275,11 @@ class DashboardData:
         params = dict((payload or {}).get("params") or {})
         ledger_metrics = (payload or {}).get("metrics") if split == "validation" else None
         df, ds_id = load_dataset(self.settings.data_dir, spec.symbol, spec.timeframe)
-        hist, w = ResearchSplits(rcfg).history_until(df, split)
+        splits = ResearchSplits(rcfg)
+        hist, w = splits.history_until(df, split)
+        holdout_start = splits.windows["holdout"].start
+        if len(hist) and hist.index.max() >= holdout_start:      # defence in depth: never any holdout bar
+            raise RuntimeError("holdout data reached the dashboard reproduction; refused")
         strat = ComposedStrategy(spec, **params)
         res = run_backtest(hist, strat.target_exposure(hist), CostModel(**rcfg["costs"]), ExecutionConstraints(),
                            rcfg["initial_cash"], w.start, w.end)
@@ -287,6 +291,8 @@ class DashboardData:
         return {"fingerprint": fingerprint, "strategy_id": c.strategy_id, "spec": c.spec, "params": params,
                 "split": split, "dataset_id": ds_id, "window": [str(w.start), str(w.end)],
                 "label": "deterministic re-run for display; not a new trial; holdout never shown",
+                "evidence": "reproduction of an already ledgered result: not additional independent statistical "
+                            "evidence, not ledgered, not used for selection",
                 "metrics": _jsonable(m), "ledger_metrics": _jsonable(ledger_metrics),
                 "equity": [[t.isoformat(), float(v)] for t, v in eq.iloc[::step].items()],
                 "drawdown": [[t.isoformat(), float(v)] for t, v in dd.iloc[::step].items()],

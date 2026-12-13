@@ -1,6 +1,13 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-13 (PR #13 security acceptance), branch `claude/project-thread-em1245`, PostgreSQL 16, real data.
+  `uv run pytest`: **422 passed, 2 skipped** (opt-in paid API tests), 318 s; ruff and bandit clean.
+  New: 12 adversarial tests in `tests/unit/test_api_dashboard.py` (24 total) and
+  `tests/integration/test_api_postgres.py` (2: concurrent lockout + single audit chain; concurrent owner-token use).
+  Findings and corrections: `docs/evidence/DASHBOARD_ACCEPTANCE.md`.
+
+## Run before that
 - Date: 2026-12-13 (dashboard FastAPI + Next.js with RBAC), branch `claude/project-thread-em1245`, Python 3.13,
   PostgreSQL 16, real Binance archive data. Command: `uv run pytest`. Result: **408 passed, 2 skipped** (the 2 opt-in
   real Claude API tests), 360 s. Ruff and bandit (-ll) clean.

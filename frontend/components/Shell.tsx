@@ -46,6 +46,7 @@ export default function Shell({ children }: { children: ReactNode }) {
         <div className="who">
           <div>{session.username}</div>
           <div className="muted">{session.role}</div>
+          <Link href="/account/">Account</Link>
           <button className="link" onClick={() => logout()}>Sign out</button>
         </div>
       </aside>

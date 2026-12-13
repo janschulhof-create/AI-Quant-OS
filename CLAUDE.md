@@ -76,6 +76,25 @@ These rules apply to every Claude Code session and development subagent working 
 - Reports to the owner (Czech, concise): completed work, verified results, remaining requirements, risks, current
   priorities, genuine blockers. No manual tutorials for tasks Claude can perform.
 
+## Owner acceptance instructions (2026-12-13 20:54 UTC; persistent)
+- Before merging an authorised PR: verify the actual head commit, run an independent adversarial review of the
+  changed area, reproduce and fix confirmed findings, require green required checks on the merge candidate, no
+  conflicts, no lost functionality, and unchanged thresholds / risk limits / API caps / Full Autonomy (disabled) /
+  live trading (impossible) / live capital (0). Never merge with an open critical or high finding. Record tested
+  and merged commit hashes in an evidence document.
+- Dashboard security baseline: HttpOnly SameSite=Strict session cookie + CSRF double-submit (bearer only for
+  programmatic clients), backend RBAC on every route, owner signature for owner actions (admin is not the owner),
+  hash-chained append-only audit without credentials, Host allow-list, localhost binding by default, remote access
+  only via HTTPS or a private network. Required checks on main: lint, tests, security, docker, frontend.
+- Market Intelligence (§6.8): every item carries source, publication time, ingestion time, earliest availability,
+  instruments, source reliability, context, content fingerprint and duplicate status; facts are separated from AI
+  interpretation; point-in-time integrity or prospective-only use; external content is untrusted data and can never
+  execute, reconfigure, reach secrets, trade or bypass validation. Outputs feed research, regime analysis, risk
+  warnings and reports only; never direct trade execution.
+- Priorities after Market Intelligence: Telegram alerts; autonomous paper promotion; prospective forward validation;
+  Champion–Challenger; portfolio optimisation; degradation monitoring; automatic suspension/replacement; operational
+  monitoring; backup/DR verification; VPS preparation; Full Autonomy integration within approved safety boundaries.
+
 ## Conventions
 - Python 3.13, `uv` for environments, dependencies pinned in `pyproject.toml`. Package code lives in `src/aiq/`.
 - English for code, identifiers, docs and agent instructions. The owner is addressed in Czech.

@@ -1,0 +1,26 @@
+# Optional HTTPS front for the dashboard (copy to Caddyfile, replace the host name, run Caddy on the server).
+# Default and recommended access is WITHOUT this file: the dashboard stays on 127.0.0.1:8000 and is reached through
+# an SSH tunnel (ssh -L 8000:127.0.0.1:8000 user@server) or a private network (WireGuard / Tailscale).
+# If you do publish it, publish ONLY through HTTPS and keep the API's own login + roles enabled. Then set on the
+# `web` service: AIQ_API_ALLOWED_HOSTS=dashboard.example.org  and  AIQ_API_FORWARDED_ALLOW_IPS=<caddy address>.
+dashboard.example.org {
+	# Caddy obtains and renews the TLS certificate automatically.
+	encode zstd gzip
+	request_body {
+		max_size 64KB
+	}
+	# Optional second factor in front of the app login: restrict to known networks.
+	# @blocked not remote_ip 203.0.113.0/24
+	# respond @blocked 403
+	reverse_proxy 127.0.0.1:8000 {
+		header_up X-Forwarded-Proto {scheme}
+	}
+	header {
+		-Server
+	}
+	log {
+		output file /var/log/caddy/aiq-dashboard.log
+		format json
+		# never log request headers (cookies / bearer tokens)
+	}
+}

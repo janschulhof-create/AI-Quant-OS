@@ -58,7 +58,7 @@ export default function Operations() {
           ]} />
         </Card>
         <Card title="Dashboard audit (latest)">
-          <Table rows={A.api_events} max={20} cols={[
+          <Table rows={A.api_events} max={20} empty="The dashboard audit trail is visible to administrators." cols={[
             { key: "ts", label: "Time", render: (r) => ts(r.ts) }, { key: "username", label: "User" },
             { key: "action", label: "Action" }, { key: "outcome", label: "Outcome", render: (r) => <Badge v={r.outcome} /> },
           ]} />

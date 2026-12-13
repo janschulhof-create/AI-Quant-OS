@@ -1,6 +1,21 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-13 (integration of PRs #7–#11), commit `e2cfa89` on `claude/project-thread-em1245`, Python 3.13,
+  PostgreSQL 16 (`AIQ_TEST_DATABASE_URL`), real Binance archive data built locally (`aiq data-build`), pytest 9.2.0.
+- Command: `uv run pytest`. Result: **370 passed, 2 skipped** (the 2 opt-in real Claude API tests), 327 s.
+  Ruff: all checks passed. Clean install from the lock in a fresh clone (`uv sync --frozen`): 260 unit + security
+  tests passed. `aiq secret-scan`: 0 hits. pip-audit on the lock: 0 known vulnerabilities (after cryptography 51.0.1).
+- New: `test_oco_protection.py` (18), `test_migrations_and_pool.py` (10), `tests/acceptance/` (3),
+  `test_evidence_redaction.py` (2), adoption tests in `test_ai_engine.py` (9), PR #10 tests (5), billing pause (1);
+  rewritten `test_autonomy_mode.py` (35) and ML registry tests (31). Details:
+  `docs/evidence/INTEGRATED_SYSTEM_ACCEPTANCE.md`.
+
+## Run before that (integration candidate)
+- Commit `e85a151` (PRs #7–#11 merged, before corrections): 276 passed, 4 skipped (PostgreSQL on, real data not yet
+  built, 2 real-LLM opt-in).
+
+## Run before that
 - Date: 2026-12-12 (Full Autonomy Mode switch), Python 3.13, PostgreSQL 16, pytest 9.2.0
 - Command: `uv run pytest`. Result: **195 passed, 2 skipped** (opt-in real Claude API tests). Ruff: only the
   pre-existing E501 in `agents/credentials.py`.

@@ -42,10 +42,18 @@ _Last updated: 2026-12-13 (integration of PRs #7–#11)_
       (`docs/ML_BASELINE_REPORT.md`)
 - [x] §26 Full Autonomy Mode switch (disabled by default, owner-only, mandate-bound, fail closed); live promotion
       stays impossible until Phase 7 (`docs/FULL_AUTONOMY_MODE.md`)
+- [x] Integration of PRs #7–#11 with the owner's review findings fixed (2026-12-13, branch
+      `claude/project-thread-em1245`): signed owner authorisation, trusted autonomy evidence, DB-authoritative ML
+      registry, OCO stop protection and suspension policy, Alembic migrations + backups + DB role, robust periodic
+      reports, automatic research adoption (experimental scope), evidence redaction and citation check, billing-aware
+      AI pause. Full suite on PostgreSQL + real data green (`docs/evidence/INTEGRATED_SYSTEM_ACCEPTANCE.md`)
 
 ## Outstanding
+- [ ] **Blocker (owner):** Anthropic API account has no credit (real check 2026-12-13); AI research is
+      `PAUSED_BILLING`, deterministic research continues
+- [ ] **Blocker (environment):** Docker image build needs deb.debian.org (not allowed here); verify on the owner host
+- [ ] ML study under protocol v2 (`ml-eval-v2`)
 - [ ] CI (GitHub Actions) running tests on every PR
-- [ ] Switch on real LLM calls (needs an Anthropic credential in the runtime environment)
 - [ ] Portfolio-level evaluation, regime analysis (Phase 3); cross-run trial accounting done for loop candidates
 - [ ] Deploy the orchestrator as a long-running service on a host the owner controls (the dev container is ephemeral)
 - [ ] A strategy that reaches PAPER_TRADING (none so far: every research run ended NO TRADE)
@@ -61,15 +69,10 @@ _Last updated: 2026-12-13 (integration of PRs #7–#11)_
 - arXiv is blocked by the dev container's network policy; LLM discovery is off until a credential exists. The loop
   currently explores the deterministic grammar only.
 - Validation window 2023–2024 is a single bull regime. No strategy beat buy-and-hold's Sharpe there.
-- No alembic migrations yet: the schema is created via SQLAlchemy metadata, and Postgres guards come from idempotent SQL.
-  The Phase 4 hardening changed the paper tables (`exec_orders`, `paper_venue_*`, `exec_fills`, `exec_cursor`,
-  `paper_enrollments` trigger): a database created before it must drop and recreate those tables (they held no
-  positions: no strategy has reached PAPER_TRADING).
-- Exit hand-over gap (simulation): a stop reduced for a market exit leaves the rest of the current bar uncovered
-  until the exit fills at the next open; planned fix: OCO link between exit and stop.
-- Connection-pool liveness under many threads per account (review R10): fails closed; one worker per account today.
-- Owner decisions pending from the execution audit: aggregate planned-risk cap (= daily loss limit), risk-reducing
-  orders exempt from stale-data/breaker checks, stops cancelled under CANCEL_AND_HALT (see the audit's open questions).
+- Resolved 2026-12-13: migrations (Alembic), exit hand-over gap (OCO), pool liveness (R10), and the owner's answers to
+  the execution-audit questions (1 % cap kept; strictly reducing orders allowed; stops kept under CANCEL_AND_HALT).
+- Protective stops are not a guaranteed maximum loss (gaps fill beyond the stop).
+- No owner public key is configured yet: every owner-only action fails closed until the owner adds one.
 - Development container can't reach exchange APIs (proxy allowlist). Only the S3 archive origin is reachable.
 - Datasets end 2026-11-30 (monthly archives only); daily archives are planned for Phase 3.
 - Operator jurisdiction / exchange accessibility not confirmed (assumption A8).

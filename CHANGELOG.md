@@ -1,10 +1,36 @@
 # Changelog
 
-## Unreleased — Full Autonomy Mode switch (§26)
+## 0.7.0 — 2026-12-13 (integration of PRs #7–#11, security hardening)
+Integration branch `claude/project-thread-em1245`; evidence `docs/evidence/INTEGRATED_SYSTEM_ACCEPTANCE.md`.
+- Owner authorisation boundary: Ed25519-signed, scoped, expiring, single-use owner tokens (`security/owner_auth.py`,
+  `aiq owner keygen|sign|binding`); `--i-am-the-owner` removed; owner-only actions fail closed without a key.
+- Full Autonomy Mode: recomputed hash chain, unique prev_hash, DB lock, append-only trigger, trusted evidence only,
+  schema-validated config v2, atomic allocations, kill switch unknown → SUSPENDED.
+- ML registry: DB-authoritative and append-only; artifacts loaded only when the DB digest matches; activation
+  re-derives the decision with current gates; production activation owner-signed; rollback revalidates or suspends;
+  protocol `ml-eval-v2` (nested selection, validation-look budget, cross-run trial count).
+- Paper execution: OCO exits keep the protective stop until they fill; owner suspension policy (stops kept, strictly
+  reducing orders only, signed cancel-all of protection); R10 pool liveness fixed.
+- Versioned PostgreSQL migrations (Alembic, additive, legacy stamping, advisory lock), least-privilege runtime role,
+  `aiq db current|upgrade|backup`, `docs/BACKUP_AND_RECOVERY.md`.
+- Reports: bounded catch-up, atomic locked writes, period vs current health, freshness per symbol/timeframe,
+  time-weighted returns excluding external capital flows.
+- Research: automatic adoption of validated components into the isolated experimental research registry
+  (`research/adoption.py`, `aiq grammar registry|auto-adopt|retire`); evidence redaction; citation verification.
+- LLM gateway: exhausted credit balance → `PAUSED_BILLING` (real finding), no fallback storm.
+- cryptography 51.0.1 (pip-audit clean).
+
+## 0.6.3 — Full Autonomy Mode switch (§26, PR #11)
 - `risk/autonomy.py`, `config/autonomy.yaml` (disabled by default), `aiq autonomy status|authorize|revoke`:
   owner-only, mandate- and risk-limits-bound, expiring, revocable authorisation in an append-only hash-chained log;
   actions that raise capital, change limits, enable leverage/shorts or expand permissions are never autonomous.
-## 0.6.0 — 2026-12-12 (§9 machine-learning baselines)
+
+## 0.6.2 — periodic reports (§18, PR #10)
+- `monitoring/reports.py`: daily / weekly / monthly operating reports (Markdown + JSON) from the real platform state,
+  with rule-based recommended actions. Scheduled `periodic_reports` (hourly tick, idempotent per closed period),
+  CLI `aiq report daily|weekly|monthly|due`.
+
+## 0.6.1 — 2026-12-12 (§9 machine-learning baselines, PR #9)
 - `src/aiq/machine_learning/`: causal features, next-open-aligned labels, purged k-fold and purged walk-forward CV
   with embargo, logistic regression / Random Forest / LightGBM / XGBoost, Gaussian HMM with a causal forward filter,
   bounded seeded hyperparameter search, calibration and importance diagnostics, promotion decision (hard gates + DSR
@@ -14,14 +40,7 @@
 - Real study (BTC/ETH, 4h + 1d): 0/20 models eligible → NO TRADE (ML). `docs/ML_BASELINE_REPORT.md`.
 - Dependencies: scikit-learn 1.10.0, lightgbm 4.7.0, xgboost-cpu 3.4.1, hmmlearn 0.3.3, joblib 1.6.0; Docker image
   gains libgomp1. Thresholds and risk limits unchanged.
-## 0.5.1 — 2026-12-12 (real Claude API acceptance run)
-- Seven genuine AI research runs with the owner's key; evidence in `docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md`
-  and `docs/evidence/real_llm/` (logs, DB export, AI-generated code).
-- Fixes found by the real runs: JSON-safe dates in run sources; billed usage and request ids kept for schema-invalid
-  replies (provider parses itself); probe maps 401/403 to auth errors; pair spelling normalised before the unchanged
-  universe check; grammar designs no longer use the daily code budget; prompts describe the sandboxed-code path;
-  unusable output from every model is `LLMOutputRejected`, not an outage; two descriptive length limits widened.
-- Tests are hermetic against a real key in the environment. New: `scripts/export_ai_evidence.py`.
+
 ## 0.5.2 — 2026-12-12 (Phase 4 execution audit / hardening, PR #8)
 - Recovery: decision identity separated from per-generation authorisation; crashed or unconfirmed orders become
   NOT_SENT and are never retransmitted; a new generation repeats kill switch, authorisation, portfolio, reservation,
@@ -36,10 +55,15 @@
   theoretical forward backtest separately; forward validation detects missing bars and feed delay.
 - PostgreSQL concurrency/crash tests; multi-strategy real-data replay; `docs/evidence/PHASE4_EXECUTION_AUDIT.md`.
   Risk limit values and validation thresholds unchanged.
-## 0.6.0 (unreleased) — periodic reports (§18, PR #10)
-- `monitoring/reports.py`: daily / weekly / monthly operating reports (Markdown + JSON) from the real platform state,
-  with rule-based recommended actions. Scheduled `periodic_reports` (hourly tick, idempotent per closed period),
-  CLI `aiq report daily|weekly|monthly|due`.
+
+## 0.5.1 — 2026-12-12 (real Claude API acceptance run)
+- Seven genuine AI research runs with the owner's key; evidence in `docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md`
+  and `docs/evidence/real_llm/` (logs, DB export, AI-generated code).
+- Fixes found by the real runs: JSON-safe dates in run sources; billed usage and request ids kept for schema-invalid
+  replies (provider parses itself); probe maps 401/403 to auth errors; pair spelling normalised before the unchanged
+  universe check; grammar designs no longer use the daily code budget; prompts describe the sandboxed-code path;
+  unusable output from every model is `LLMOutputRejected`, not an outage; two descriptive length limits widened.
+- Tests are hermetic against a real key in the environment. New: `scripts/export_ai_evidence.py`.
 
 ## 0.5.0 — 2026-12-12 (Phase 4: paper trading)
 - Simulated venue (`execution/paper_venue.py`) matched on real closed bars: next-open market fills with spread and

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 
 from .config import REPO_ROOT, Settings
 
@@ -24,7 +25,15 @@ def main(argv: list[str] | None = None) -> int:
     au.add_argument("action", choices=["status", "authorize", "revoke"])
     au.add_argument("--days", type=int, default=None, help="authorisation validity (capped by the mandate)")
     au.add_argument("--reason", default="")
-    au.add_argument("--i-am-the-owner", action="store_true", help="required to authorize")
+    au.add_argument("--token-file", default=None,
+                    help="owner-signed authorisation (aiq owner sign --action autonomy.authorize ...) - required")
+    ow = sub.add_parser("owner", help="owner keys and signed authorisations (run on the OWNER's machine, not the server)")
+    ow.add_argument("action", choices=["keygen", "sign", "binding"])
+    ow.add_argument("--key", default="~/.aiq/owner_ed25519.pem", help="owner PRIVATE key path (outside the repo)")
+    ow.add_argument("--key-id", default="owner-1")
+    ow.add_argument("--auth-action", default=None, help="owner action to authorise, e.g. autonomy.authorize")
+    ow.add_argument("--scope", default="{}", help="JSON scope the authorisation is bound to")
+    ow.add_argument("--ttl-hours", type=float, default=1.0)
     o = sub.add_parser("orchestrator", help="run the scheduler + durable task orchestrator until interrupted")
     o.add_argument("--concurrency", type=int, default=2)
     o.add_argument("--poll", type=float, default=5.0)
@@ -54,7 +63,7 @@ def main(argv: list[str] | None = None) -> int:
     ks.add_argument("action", choices=["show", "engage", "release"])
     ks.add_argument("--mode", choices=["HALT_NEW_ORDERS", "CANCEL_AND_HALT", "FLATTEN"], default="HALT_NEW_ORDERS")
     ks.add_argument("--reason", default="")
-    ks.add_argument("--i-am-the-owner", action="store_true", help="required to release")
+    ks.add_argument("--token-file", default=None, help="owner-signed kill_switch.release authorisation (release)")
     ml = sub.add_parser("ml", help="§9 ML baselines: study / models / activate / rollback / drift")
     ml.add_argument("action", choices=["study", "models", "activate", "rollback", "drift"])
     ml.add_argument("--symbols", default=None)
@@ -101,9 +110,25 @@ def main(argv: list[str] | None = None) -> int:
         else:
             path = write_report(b, parse_period(a.period, a.label, datetime.now(UTC)), out_dir, a.overwrite)
             print(path or "report exists (use --overwrite)")
+    elif a.cmd == "owner":
+        from datetime import timedelta
+
+        from .security.owner_auth import generate_keypair, sign_authorization
+        if a.action == "keygen":
+            entry = generate_keypair(Path(a.key), a.key_id, forbidden_roots=[REPO_ROOT, s.data_dir])
+            print("Private key written to", Path(a.key).expanduser(), "(keep it OFF the server).")
+            print("Add this PUBLIC key to config/owner_keys.yaml under `keys:` (owner-reviewed change):")
+            print(json.dumps(entry))
+        elif a.action == "sign":
+            print(sign_authorization(Path(a.key), a.key_id, a.auth_action, json.loads(a.scope),
+                                     ttl=timedelta(hours=a.ttl_hours)))
+        else:
+            from .registry.db import make_session_factory
+            from .risk.autonomy import AutonomyMode
+            print(AutonomyMode(make_session_factory(s.database_url), s.config_dir).binding_hash())
+        return 0
     elif a.cmd == "autonomy":
         from .registry.db import make_session_factory
-        from .registry.lifecycle import Actor
         from .risk.autonomy import AutonomyMode
         from .risk.persistence import KillSwitchEventRow
         sf = make_session_factory(s.database_url)
@@ -114,11 +139,12 @@ def main(argv: list[str] | None = None) -> int:
             return last.mode if last else "NORMAL"
         am = AutonomyMode(sf, s.config_dir, kill_switch_mode=ks_mode)
         if a.action == "authorize":
-            if not a.i_am_the_owner:
-                print("authorize requires --i-am-the-owner (only the owner may authorise Full Autonomy Mode)")
+            if not a.token_file or not a.days:
+                print("authorize requires --days and --token-file with an owner-signed authorisation for scope "
+                      + json.dumps({"binding_hash": am.binding_hash(), "days": a.days}))
                 return 2
             try:
-                out = am.authorize(Actor.OWNER, "owner", a.days, a.reason or "owner authorisation")
+                out = am.authorize(Path(a.token_file).read_text(), a.days, a.reason or "owner authorisation")
             except PermissionError as exc:
                 print(f"refused: {exc}")
                 return 2
@@ -176,7 +202,6 @@ def main(argv: list[str] | None = None) -> int:
             print(f"dashboard on http://{a.host}:{a.port}/  (JSON: /api/costs.json)")
             serve(rt, a.host, a.port)
         else:
-            from pathlib import Path
             Path(a.out).parent.mkdir(parents=True, exist_ok=True)
             Path(a.out).write_text(render_html(snapshot(rt)))
             print(a.out)
@@ -196,7 +221,6 @@ def main(argv: list[str] | None = None) -> int:
         return ml_cli(s, a)
     elif a.cmd == "secret-scan":
         import subprocess
-        from pathlib import Path
 
         from .agents.credentials import scan_for_secrets
         files = subprocess.run(["git", "ls-files"], cwd=REPO_ROOT, capture_output=True, text=True).stdout.split()
@@ -217,10 +241,15 @@ def _paper_cli(s: Settings, a) -> int:
         if a.action == "engage":
             p["kill"].engage(Mode(a.mode), "operator_cli", a.reason or "manual")
         elif a.action == "release":
-            if not a.i_am_the_owner:
-                print("release requires --i-am-the-owner (only the owner may release the kill switch)")
+            if not a.token_file:
+                print("release requires --token-file with an owner-signed authorisation for scope "
+                      + json.dumps({"scope": p["kill"].scope}))
                 return 2
-            p["kill"].release("owner", a.reason or "manual release")
+            try:
+                p["kill"].release("owner", a.reason or "manual release", Path(a.token_file).read_text())
+            except PermissionError as exc:
+                print(f"refused: {exc}")
+                return 2
         print(json.dumps({"mode": p["kill"].refresh().value, "events": p["kill"].events()[-10:]}, indent=2))
         return 0
     if a.action == "step":

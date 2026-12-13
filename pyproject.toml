@@ -22,6 +22,8 @@ dependencies = [
   "xgboost-cpu==3.4.1",
   "hmmlearn==0.3.3",
   "joblib==1.6.0",
+  "cryptography==46.0.3",
+  "alembic==1.17.2",
 ]
 
 [dependency-groups]

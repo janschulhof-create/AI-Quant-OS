@@ -33,9 +33,10 @@ def _append_only(*_):
 
 
 class PersistentKillSwitch(KillSwitch):
-    def __init__(self, sf: sessionmaker[Session], scope: str):
+    def __init__(self, sf: sessionmaker[Session], scope: str, verifier=None):
         super().__init__()
         self.sf, self.scope = sf, scope
+        self.verifier = verifier          # security.owner_auth.OwnerVerifier; release needs a signed owner token
         self.refresh()
 
     def refresh(self) -> Mode:
@@ -67,9 +68,18 @@ class PersistentKillSwitch(KillSwitch):
                                      ts=datetime.now(UTC)))
         super().engage(mode, actor, reason)
 
-    def release(self, actor: str, reason: str) -> None:
-        super().release(actor, reason)
-        self._log(Mode.NORMAL, actor, reason)
+    def release(self, actor: str, reason: str, owner_token: str | None = None) -> None:
+        """Owner only, PROVEN by an Ed25519-signed token for action `kill_switch.release` and this scope. The actor
+        string alone is a claim, not proof."""
+        super().release(actor, reason)          # rejects non-owner actors
+        if self.verifier is None or owner_token is None:
+            self.refresh()
+            raise PermissionError("releasing the kill switch requires a signed owner authorisation")
+        with self.sf.begin() as s:
+            self.verifier.verify(owner_token, "kill_switch.release", {"scope": self.scope}, session=s)
+            s.add(KillSwitchEventRow(scope=self.scope, mode=Mode.NORMAL.value, actor=actor, reason=reason,
+                                     ts=datetime.now(UTC)))
+        self.mode = Mode.NORMAL
 
     def events(self) -> list[dict]:
         with self.sf() as s:

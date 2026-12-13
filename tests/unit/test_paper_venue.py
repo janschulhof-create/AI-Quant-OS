@@ -163,7 +163,7 @@ def test_rate_limited_submit_waits_and_succeeds(p):
     assert row.status == "NEW" and 1.0 in p["clock"].slept
 
 
-def test_connectivity_loss_marks_unknown_engages_kill_switch_and_resolves(p):
+def test_connectivity_loss_marks_unknown_engages_kill_switch_and_resolves(p, owner):
     svc = p["service"]
     p["venue"].faults.unavailable = True                         # venue unreachable before authorisation
     r = sub(p, "down-0", qty=0.5)
@@ -179,7 +179,10 @@ def test_connectivity_loss_marks_unknown_engages_kill_switch_and_resolves(p):
     assert p["venue"].open_orders() == []
     with pytest.raises(PermissionError):
         p["kill"].release("execution_service", "auto")              # only the owner may release
-    p["kill"].release("owner", "venue back")
+    with pytest.raises(PermissionError):
+        p["kill"].release("owner", "venue back")                  # an owner CLAIM without a signed token
+    p["kill"].verifier = owner.verifier(p["sf"])
+    p["kill"].release("owner", "venue back", owner.token("kill_switch.release", {"scope": p["kill"].scope}))
     assert p["kill"].mode is Mode.NORMAL
 
 

@@ -57,3 +57,36 @@ def _no_real_llm_or_network(request, monkeypatch):
             raise src.SourceError("network disabled in tests (mark with @pytest.mark.network)")
         monkeypatch.setattr(src, "_get", offline)
 
+
+
+class OwnerKit:
+    """TEST owner key pair (generated per test, never persisted outside tmp). Signs owner authorisations."""
+
+    def __init__(self, tmp_path):
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        self.key = Ed25519PrivateKey.generate()
+        pub = self.key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        import base64
+        self.entry = {"key_id": "test-owner", "public_key": base64.b64encode(pub).decode()}
+        self.config_dir = tmp_path / "owner_config"
+        self.install(self.config_dir)
+
+    def install(self, config_dir):
+        import yaml
+        config_dir.mkdir(parents=True, exist_ok=True)
+        (config_dir / "owner_keys.yaml").write_text(yaml.safe_dump({"keys": [self.entry]}))
+        return config_dir
+
+    def verifier(self, sf=None, config_dir=None):
+        from aiq.security.owner_auth import OwnerVerifier
+        return OwnerVerifier(config_dir or self.config_dir, sf)
+
+    def token(self, action, scope, **kw):
+        from aiq.security.owner_auth import sign_authorization
+        return sign_authorization(self.key, "test-owner", action, scope, **kw)
+
+
+@pytest.fixture
+def owner(tmp_path):
+    return OwnerKit(tmp_path)

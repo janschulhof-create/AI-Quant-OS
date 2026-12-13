@@ -41,7 +41,8 @@ def build_paper(settings: Settings, sf, registry: Registry, *, feed: BarFeed | N
                        clock=venue_clock, faults=faults)
     venue.fund(cfg["quote_asset"], float(cfg["initial_cash"]))
     tracker = PortfolioTracker(sf, cfg["account"], float(cfg["initial_cash"]))
-    kill = PersistentKillSwitch(sf, scope=f"paper:{cfg['account']}")
+    from ..security.owner_auth import OwnerVerifier
+    kill = PersistentKillSwitch(sf, scope=f"paper:{cfg['account']}", verifier=OwnerVerifier(settings.config_dir, sf))
     risk = RiskEngine(load_risk_limits(settings.config_dir), kill_switch=kill, live_enabled=False)
     ex = cfg["execution"]
     kw = {"sleeper": sleeper} if sleeper else {}

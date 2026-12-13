@@ -1,0 +1,7 @@
+# Owner PUBLIC keys (Ed25519, base64 raw 32 bytes). Owner-only operations (Full Autonomy Mode authorisation, live
+# authorisation, owner lifecycle transitions, kill-switch release, exceptional cancel-all of protective orders,
+# production ML activation) require a token signed with the matching PRIVATE key, which lives only on the owner's
+# own machine (`aiq owner keygen`). Empty list (default) = no owner-only operation is possible (fail closed).
+# This file is mounted read-only into the runtime; research agents and generated code have no write access.
+# Adding or revoking a key is a security-sensitive change that needs the owner's explicit approval.
+keys: []

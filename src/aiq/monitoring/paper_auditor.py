@@ -24,12 +24,17 @@ from ..market_data.live_feed import FeedUnavailable
 from ..portfolio.tracker import PortfolioSnapshotRow
 from ..registry.lifecycle import Actor, State
 from ..research.spec import ComposedStrategy, StrategySpec
+from ..validation.evidence import ForwardEvidenceRow
 from ..validation.forward import forward_validate
 
 
 class PaperAuditor:
     def __init__(self, engine: PaperTradingEngine, cfg: dict, costs: CostModel):
         self.e, self.cfg, self.costs = engine, cfg, costs
+        from ..registry.db import Base, install_append_only
+        bind = engine.sf.kw["bind"]
+        Base.metadata.create_all(bind, tables=[ForwardEvidenceRow.__table__])
+        install_append_only(bind, ["forward_evidence"])
 
     def _shortfall_bps(self, sid: str) -> tuple[float | None, int]:
         xs = []
@@ -120,5 +125,13 @@ class PaperAuditor:
                 res["action"] = "none"
             res["eligible_for_owner_review"] = res["forward_validation"].get("status") == "PASS" and not reasons
             out["strategies"][r.strategy_id] = res
+            fv = res["forward_validation"]
+            with self.e.sf.begin() as s:     # trusted, append-only evidence for promotion guards (§26)
+                s.add(ForwardEvidenceRow(
+                    ts=now, strategy_id=r.strategy_id, config_hash=r.config_hash, forward_start=_aware(r.forward_start),
+                    forward_days=float(fv.get("forward_days") or 0.0), status=str(fv.get("status")),
+                    eligible=bool(res["eligible_for_owner_review"]), kind="paper_forward", source="paper_auditor",
+                    report={"paper_execution": res["paper_execution"], "metrics": fv.get("metrics"),
+                            "data": fv.get("data"), "action": res["action"]}))
         self.e.svc.log_event(now, "paper_audit", report=out)
         return out

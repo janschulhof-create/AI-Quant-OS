@@ -156,6 +156,19 @@ POSTGRES_GUARDS = [
 ]
 
 
+def install_append_only(engine, tables: list[str]) -> None:
+    """PostgreSQL: forbid UPDATE / DELETE on `tables` with a trigger (in addition to the ORM guards). Idempotent.
+    A no-op on SQLite (tests), where the ORM listeners are the guard."""
+    if engine.dialect.name != "postgresql":
+        return
+    with engine.begin() as con:
+        con.exec_driver_sql(POSTGRES_GUARDS[0])
+        for t in tables:
+            con.exec_driver_sql(f"""DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='{t}_append_only')
+                THEN CREATE TRIGGER {t}_append_only BEFORE UPDATE OR DELETE ON {t}
+                FOR EACH ROW EXECUTE FUNCTION aiq_append_only(); END IF; END $$""")
+
+
 def make_session_factory(url: str) -> sessionmaker[Session]:
     engine = create_engine(url, future=True)
     Base.metadata.create_all(engine)
@@ -164,6 +177,9 @@ def make_session_factory(url: str) -> sessionmaker[Session]:
             for stmt in POSTGRES_GUARDS:
                 con.exec_driver_sql(stmt)
     return sessionmaker(engine, expire_on_commit=False)
+
+
+OWNER_SIGNED_TARGETS = frozenset({State.LIVE_CANDIDATE, State.LIVE_APPROVED, State.ACTIVE})
 
 
 class DuplicateHypothesis(ValueError):
@@ -176,8 +192,9 @@ def hypothesis_fingerprint(family: str, rule_description: str) -> str:
 
 
 class Registry:
-    def __init__(self, sf: sessionmaker[Session]):
+    def __init__(self, sf: sessionmaker[Session], verifier: Any = None):
         self.sf = sf
+        self.verifier = verifier          # security.owner_auth.OwnerVerifier; None -> no owner-signed operations
 
     # ---- strategies -------------------------------------------------------------------------
     def register_strategy(self, strategy_id: str, family: str, rule_description: str, source: str,
@@ -218,13 +235,21 @@ class Registry:
             return row.id
 
     def transition(self, strategy_id: str, target: State, actor: Actor, reason: str,
-                   evidence: dict | None = None, version_id: int | None = None) -> None:
+                   evidence: dict | None = None, version_id: int | None = None,
+                   owner_token: str | None = None) -> None:
         with self.sf.begin() as s:
             row = s.get(StrategyRow, strategy_id, with_for_update=True)
             if row is None:
                 raise KeyError(strategy_id)
             current = State(row.state)
             check_transition(current, target, actor)
+            if actor is Actor.OWNER and target in OWNER_SIGNED_TARGETS:
+                # Actor.OWNER is a claim, not proof: require an owner-signed token for this exact transition.
+                if self.verifier is None or owner_token is None:
+                    raise TransitionError(f"owner transition to {target} requires a signed owner authorisation")
+                self.verifier.verify(owner_token, "lifecycle.owner_transition",
+                                     {"strategy_id": strategy_id, "version_id": version_id, "target": target.value},
+                                     session=s)
             if target in (State.LIVE_APPROVED, State.ACTIVE):
                 auth = s.scalar(select(LiveAuthorizationRow).where(
                     LiveAuthorizationRow.strategy_id == strategy_id,
@@ -265,10 +290,14 @@ class Registry:
                     raise
         raise RuntimeError("unreachable")
 
-    def verify_ledger(self) -> tuple[bool, int]:
+    def verify_ledger(self, session: Session | None = None) -> tuple[bool, int]:
+        """Recompute the chain. Pass `session` to read inside the caller's transaction (no second connection)."""
         prev = GENESIS
-        with self.sf() as s:
-            rows = list(s.scalars(select(ExperimentRow).order_by(ExperimentRow.seq)))
+        if session is not None:
+            rows = list(session.scalars(select(ExperimentRow).order_by(ExperimentRow.seq)))
+        else:
+            with self.sf() as s:
+                rows = list(s.scalars(select(ExperimentRow).order_by(ExperimentRow.seq)))
         for r in rows:
             h = hashlib.sha256("|".join([prev, r.strategy_id, r.config_hash, r.dataset_id, r.split, r.kind,
                                          r.payload, r.ts]).encode()).hexdigest()
@@ -296,10 +325,14 @@ class Registry:
         with self.sf() as s:
             return len(list(s.scalars(select(HoldoutAccessRow).where(HoldoutAccessRow.dataset_key == dataset_key))))
 
-    def authorize_live(self, strategy_id: str, version_id: int, mandate: dict, authorized_by: str,
-                       actor: Actor) -> None:
-        if actor is not Actor.OWNER:
-            raise TransitionError("only the owner can authorize live trading")
+    def authorize_live(self, strategy_id: str, version_id: int, mandate: dict, owner_token: str) -> None:
+        """Owner-only, proven by an Ed25519-signed token scoped to this strategy version and mandate hash."""
+        if self.verifier is None:
+            raise TransitionError("live authorisation requires an owner verifier (config/owner_keys.yaml)")
+        mandate_hash = hashlib.sha256(canonical(mandate).encode()).hexdigest()
         with self.sf.begin() as s:
+            auth = self.verifier.verify(owner_token, "live.authorize",
+                                        {"strategy_id": strategy_id, "version_id": version_id,
+                                         "mandate_hash": mandate_hash}, session=s)
             s.add(LiveAuthorizationRow(strategy_id=strategy_id, version_id=version_id, mandate=mandate,
-                                       authorized_by=authorized_by))
+                                       authorized_by=f"owner-key:{auth.key_id}"))

@@ -42,6 +42,12 @@ To disable immediately, set `AIQ_LLM_ENABLED=false`. Research agents stop. Data 
   execution incidents, holdout accesses, lifecycle transitions (failed and successful), ledgered experiments, task
   failures, LLM availability changes, unhealthy connectors, market-data age, and rule-based recommended actions. A
   section whose source table does not exist yet says so; nothing is estimated.
+- Since 2026-12-13: missed periods are caught up oldest first, at most 14 daily / 8 weekly / 6 monthly back
+  (`MAX_CATCH_UP`); files are written atomically (temp + fsync + rename, JSON before the Markdown completion marker)
+  under an exclusive lock, so two writers or a crash never leave a torn or duplicate report. PERIOD metrics and
+  CURRENT HEALTH (kill switch, market-data freshness per active symbol/timeframe, connectors, LLM availability, as of
+  generation time) are separate sections. Paper returns are time-weighted from the last snapshot at or before the
+  period start, with external capital movements (`capital_flows`) excluded. Telegram / e-mail delivery: later.
 
 ## Failure handling
 | Symptom | Behaviour | Action |

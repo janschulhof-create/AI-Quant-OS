@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, Float, Integer, String, select
+from sqlalchemy import JSON, DateTime, Float, Integer, String, event, select
 from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
 
 from ..registry.db import Base
@@ -41,6 +41,24 @@ class PortfolioSnapshotRow(Base):
     positions: Mapped[dict] = mapped_column(JSON)
     prices: Mapped[dict] = mapped_column(JSON)
     by_strategy: Mapped[dict] = mapped_column(JSON)
+
+
+class CapitalFlowRow(Base):
+    """External capital movements (deposits > 0, withdrawals < 0) of an account; append-only. The paper account has
+    none today (fixed initial cash); the table exists so that reports compute time-weighted returns that never count
+    a deposit as profit. Recording a flow on a real account is an owner action (not automated)."""
+    __tablename__ = "capital_flows"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    account: Mapped[str] = mapped_column(String(64), index=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    amount_usd: Mapped[float] = mapped_column(Float)
+    reason: Mapped[str] = mapped_column(String(200), default="")
+
+
+@event.listens_for(CapitalFlowRow, "before_update")
+@event.listens_for(CapitalFlowRow, "before_delete")
+def _flows_append_only(*_):
+    raise PermissionError("capital flows are append-only")
 
 
 class PortfolioTracker:

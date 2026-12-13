@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — Full Autonomy Mode switch (§26)
+- `risk/autonomy.py`, `config/autonomy.yaml` (disabled by default), `aiq autonomy status|authorize|revoke`:
+  owner-only, mandate- and risk-limits-bound, expiring, revocable authorisation in an append-only hash-chained log;
+  actions that raise capital, change limits, enable leverage/shorts or expand permissions are never autonomous.
 ## 0.6.0 — 2026-12-12 (§9 machine-learning baselines)
 - `src/aiq/machine_learning/`: causal features, next-open-aligned labels, purged k-fold and purged walk-forward CV
   with embargo, logistic regression / Random Forest / LightGBM / XGBoost, Gaussian HMM with a causal forward filter,

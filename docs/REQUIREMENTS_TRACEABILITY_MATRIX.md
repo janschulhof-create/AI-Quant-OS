@@ -221,7 +221,7 @@ See `docs/TEST_REPORT.md`:
 ## §26 Full Autonomy Mode
 | Req | Status | Evidence |
 |---|---|---|
-| Optional mode, disabled by default, owner-authorised | ❌ | Not implemented. Nothing can trade, so there is nothing to authorise |
+| Optional mode, disabled by default, owner-authorised | 🧪 | `risk/autonomy.py` + `config/autonomy.yaml` (disabled): owner-only authorisation bound to mandate + risk-limits hash, expiry, revocation, kill-switch suspension, append-only hash-chained log; never-autonomous actions (capital, limits, leverage, permissions) always denied; gated promotion / staged capital checks; `aiq autonomy`. No live path exists, so live promotion is always denied (`docs/FULL_AUTONOMY_MODE.md`) | `test_autonomy_mode.py` (6) |
 | Autonomous discovery, development, backtesting, optimisation, validation | ✅ | Research loop (real) and AI engine (real: 7 runs, 2 code strategies evaluated, `docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md`) |
 | Continuous research and improvement; NO TRADE doesn't stop research | ✅ | `test_no_trade_does_not_stop_research_*`, real 14-cycle run |
 | Automatic operational recovery | ✅ | Leases, watchdogs, restart recovery (real) |

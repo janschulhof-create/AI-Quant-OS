@@ -40,6 +40,8 @@ _Last updated: 2026-12-13 (integration of PRs #7–#11)_
 - [x] §9 ML baselines (logistic, RF, LightGBM, XGBoost, HMM) with purged CV, calibration, versioning, drift
       monitoring and rollback; real study BTC/ETH 4h+1d → NO TRADE (0/20 eligible); 208 tests green
       (`docs/ML_BASELINE_REPORT.md`)
+- [x] §26 Full Autonomy Mode switch (disabled by default, owner-only, mandate-bound, fail closed); live promotion
+      stays impossible until Phase 7 (`docs/FULL_AUTONOMY_MODE.md`)
 
 ## Outstanding
 - [ ] CI (GitHub Actions) running tests on every PR

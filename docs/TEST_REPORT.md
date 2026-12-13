@@ -13,6 +13,11 @@
   fear_greed 2, coinbase_status 40, kraken_status 40 items), gdelt_crypto HTTP 429 (rate limit, then cool-down);
   250 new items, 1 exact duplicate, 5 near-duplicates; a second collection immediately after stored 0 new and
   counted 251 duplicates. Sampled items published weeks before ingestion were correctly marked `prospective_only`.
+  Second real run (commit `46e332a`, job 151256172297): all 12 sources OK incl. gdelt_crypto (5 items; its second
+  call within seconds got HTTP 429), 255 new, 6 near-duplicates. PIT status: only items ingested within 6 h of
+  publication (e.g. 3 coindesk) and the 7 BLS scheduled events are `point_in_time`; the backlog is
+  `prospective_only`, as designed. 2 injection flags, both false positives on benign headlines ("private key
+  vulnerability", "transfer funds"); flags are informational and shown on the dashboard, nothing is blocked or executed.
 
 ## Run before that
 - Date: 2026-12-13 (PR #13 security acceptance), branch `claude/project-thread-em1245`, PostgreSQL 16, real data.

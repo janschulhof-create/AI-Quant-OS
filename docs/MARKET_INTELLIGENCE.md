@@ -84,8 +84,8 @@ Scheduled tasks (`config/schedules/default.yaml`): `intel_collect` hourly, `inte
 - `aiq intel conditions` was run on the real local BTC/ETH archive data (data ends 2026-11-30, so a freshness warning
   is raised).
 - Real collection from the configured sources has **not** been run from the development container (hosts blocked by
-  its network policy). The CI job `intelligence` runs it on GitHub runners: first real run 11 of 12 sources OK,
-  250 items, GDELT rate-limited (HTTP 429); details in `docs/TEST_REPORT.md`. A real LLM assessment has not been
+  its network policy). The CI job `intelligence` runs it on GitHub runners: two real runs, 11 and 12 of 12 sources OK,
+  250 and 255 items, GDELT rate-limits repeated calls (HTTP 429); details in `docs/TEST_REPORT.md`. A real LLM assessment has not been
   run yet.
 - No strategy consumes intelligence yet; adding one requires prospective forward validation, since no point-in-time
   history exists before collection started.

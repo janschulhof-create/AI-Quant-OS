@@ -243,6 +243,23 @@ def build_runtime(settings: Settings | None = None, provider: Provider | None = 
         written = generate_due(builder_for(settings, sf.kw["bind"]), settings.reports_dir / "periodic")
         return HandlerResult({"written": written})
     handlers["periodic_reports"] = periodic_reports
+    # §6.8 Market Intelligence: observed items (provenance), deterministic conditions, AI interpretation
+    from ..intelligence.analyst import MarketIntelligenceAgent
+    from ..intelligence.collector import IntelCollector
+    from ..intelligence.conditions import MarketConditions
+    conditions = MarketConditions(sf, settings.data_dir)
+
+    def intel_collect(task: TaskRow) -> HandlerResult:
+        rep = IntelCollector(sf, settings.config_dir, conditions=conditions.latest_regimes).collect()
+        return HandlerResult({"new": rep["new"], "duplicates": rep["duplicates"],
+                              "near_duplicates": rep["near_duplicates"], "sources": rep["sources"]})
+
+    def intel_conditions(task: TaskRow) -> HandlerResult:
+        return HandlerResult({"conditions": conditions.compute()})
+
+    def intel_analyze(task: TaskRow) -> HandlerResult:
+        return HandlerResult(MarketIntelligenceAgent(sf, llm).run())
+    handlers.update(intel_collect=intel_collect, intel_conditions=intel_conditions, intel_analyze=intel_analyze)
     schedules = [Schedule(**s) for s in load_yaml(settings.config_dir / "schedules" / "default.yaml")["schedules"]]
     return {"orchestrator": Orchestrator(store, handlers, worker_id, concurrency, lease_seconds),
             "scheduler": Scheduler(store, schedules), "store": store, "registry": registry, "llm": llm,

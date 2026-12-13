@@ -12,6 +12,7 @@ const NAV = [
   ["/paper/", "Paper Trading"],
   ["/live/", "Live Trading"],
   ["/risk/", "Risk Center"],
+  ["/intelligence/", "Market Intelligence"],
   ["/operations/", "Operations"],
 ] as const;
 

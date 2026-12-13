@@ -1,0 +1,40 @@
+# Market Intelligence source register (spec §6.8). All sources are FREE, PUBLIC and need NO credentials.
+# Reliability is a prior for weighting and display, not a truth label: official = primary publisher of the fact
+# (central bank, regulator, exchange status page); established = editorially controlled news outlet;
+# aggregator = automated index / composite index; community = unmoderated. Content is UNTRUSTED data in all cases.
+version: 1
+max_items_per_source: 40
+max_response_bytes: 2000000
+pit_max_lag_hours: 6          # ingested later than this after publication -> prospective_only for its history
+near_duplicate_jaccard: 0.8
+near_duplicate_window_hours: 48
+sources:
+  - {id: coindesk, kind: rss, category: crypto_news, tier: established, reliability: 0.7,
+     url: "https://www.coindesk.com/arc/outboundfeeds/rss/"}
+  - {id: cointelegraph, kind: rss, category: crypto_news, tier: established, reliability: 0.6,
+     url: "https://cointelegraph.com/rss"}
+  - {id: decrypt, kind: rss, category: crypto_news, tier: established, reliability: 0.6,
+     url: "https://decrypt.co/feed"}
+  - {id: federal_reserve, kind: rss, category: macro, tier: official, reliability: 0.95,
+     url: "https://www.federalreserve.gov/feeds/press_all.xml"}
+  - {id: ecb, kind: rss, category: macro, tier: official, reliability: 0.95,
+     url: "https://www.ecb.europa.eu/rss/press.html"}
+  - {id: sec, kind: rss, category: regulatory, tier: official, reliability: 0.95,
+     url: "https://www.sec.gov/news/pressreleases.rss"}
+  - {id: cftc, kind: rss, category: regulatory, tier: official, reliability: 0.95,
+     url: "https://www.cftc.gov/RSS/RSSGP/rssgp.xml"}
+  - {id: bls_calendar, kind: ical, category: calendar, tier: official, reliability: 0.95,
+     url: "https://www.bls.gov/schedule/news_release/bls.ics"}
+  - {id: gdelt_crypto, kind: gdelt, category: news, tier: aggregator, reliability: 0.4,
+     url: "https://api.gdeltproject.org/api/v2/doc/doc",
+     query: "(bitcoin OR ethereum OR cryptocurrency) sourcelang:english"}
+  - {id: fear_greed, kind: fear_greed, category: sentiment, tier: aggregator, reliability: 0.5,
+     url: "https://api.alternative.me/fng/"}
+  - {id: coinbase_status, kind: statuspage, category: exchange_incident, tier: official, reliability: 0.9,
+     url: "https://status.coinbase.com/api/v2/incidents.json"}
+  - {id: kraken_status, kind: statuspage, category: exchange_incident, tier: official, reliability: 0.9,
+     url: "https://status.kraken.com/api/v2/incidents.json"}
+instruments:                  # keyword -> instruments (word-boundary, case-insensitive); macro/regulatory -> all
+  BTCUSDT: [bitcoin, btc]
+  ETHUSDT: [ethereum, ether, eth]
+market_wide_categories: [macro, calendar, regulatory, sentiment, exchange_incident]

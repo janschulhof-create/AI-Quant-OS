@@ -1,8 +1,10 @@
 # PROGRESS
 
-_Last updated: 2026-12-13 (PR #12 merged; dashboard FastAPI + Next.js with RBAC)_
+_Last updated: 2026-12-13 (PR #13: dashboard security acceptance + Market Intelligence, awaiting owner review)_
 
 ## Completed (verified by tests or runs)
+- [x] Dashboard adversarial security review: 11 findings corrected (`docs/evidence/DASHBOARD_ACCEPTANCE.md`); `frontend` added as required check on main
+- [x] Market Intelligence (§6.8): provenance, point-in-time status, dedupe, injection flags, market conditions, LLM agent (interpretation only), API + dashboard page (`docs/MARKET_INTELLIGENCE.md`); real-source collection only via CI job `intelligence`
 - [x] PR #12 merged (owner, 2026-12-13); branch protection on main (lint/tests/security/docker required, up to date, no force push/deletion); post-merge suite 396 passed
 - [x] Professional dashboard: FastAPI backend + Next.js frontend, 8 modules + administration, users/roles/sessions/lockout/audit (`docs/DASHBOARD_GUIDE.md`)
 - [x] Phase 0 discovery and architecture docs

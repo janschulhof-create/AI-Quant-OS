@@ -170,3 +170,33 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: market-data-check, path: market_data_check.json, retention-days: 30}
+
+  intelligence:
+    # Informational (NOT a required check): exercises the Market Intelligence collector against the real, free,
+    # credential-free sources in config/intelligence/sources.yaml from a GitHub-hosted runner (these hosts are blocked
+    # in the development container). Runs on a throw-away SQLite database; no LLM call, no credentials. A source
+    # outage must not block merges, but the per-source result is visible in the log and uploaded as evidence.
+    name: intelligence (public sources, informational)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    continue-on-error: true
+    env:
+      AIQ_DATABASE_URL: sqlite:///intel_ci.sqlite3
+      AIQ_LLM_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: "${{ env.PYTHON_VERSION }}"}
+      - run: pip install "uv==${UV_VERSION}"
+      - run: uv sync --frozen
+      - name: Collect from every configured source (twice, to exercise duplicate detection)
+        run: |
+          uv run aiq intel collect > intel_collect_1.json
+          uv run aiq intel collect > intel_collect_2.json
+          cat intel_collect_1.json intel_collect_2.json
+      - name: Stored items, provenance and source health
+        run: uv run aiq intel status > intel_status.json && head -c 20000 intel_status.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: intelligence-check, path: "intel_*.json", retention-days: 30}

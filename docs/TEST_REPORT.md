@@ -1,6 +1,16 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-13 (PR #13 + Market Intelligence), branch `claude/project-thread-em1245`, PostgreSQL 16, real data.
+  `uv run pytest`: **431 passed, 2 skipped** (opt-in paid API tests), exit 0; ruff clean.
+  New: `tests/unit/test_market_intelligence.py` (9: parsers, XML entity attacks refused, provenance/PIT/dedupe/injection
+  flags, PIT accessor never returns future items, append-only, conditions + regime change, analyst citation filter and
+  skip/failure handling, `/api/intelligence` separation of observed vs AI + 401 without session).
+  Real `aiq intel conditions` on the local real archive: ran, freshness warning (data ends 2026-11-30).
+  Real source collection: not reachable from the development container (proxy); CI job `intelligence` (informational)
+  runs it on GitHub runners, result below once available.
+
+## Run before that
 - Date: 2026-12-13 (PR #13 security acceptance), branch `claude/project-thread-em1245`, PostgreSQL 16, real data.
   `uv run pytest`: **422 passed, 2 skipped** (opt-in paid API tests), 318 s; ruff and bandit clean.
   New: 12 adversarial tests in `tests/unit/test_api_dashboard.py` (24 total) and

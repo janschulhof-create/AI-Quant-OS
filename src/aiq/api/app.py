@@ -336,6 +336,13 @@ def create_app(settings: Settings | None = None, sf=None, *, static_dir: Path | 
         events = auth.audit_log(100) if Role[user["role"]] >= Role.admin else []
         return data.operations(events, auth.verify_audit())
 
+    @app.get("/api/intelligence")
+    def intelligence(_u: Viewer, category: str | None = None, limit: int = 200):
+        from .intel import intelligence_view
+        if category is not None and not re.fullmatch(r"[a-z_]{1,32}", category):
+            raise HTTPException(400, "invalid category")
+        return intelligence_view(sf, settings.config_dir, limit=max(1, min(limit, 500)), category=category)
+
     # ---- actions -------------------------------------------------------------------------------------------------
     def _kill():
         from ..risk.persistence import PersistentKillSwitch

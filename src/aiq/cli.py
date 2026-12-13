@@ -62,6 +62,9 @@ def main(argv: list[str] | None = None) -> int:
     api = sub.add_parser("api", help="dashboard web app: FastAPI backend + static frontend (login required)")
     api.add_argument("--host", default="127.0.0.1")
     api.add_argument("--port", type=int, default=8000)
+    it = sub.add_parser("intel", help="market intelligence: collect | conditions | analyze | status")
+    it.add_argument("action", choices=["collect", "conditions", "analyze", "status"])
+    it.add_argument("--source", action="append", default=None, help="collect only these source ids")
     us = sub.add_parser("user", help="dashboard users (RBAC): add | list | disable | enable")
     us.add_argument("action", choices=["add", "list", "disable", "enable"])
     us.add_argument("username", nargs="?")
@@ -319,6 +322,8 @@ def main(argv: list[str] | None = None) -> int:
         serve_api(a.host, a.port)
     elif a.cmd == "user":
         return _user_cli(s, a)
+    elif a.cmd == "intel":
+        return _intel_cli(s, a)
     elif a.cmd in ("dashboard", "cost-report"):
         from .agents.runtime import build_runtime
         from .monitoring.dashboard import render_html, serve, snapshot
@@ -362,6 +367,27 @@ def main(argv: list[str] | None = None) -> int:
         hits = scan_for_secrets([REPO_ROOT / f for f in files if (REPO_ROOT / f).is_file()])
         print(json.dumps({"files_scanned": len(files), "hits": hits}, indent=2))
         return 3 if hits else 0
+    return 0
+
+
+def _intel_cli(s: Settings, a) -> int:
+    from .intelligence.collector import IntelCollector
+    from .intelligence.conditions import MarketConditions
+    from .registry.db import make_session_factory
+    sf = make_session_factory(s.database_url)
+    cond = MarketConditions(sf, s.data_dir)
+    if a.action == "collect":
+        out = IntelCollector(sf, s.config_dir, conditions=cond.latest_regimes).collect(only=a.source)
+    elif a.action == "conditions":
+        out = cond.compute()
+    elif a.action == "analyze":
+        from .agents.runtime import build_llm_gateway
+        from .intelligence.analyst import MarketIntelligenceAgent
+        out = MarketIntelligenceAgent(sf, build_llm_gateway(s.config_dir, sf)).run()
+    else:
+        from .api.intel import intelligence_view
+        out = intelligence_view(sf, s.config_dir, limit=20)
+    print(json.dumps(out, indent=2, default=str))
     return 0
 
 

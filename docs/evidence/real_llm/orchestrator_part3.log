@@ -16,21 +16,21 @@ INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 2
 INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
 ERROR:aiq.orchestrator:task 09abbd0e-1ef1-46e4-b940-0bf6c6459567 failed
 Traceback (most recent call last):
-  File "/home/user/AI-Quant-OS/src/aiq/orchestration/orchestrator.py", line 142, in _run
+  File "<repo>/src/aiq/orchestration/orchestrator.py", line 142, in _run
     out = handler(task)
-  File "/home/user/AI-Quant-OS/src/aiq/research/ai_engine.py", line 343, in ai_research_cycle
+  File "<repo>/src/aiq/research/ai_engine.py", line 343, in ai_research_cycle
     d = self.agents.design(h, self.memory.context(3000))
-  File "/home/user/AI-Quant-OS/src/aiq/agents/research_agents.py", line 177, in design
+  File "<repo>/src/aiq/agents/research_agents.py", line 177, in design
     return self.llm.run_agent("quant_research", instructions=QUANT, schema=StrategyDesign,
            ~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
                               task=f"<hypothesis>\n{hypothesis}\n</hypothesis>\n<research_memory>\n"
                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
                                    f"{memory_context}\n</research_memory>\nProduce the strategy design.")
                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home/user/AI-Quant-OS/src/aiq/agents/llm.py", line 459, in run_agent
+  File "<repo>/src/aiq/agents/llm.py", line 459, in run_agent
     return self.run(agent=agent, **kw)
            ~~~~~~~~^^^^^^^^^^^^^^^^^^^
-  File "/home/user/AI-Quant-OS/src/aiq/agents/llm.py", line 431, in run
+  File "<repo>/src/aiq/agents/llm.py", line 431, in run
     raise LLMUnavailable("; ".join(errors) or "no model available")
 aiq.agents.llm.LLMUnavailable: claude-sonnet-5-5: structured output failed schema validation: 1 validation error for StrategyDesign
 failure_modes

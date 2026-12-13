@@ -41,6 +41,15 @@ QUERIES = {
 }
 
 
+def redact(text_: str) -> str:
+    """Evidence is committed: provider request/message ids become stable hashes and local paths become
+    placeholders. Credentials never reach the database (only a fingerprint and the source name)."""
+    import re
+    text_ = re.sub(r"\b(req|msg)_[A-Za-z0-9]{16,}",
+                   lambda m: m.group(1) + "_redacted_" + hashlib.sha256(m.group().encode()).hexdigest()[:8], text_)
+    return text_.replace(str(REPO_ROOT), "<repo>").replace(str(Path.home()), "<home>")
+
+
 def main(out: str) -> int:
     load_dotenv(REPO_ROOT / ".env")
     s = Settings()
@@ -57,7 +66,7 @@ def main(out: str) -> int:
     res["config_hashes"] = {p: hashlib.sha256((REPO_ROOT / p).read_bytes()).hexdigest()
                             for p in ("config/validation.yaml", "config/risk/limits.v1.yaml", "config/agents/llm.yaml")}
     Path(out).parent.mkdir(parents=True, exist_ok=True)
-    Path(out).write_text(json.dumps(res, indent=1, default=str))
+    Path(out).write_text(redact(json.dumps(res, indent=1, default=str)))
     print(out)
     return 0
 

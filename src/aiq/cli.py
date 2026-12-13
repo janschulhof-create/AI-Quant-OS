@@ -48,8 +48,9 @@ def main(argv: list[str] | None = None) -> int:
     ds.add_argument("--port", type=int, default=8765)
     cr = sub.add_parser("cost-report", help="write the dashboard as a static HTML file")
     cr.add_argument("--out", default="reports/operations_dashboard.html")
-    g = sub.add_parser("grammar", help="list / adopt / reject proposed grammar extensions (owner review)")
-    g.add_argument("action", choices=["list", "adopt", "reject"])
+    g = sub.add_parser("grammar", help="grammar extensions: list / registry / auto-adopt (research scope) / "
+                                       "adopt / reject / retire (owner)")
+    g.add_argument("action", choices=["list", "registry", "auto-adopt", "adopt", "reject", "retire"])
     g.add_argument("ext_id", nargs="?")
     g.add_argument("--note", default="")
     sub.add_parser("secret-scan", help="scan git-tracked files for secret-shaped strings (exit 3 if any)")
@@ -77,6 +78,9 @@ def main(argv: list[str] | None = None) -> int:
     ml.add_argument("--token-file", default=None)
     ml.add_argument("--reason", default="")
     ml.add_argument("--auto-rollback", action="store_true", help="drift: roll back automatically on PSI alert")
+    db = sub.add_parser("db", help="versioned PostgreSQL schema: current / upgrade / backup (see BACKUP_AND_RECOVERY)")
+    db.add_argument("action", choices=["current", "upgrade", "backup"])
+    db.add_argument("--out", default=None, help="backup directory (default data/backups)")
     a = ap.parse_args(argv)
     # Secrets: gitignored .env (never overrides real environment variables), then redact secrets in every log line.
     from .agents.credentials import install_log_redaction, load_dotenv
@@ -101,6 +105,20 @@ def main(argv: list[str] | None = None) -> int:
         for row in out["results"]:
             print(f"{row['strategy_id']:45s} {row['verdict']:20s} "
                   f"OOS SR={row.get('oos_sharpe', float('nan')):6.2f} fails={row.get('failed_hard', '')}")
+    elif a.cmd == "db":
+        from sqlalchemy import create_engine
+
+        from . import dbmigrate
+        eng = create_engine(s.database_url, future=True)
+        if a.action == "current":
+            print(json.dumps({"dialect": eng.dialect.name, "current": dbmigrate.current_revision(eng)
+                              if eng.dialect.name == "postgresql" else None, "head": dbmigrate.head_revision()}))
+        elif a.action == "upgrade":
+            print(json.dumps(dbmigrate.upgrade(eng)))
+        else:
+            out = Path(a.out) if a.out else s.data_dir / "backups"
+            print(json.dumps({"backup": str(dbmigrate.backup(s.database_url, out))}))
+        eng.dispose()
     elif a.cmd == "report":
         from datetime import UTC, datetime
 
@@ -213,6 +231,16 @@ def main(argv: list[str] | None = None) -> int:
         ai = build_runtime(s)["ai"]
         if a.action == "list":
             print(json.dumps(ai.extensions(), indent=2, default=str))
+        elif a.action == "registry":
+            print(json.dumps({"scope": "experimental_research", "log_verified": ai.adoption.verify_log(),
+                              "components": ai.adoption.registry()}, indent=2))
+        elif a.action == "auto-adopt":
+            pending = [e["id"] for e in ai.extensions() if e["status"] == "PROPOSED"]
+            print(json.dumps([ai.adoption.consider(x, ai.decide_extension) for x in pending], indent=2, default=str))
+        elif a.action == "retire":
+            if not a.ext_id:
+                ap.error("ext_id required")
+            print(json.dumps(ai.adoption.retire(a.ext_id, "owner", a.note), indent=2))
         else:
             if not a.ext_id:
                 ap.error("ext_id required")

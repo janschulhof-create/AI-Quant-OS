@@ -192,6 +192,7 @@ def test_grammar_extension_is_proposed_reviewed_and_generalised(env):  # noqa: F
     cfg = env / "config" / "research_loop.yaml"
     loop = yaml.safe_load(cfg.read_text())
     loop["ai_engine"]["grammar_extension_min_pass"] = 0.0   # test only: propose whatever was evaluated
+    loop["research_adoption"] = {"enabled": False}           # manual owner path
     cfg.write_text(yaml.safe_dump(loop))
     clock = Clock()
     rt = _rt(SimulatedProvider(SCRIPT), clock)
@@ -243,3 +244,122 @@ def test_grammar_designs_do_not_consume_the_daily_code_budget(env):  # noqa: F81
                                 design={"approach": approach}, status="X", created_at=clock(), updated_at=clock()))
     assert rt["ai"].code_strategies_today(clock()) == 1
     assert rt["ai"].code_strategies_today(clock() + timedelta(days=2)) == 0
+
+
+# ---- automatic adoption into the experimental research registry (owner instruction 2026-12-13) -----------------
+def _ext_env(env, **adoption):  # noqa: F811
+    import yaml
+    cfg = env / "config" / "research_loop.yaml"
+    loop = yaml.safe_load(cfg.read_text())
+    loop["ai_engine"]["grammar_extension_min_pass"] = 0.0   # test only: propose whatever was evaluated
+    loop["research_adoption"] = {"enabled": True, "max_per_day": 2, **adoption}
+    cfg.write_text(yaml.safe_dump(loop))
+
+
+def _state_snapshot(rt):
+    from aiq.registry.db import StrategyRow, TransitionRow
+    tables = {}
+    with rt["store"].sf() as s:
+        tables["strategies"] = sorted((r.id, r.state) for r in s.scalars(select(StrategyRow)) if ":gen:" not in r.id)
+        tables["transitions"] = s.query(TransitionRow).count()
+    return tables
+
+
+def test_validated_component_is_adopted_automatically_into_research_scope_only(env):  # noqa: F811
+    from sqlalchemy import inspect as sa_inspect
+
+    from aiq.research.adoption import SCOPE, ResearchAdoptionRow
+    _ext_env(env)
+    clock = Clock()
+    rt = _rt(SimulatedProvider(SCRIPT), clock)
+    rt["store"].enqueue("ai_research_cycle", {}, "ai-auto")
+    _drain(rt, clock)
+    [ext] = rt["ai"].extensions()
+    assert ext["status"] == "ADOPTED" and ext["decided_by"] == "auto_adoption"        # no owner step
+    reg = rt["ai"].adoption.registry()
+    assert [c["component"] for c in reg] == [ext["id"]] and reg[0]["scope"] == SCOPE
+    assert rt["ai"].adoption.verify_log()
+    with rt["store"].sf() as s:
+        [ev] = s.scalars(select(ResearchAdoptionRow)).all()
+        assert ev.event == "ADOPTED" and all(v is True for k, v in ev.checks.items() if isinstance(v, bool))
+    gen = [a for a in rt["ai"].ai_strategies() if ":gen:" in a["id"]]
+    assert gen                                                           # reuse = new trials, full validation
+    # isolation: adoption grants nothing outside research
+    tables = set(sa_inspect(rt["store"].sf.kw["bind"]).get_table_names())
+    with rt["store"].sf() as s:
+        from aiq.registry.db import StrategyRow
+        states = {r.state for r in s.scalars(select(StrategyRow))}
+        assert not states & {"PAPER_TRADING", "LIVE_CANDIDATE", "LIVE_APPROVED", "ACTIVE"}
+        for t in ("paper_enrollments", "exec_orders", "autonomy_authorizations", "autonomy_allocations"):
+            if t in tables:
+                assert s.execute(text_(f"SELECT count(*) FROM {t}")).scalar() == 0, t
+
+
+def text_(sql):
+    from sqlalchemy import text
+    return text(sql)
+
+
+@pytest.mark.parametrize("tamper", ["code_substituted", "critic_veto", "owner_rejected", "sandbox_contract",
+                                    "holdout_touched", "budget_exhausted", "ledger_broken"])
+def test_automatic_adoption_fails_closed(env, tamper):  # noqa: F811
+    from sqlalchemy import update
+
+    from aiq.research.ai_engine import GrammarExtensionRow
+    _ext_env(env, enabled=False)                       # propose only; adoption is triggered explicitly below
+    clock = Clock()
+    rt = _rt(SimulatedProvider(SCRIPT), clock)
+    rt["store"].enqueue("ai_research_cycle", {}, "ai-tamper")
+    _drain(rt, clock)
+    ai = rt["ai"]
+    [ext] = ai.extensions()
+    assert ext["status"] == "PROPOSED"
+    ai.adoption.cfg.enabled = True
+    sf = rt["store"].sf
+    strat_id = ext["ai_strategy_id"]
+    reg_id = ai._strat(strat_id).strategy_id
+    with sf.begin() as s:
+        if tamper == "code_substituted":
+            s.execute(update(GrammarExtensionRow).values(code=CLEAN + "\n# changed after review\n"))
+        elif tamper == "critic_veto":
+            s.execute(update(AIStrategyRow).where(AIStrategyRow.id == strat_id).values(critic={"veto": True}))
+        elif tamper == "owner_rejected":
+            s.execute(update(GrammarExtensionRow).values(status="REJECTED"))
+        elif tamper == "sandbox_contract":
+            bad = "import os\n" + CLEAN
+            h = hashlib.sha256(bad.encode()).hexdigest()
+            s.execute(update(GrammarExtensionRow).values(code=bad, code_hash=h))
+            s.execute(update(AIStrategyRow).where(AIStrategyRow.id == strat_id).values(code=bad, code_hash=h))
+        elif tamper == "holdout_touched":
+            s.add(HoldoutAccessRow(dataset_key="x", strategy_id=reg_id, config_hash="c", actor="critic", purpose="t"))
+        elif tamper == "budget_exhausted":
+            ai.adoption.cfg.max_per_day = 0
+    if tamper == "ledger_broken":
+        with sf.kw["bind"].begin() as c:
+            c.exec_driver_sql("UPDATE experiments SET payload = '{}' WHERE seq = 1")
+    out = ai.adoption.consider(ext["id"], ai.decide_extension)
+    assert out["adopted"] is False
+    with sf() as s:
+        status = s.get(GrammarExtensionRow, ext["id"]).status
+    assert status in ("PROPOSED", "REJECTED")                           # left to the owner
+    assert not [a for a in ai.ai_strategies() if ":gen:" in a["id"]]  # nothing reused
+    assert ai.adoption.registry() == []
+
+
+def test_adopted_component_can_be_retired_and_log_tamper_is_detected(env):  # noqa: F811
+    _ext_env(env)
+    clock = Clock()
+    rt = _rt(SimulatedProvider(SCRIPT), clock)
+    rt["store"].enqueue("ai_research_cycle", {}, "ai-retire")
+    _drain(rt, clock)
+    ai = rt["ai"]
+    [ext] = ai.extensions()
+    assert ai.adoption.retire(ext["id"], "owner", "not useful")["status"] == "RETIRED"
+    assert ai.adoption.registry() == [] and ai.adoption.verify_log()
+    with pytest.raises(PermissionError):
+        from aiq.research.adoption import ResearchAdoptionRow
+        with rt["store"].sf.begin() as s:
+            s.scalars(select(ResearchAdoptionRow)).first().scope = "production"
+    with rt["store"].sf.kw["bind"].begin() as c:                       # raw SQL bypasses the ORM guard (SQLite)
+        c.exec_driver_sql("UPDATE research_adoptions SET scope = 'production' WHERE id = 1")
+    assert ai.adoption.verify_log() is False

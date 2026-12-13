@@ -11,12 +11,44 @@ simulated. Where a capability was only tested with a scripted provider, it says 
 | Question | Answer |
 |---|---|
 | Real Claude API calls? | **Yes.** 36 rows in `llm_usage`: 32 billed calls (`ok` or `fatal_error`), 31 of them with Anthropic message and request ids (row 4 predates the fix that keeps ids of invalid replies), models `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`. |
-| At least three genuine AI research cycles? | **Yes: seven completed** (AI runs 2–8). Run 2 was started by `aiq ai-run`; runs 3–8 were started by the orchestrator's scheduler with no prompt from anyone. Run 1 crashed on a bug, which was fixed (section 8). |
+| At least three genuine AI research cycles? | **Yes: seven research cycles completed** (AI runs 2–8), but only **two** went through the full development and validation pipeline (see 1a). Run 2 was started by `aiq ai-run`; runs 3–8 were started by the orchestrator's scheduler with no prompt from anyone. Run 1 crashed on a bug, which was fixed (section 8). |
 | Strategies beyond the finite grammar? | **Yes, two:** `ai:7:0` (ATR(14)/ATR(100) ratio percentile-rank gate, new feature) and `ai:8:0` (volatility-ratio squeeze with MA-cluster spread, new feature). Both were coded by Claude, passed the sandbox and the look-ahead check, were optimised on development data, validated and reviewed. Both **REJECTED**. |
 | Any strategy approved? | **No.** System output: **NO TRADE**. Research continued after every NO TRADE (section 7). |
 | Total API cost | **0.70 USD** computed from token counts and the configured list prices in `config/agents/llm.yaml` (not an Anthropic invoice). Daily cap 2 USD, monthly 30 USD, unchanged. |
 | Holdout (2025-01-01 →) accessed? | **No.** `holdout_access_ledger` has 0 rows; the sandbox only receives bars up to the end of the validation split. |
 | Validation thresholds / risk limits changed? | **No.** `git diff origin/main -- config` is empty. |
+
+### 1a. Completed cycles vs full pipeline completions (added 2026-12-13, owner review)
+
+A *research cycle* is one AI run that reached `DONE` (directions, literature, hypotheses, designs). A *full pipeline
+completion* is a design that went through code generation, sandbox, look-ahead check, optimisation on development
+data, validation and the Critic, and ended with a verdict. Counts from `db_export.json`:
+
+| Stage | Count | Runs / ids |
+|---|---|---|
+| AI runs started | 8 | 1–8 |
+| Research cycles completed (`DONE`) | 7 | 2–8 (run 1 FAILED, defect 1) |
+| Cycles that produced hypotheses | 5 | 2, 3, 6, 7, 8 (runs 4, 5: 0 hypotheses; source errors / no new direction) |
+| Designs | 8 (+3 skipped) | 6 grammar designs, 2 code designs; run 6: 3 skipped by the daily AI strategy budget |
+| **Full pipeline completions (code → … → Critic verdict)** | **2** | `ai:7:0` EVALUATED/REJECTED, `ai:8:0` CRITIC_VETO/REJECTED |
+| Grammar designs handed to the deterministic queue | 6 | evaluated in later deterministic cycles (21 queued, 3 evaluated, all REJECTED) |
+| Deterministic research cycles finalised | 1 | cycle 1: 6 candidates, all REJECTED → NO TRADE |
+
+### 1b. Citation verification (added 2026-12-13)
+`scripts/verify_citations.py` re-resolved every source cited by an AI strategy against the public registries and
+compared titles (`real_llm/citation_verification.json`): **3 genuine** (Crossref: 10.58567/fel05020002,
+10.2139/ssrn.2321140; OpenAlex: W1486602986; titles match), **0 not found, 0 title mismatches**, **6 unverified**
+(GitHub repositories: the anonymous GitHub API refused the re-check from this environment; all six were returned
+by successful GitHub search calls during the runs, `source_calls` status `ok`). No citation was invented by the
+model: every cited URL is one of the sources retrieved in its run (`ai_research_runs.sources`) for a query recorded
+in `source_calls`.
+
+### 1c. Redaction (added 2026-12-13)
+Anthropic request and message ids were replaced by stable hashes (`req_redacted_<sha8>`, `msg_redacted_<sha8>`) and
+container home paths by `<repo>`/`<home>` in all committed evidence; `scripts/export_ai_evidence.py` now redacts on
+export and `tests/security/test_evidence_redaction.py` keeps it that way. No credential was ever present (credential
+source names and non-reversible 8-hex fingerprints only). The original ids remain in the history of the PR #7 branch;
+a squash merge of the integration PR keeps them out of `main`.
 
 ## 2. Setup actually used
 - Code: branch `claude/project-thread-iwjvrg` on top of `main` at `ddfc96d`. Fixes made during the run are listed in
@@ -84,42 +116,42 @@ the local cache, not billed; `unavailable` gateway-level summary row, not an API
 
 | # | Time (UTC) | Agent | Model | Status | API ids (message \| request) | In tok | Out tok | Cost USD |
 |---|---|---|---|---|---|---|---|---|
-| 1 | 2026-12-12 20:01:42 | research_orchestrator | claude-haiku-5-5 | ok | msg_011ChxRm5LEdVsAksfnxKAV1 \| req_011ChxRm5BornEQZtB1KL145 | 1642 | 998 | 0.00332 |
+| 1 | 2026-12-12 20:01:42 | research_orchestrator | claude-haiku-5-5 | ok | msg_redacted_27994010 \| req_redacted_42725354 | 1642 | 998 | 0.00332 |
 | 2 | 2026-12-12 20:10:23 | research_orchestrator | claude-haiku-5-5 | cached | – | 0 | 0 | 0.00000 |
-| 3 | 2026-12-12 20:10:25 | alpha_discovery | claude-sonnet-5-5 | ok | msg_011ChxSRauHwQ65Jyf3tCG2a \| req_011ChxSRaeuXiMgxR6t8LNCr | 5179 | 2828 | 0.03864 |
+| 3 | 2026-12-12 20:10:25 | alpha_discovery | claude-sonnet-5-5 | ok | msg_redacted_d391dc72 \| req_redacted_cac25601 | 5179 | 2828 | 0.03864 |
 | 4 | 2026-12-12 20:10:47 | quant_research | claude-sonnet-5-5 | fatal_error | – | 0 | 0 | 0.00000 |
-| 5 | 2026-12-12 20:11:01 | quant_research | claude-haiku-5-5 | ok | msg_011ChxSUGXL2i1fmCjVtq5hd \| req_011ChxSUGNu8dXyvfpqnMKtg | 2906 | 3414 | 0.00999 |
-| 6 | 2026-12-12 20:11:17 | quant_research | claude-sonnet-5-5 | ok | msg_011ChxSVSnFc9tuXaJFhC771 \| req_011ChxSVSQvZQxLwJuhnYfvH | 2869 | 1159 | 0.01733 |
-| 7 | 2026-12-12 20:20:06 | research_orchestrator | claude-haiku-5-5 | ok | msg_011ChxTAQMEnu1e2dt7VFt6H \| req_011ChxTAQ6rX3DNoXpBACE75 | 1653 | 1796 | 0.00532 |
-| 8 | 2026-12-12 20:20:16 | alpha_discovery | claude-sonnet-5-5 | ok | msg_011ChxTBC8oWfStXbtGxk8oT \| req_011ChxTBBzsQ1JvLRsNSgRBe | 4999 | 2456 | 0.03456 |
-| 9 | 2026-12-12 20:20:36 | quant_research | claude-sonnet-5-5 | fatal_error | msg_011ChxTCcjgGN6iaKNgnHT3s \| req_011ChxTCcbFKpHiWT3cMEhHg | 2997 | 1792 | 0.02391 |
-| 10 | 2026-12-12 20:20:49 | quant_research | claude-haiku-5-5 | ok | msg_011ChxTDdTN4pCmroBbhKhQa \| req_011ChxTDdCz5nQXkZummgovH | 2997 | 4463 | 0.01266 |
-| 11 | 2026-12-12 20:21:10 | quant_research | claude-sonnet-5-5 | fatal_error | msg_011ChxTF9zgQuFcRWpcwHqpc \| req_011ChxTF9b7rLdBDX52RZuc2 | 2930 | 1026 | 0.01612 |
-| 12 | 2026-12-12 20:21:20 | quant_research | claude-haiku-5-5 | ok | msg_011ChxTFsV2KSA9CCbQRpqJP \| req_011ChxTFsMLVTqSePEM1oraX | 2930 | 3100 | 0.00921 |
-| 13 | 2026-12-12 20:21:46 | alpha_discovery | claude-sonnet-5-5 | ok | msg_011ChxTHpgQhJ7CyPHMVDyHr \| req_011ChxTHpXEebCY3PoSPeRh2 | 7618 | 222 | 0.01746 |
-| 14 | 2026-12-12 20:21:46 | research_orchestrator | claude-haiku-5-5 | ok | msg_011ChxTHpt4ZwSfDvD2VDAeg \| req_011ChxTHpjdVmUtqg4PMsWPy | 2641 | 925 | 0.00363 |
-| 15 | 2026-12-12 20:21:53 | alpha_discovery | claude-sonnet-5-5 | ok | msg_011ChxTJJ2hxVUZydP5D6joi \| req_011ChxTJHtXGCqZoEvUorGLm | 5720 | 364 | 0.01508 |
+| 5 | 2026-12-12 20:11:01 | quant_research | claude-haiku-5-5 | ok | msg_redacted_f6888b63 \| req_redacted_f931db9a | 2906 | 3414 | 0.00999 |
+| 6 | 2026-12-12 20:11:17 | quant_research | claude-sonnet-5-5 | ok | msg_redacted_cfc63da5 \| req_redacted_d2acf0d9 | 2869 | 1159 | 0.01733 |
+| 7 | 2026-12-12 20:20:06 | research_orchestrator | claude-haiku-5-5 | ok | msg_redacted_8a8ff940 \| req_redacted_18ffd410 | 1653 | 1796 | 0.00532 |
+| 8 | 2026-12-12 20:20:16 | alpha_discovery | claude-sonnet-5-5 | ok | msg_redacted_fcfb9190 \| req_redacted_d9d6f4f4 | 4999 | 2456 | 0.03456 |
+| 9 | 2026-12-12 20:20:36 | quant_research | claude-sonnet-5-5 | fatal_error | msg_redacted_93ecbdd4 \| req_redacted_b33af88c | 2997 | 1792 | 0.02391 |
+| 10 | 2026-12-12 20:20:49 | quant_research | claude-haiku-5-5 | ok | msg_redacted_31e4cdbd \| req_redacted_7f327c9a | 2997 | 4463 | 0.01266 |
+| 11 | 2026-12-12 20:21:10 | quant_research | claude-sonnet-5-5 | fatal_error | msg_redacted_7ec6673a \| req_redacted_22cdcf6f | 2930 | 1026 | 0.01612 |
+| 12 | 2026-12-12 20:21:20 | quant_research | claude-haiku-5-5 | ok | msg_redacted_ee3ba9a3 \| req_redacted_5f6842ef | 2930 | 3100 | 0.00921 |
+| 13 | 2026-12-12 20:21:46 | alpha_discovery | claude-sonnet-5-5 | ok | msg_redacted_b3475254 \| req_redacted_931c7da6 | 7618 | 222 | 0.01746 |
+| 14 | 2026-12-12 20:21:46 | research_orchestrator | claude-haiku-5-5 | ok | msg_redacted_992860b6 \| req_redacted_efabaf68 | 2641 | 925 | 0.00363 |
+| 15 | 2026-12-12 20:21:53 | alpha_discovery | claude-sonnet-5-5 | ok | msg_redacted_575a1293 \| req_redacted_75985f28 | 5720 | 364 | 0.01508 |
 | 16 | 2026-12-12 20:40:03 | research_orchestrator | claude-haiku-5-5 | cached | – | 0 | 0 | 0.00000 |
-| 17 | 2026-12-12 20:40:07 | alpha_discovery | claude-sonnet-5-5 | ok | msg_011ChxUgyTG8MPHMfCDroXcv \| req_011ChxUgy1yJKJmJbzdweqnG | 6935 | 3356 | 0.04743 |
+| 17 | 2026-12-12 20:40:07 | alpha_discovery | claude-sonnet-5-5 | ok | msg_redacted_7fe47423 \| req_redacted_a8a6fb12 | 6935 | 3356 | 0.04743 |
 | 18 | 2026-12-12 21:00:04 | research_orchestrator | claude-haiku-5-5 | cached | – | 0 | 0 | 0.00000 |
-| 19 | 2026-12-12 21:00:13 | alpha_discovery | claude-sonnet-5-5 | ok | msg_011ChxWDrSouw78CtSeV5pdS \| req_011ChxWDr1mBtDuvQ84Qb54C | 7396 | 2711 | 0.04190 |
-| 20 | 2026-12-12 21:20:04 | research_orchestrator | claude-haiku-5-5 | ok | msg_011ChxXjeHH5GK2SRRBuzst3 \| req_011ChxXjdVPvdPN3DC8iboUe | 2730 | 904 | 0.00362 |
-| 21 | 2026-12-12 21:20:13 | alpha_discovery | claude-sonnet-5-5 | ok | msg_011ChxXkLVUkripQXcGoVjLc \| req_011ChxXkLN35jYRgZm7YQVn3 | 8241 | 3562 | 0.05210 |
-| 22 | 2026-12-12 21:20:39 | quant_research | claude-sonnet-5-5 | ok | msg_011ChxXnDzcgVrGSnHccrDZA \| req_011ChxXnDqwHGcoFf1Uqnudx | 3388 | 1957 | 0.02635 |
-| 23 | 2026-12-12 21:20:54 | quant_research | claude-sonnet-5-5 | fatal_error | msg_011ChxXoMHghWixHG3Hgme8p \| req_011ChxXoM9kZeLQfwiHWDrXd | 3375 | 1728 | 0.02403 |
-| 24 | 2026-12-12 21:21:07 | quant_research | claude-haiku-5-5 | fatal_error | msg_011ChxXpJQpiEKrWC4bUCtBa \| req_011ChxXpJ6EAM5RbjNY8oLGB | 3375 | 4308 | 0.01246 |
+| 19 | 2026-12-12 21:00:13 | alpha_discovery | claude-sonnet-5-5 | ok | msg_redacted_d0c2f4f7 \| req_redacted_ca4dda54 | 7396 | 2711 | 0.04190 |
+| 20 | 2026-12-12 21:20:04 | research_orchestrator | claude-haiku-5-5 | ok | msg_redacted_c21f41a6 \| req_redacted_23ead757 | 2730 | 904 | 0.00362 |
+| 21 | 2026-12-12 21:20:13 | alpha_discovery | claude-sonnet-5-5 | ok | msg_redacted_b6eb865d \| req_redacted_1641a578 | 8241 | 3562 | 0.05210 |
+| 22 | 2026-12-12 21:20:39 | quant_research | claude-sonnet-5-5 | ok | msg_redacted_f105e9d5 \| req_redacted_24423477 | 3388 | 1957 | 0.02635 |
+| 23 | 2026-12-12 21:20:54 | quant_research | claude-sonnet-5-5 | fatal_error | msg_redacted_1028392b \| req_redacted_ca63b41e | 3375 | 1728 | 0.02403 |
+| 24 | 2026-12-12 21:21:07 | quant_research | claude-haiku-5-5 | fatal_error | msg_redacted_65a9a578 \| req_redacted_4d48dd43 | 3375 | 4308 | 0.01246 |
 | 25 | 2026-12-12 21:21:26 | quant_research | claude-sonnet-5-5 | unavailable | – | 0 | 0 | 0.00000 |
-| 26 | 2026-12-12 21:21:56 | quant_research | claude-sonnet-5-5 | ok | msg_011ChxXstx3vfw6WTjh5FeSk \| req_011ChxXstosBdfA1YBv4xz7W | 3375 | 1383 | 0.02058 |
-| 27 | 2026-12-12 21:40:00 | research_orchestrator | claude-haiku-5-5 | ok | msg_011ChxZFqKVpmQ68V2vKN6KE \| req_011ChxZFpxBBM5WAN1V3iHNZ | 2730 | 1157 | 0.00426 |
-| 28 | 2026-12-12 21:40:10 | alpha_discovery | claude-sonnet-5-5 | ok | msg_011ChxZGYLpMrZN73fKqUt7X \| req_011ChxZGYBtZmNx9BqN3nvFW | 7899 | 3977 | 0.05557 |
-| 29 | 2026-12-12 21:40:40 | quant_research | claude-sonnet-5-5 | ok | msg_011ChxZJm3Mx9yamHtQCfeE3 \| req_011ChxZJktgP5xfDHPTHuW7V | 3571 | 2132 | 0.02846 |
-| 30 | 2026-12-12 21:40:56 | quant_research | claude-sonnet-5-5 | ok | msg_011ChxZKxHp69oRkxYJoMgpz \| req_011ChxZKx98L7NLTrKZ8yaRy | 3414 | 1733 | 0.02416 |
-| 31 | 2026-12-12 21:41:09 | strategy_developer | claude-sonnet-5-5 | ok | msg_011ChxZLsoiGpPpWQkPtt5K6 \| req_011ChxZLsZL2MpmH6Ce9NZcH | 2582 | 2344 | 0.02860 |
-| 32 | 2026-12-12 21:41:25 | optimization | claude-haiku-5-5 | ok | msg_011ChxZN71ykAi5SQFT1gR2S \| req_011ChxZN6sYmEFokTBBdjuNu | 2378 | 1027 | 0.00376 |
-| 33 | 2026-12-12 21:41:34 | critic | claude-opus-5-5 | ok | msg_011ChxZNj7P6JDDbxxEpSjwi \| req_011ChxZNiySvQVJyDyeZUFdj | 3531 | 1626 | 0.04664 |
-| 34 | 2026-12-12 21:51:26 | strategy_developer | claude-sonnet-5-5 | ok | msg_011Chxa8Q2eadPzurtrJTGBD \| req_011Chxa8ParjVU7a3c9Fzybf | 2486 | 2096 | 0.02593 |
-| 35 | 2026-12-12 21:51:41 | optimization | claude-haiku-5-5 | ok | msg_011Chxa9XBnamw38hMkF866A \| req_011Chxa9X3bqnfXrFsn9P6TA | 1874 | 1217 | 0.00398 |
-| 36 | 2026-12-12 21:51:49 | critic | claude-opus-5-5 | ok | msg_011ChxaA5m7NiqiSGp2qz9yk \| req_011ChxaA5cvcyyZRNpXz2V5Y | 3218 | 1507 | 0.04301 |
+| 26 | 2026-12-12 21:21:56 | quant_research | claude-sonnet-5-5 | ok | msg_redacted_d4ba3923 \| req_redacted_da3ef556 | 3375 | 1383 | 0.02058 |
+| 27 | 2026-12-12 21:40:00 | research_orchestrator | claude-haiku-5-5 | ok | msg_redacted_a74817a4 \| req_redacted_8a3c27c1 | 2730 | 1157 | 0.00426 |
+| 28 | 2026-12-12 21:40:10 | alpha_discovery | claude-sonnet-5-5 | ok | msg_redacted_c0f68c81 \| req_redacted_6cdc6e14 | 7899 | 3977 | 0.05557 |
+| 29 | 2026-12-12 21:40:40 | quant_research | claude-sonnet-5-5 | ok | msg_redacted_84315018 \| req_redacted_f6b961be | 3571 | 2132 | 0.02846 |
+| 30 | 2026-12-12 21:40:56 | quant_research | claude-sonnet-5-5 | ok | msg_redacted_d2c7d1b3 \| req_redacted_caabd4f2 | 3414 | 1733 | 0.02416 |
+| 31 | 2026-12-12 21:41:09 | strategy_developer | claude-sonnet-5-5 | ok | msg_redacted_1e8bfb08 \| req_redacted_29406166 | 2582 | 2344 | 0.02860 |
+| 32 | 2026-12-12 21:41:25 | optimization | claude-haiku-5-5 | ok | msg_redacted_33317657 \| req_redacted_5ff46fed | 2378 | 1027 | 0.00376 |
+| 33 | 2026-12-12 21:41:34 | critic | claude-opus-5-5 | ok | msg_redacted_67b98e1a \| req_redacted_3464634d | 3531 | 1626 | 0.04664 |
+| 34 | 2026-12-12 21:51:26 | strategy_developer | claude-sonnet-5-5 | ok | msg_redacted_743ac853 \| req_redacted_58d2958d | 2486 | 2096 | 0.02593 |
+| 35 | 2026-12-12 21:51:41 | optimization | claude-haiku-5-5 | ok | msg_redacted_b3e2c9ce \| req_redacted_df8df957 | 1874 | 1217 | 0.00398 |
+| 36 | 2026-12-12 21:51:49 | critic | claude-opus-5-5 | ok | msg_redacted_4ebabe53 \| req_redacted_0ad11f95 | 3218 | 1507 | 0.04301 |
 
 ### Cost per agent and model
 | Agent | Model | Calls (incl. cached/failed) | Input tokens | Output tokens | Cost USD |
@@ -388,6 +420,8 @@ Legend: ✅ real-world verified here · 🧪 verified only with scripted/simulat
 | – | Budget exhaustion and resume | 🧪 | caps never reached (spend 0.70 USD); covered by gateway tests |
 
 ## 11. Unresolved limitations
+- The grammar route of the six other designs ends in the candidate queue: 21 AI-proposed grammar candidates were queued and 3 evaluated (all REJECTED) by the time of the export; the queued ones are not counted as completed pipelines.
+- Six GitHub sources could not be re-verified on 2026-12-13 (anonymous GitHub API refused from this environment); they were returned by successful GitHub searches during the runs (`source_calls`).
 - Only two code strategies were evaluated so far; both were rejected. No profitable strategy has been found.
 - Escalation to Opus for code repair and the budget-exhausted pause did not occur in real use (covered by tests).
 - Semantic Scholar needs a free API key (429 without one). Web search, news and macro sources are not connected.

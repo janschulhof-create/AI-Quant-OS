@@ -10,3 +10,6 @@ Summary and interpretation: `docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md`. No fil
 | `auth_failure_*.json/.log` | Real HTTP 401 test with a deliberately invalid key (separate SQLite DB) |
 | `db_export.json` | Read-only export of the platform database at ~21:57 UTC (`scripts/export_ai_evidence.py`) |
 | `ai_code/*.py` | The strategy code written by Claude and run in the sandbox, named by AI id and code hash |
+| `citation_verification.json` | Re-resolution of every cited source against Crossref/OpenAlex/arXiv/GitHub (2026-12-13, `scripts/verify_citations.py`) |
+
+Redacted 2026-12-13: provider request/message ids are stable hashes; local paths are placeholders.

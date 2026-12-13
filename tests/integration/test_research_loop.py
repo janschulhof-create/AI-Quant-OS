@@ -46,6 +46,7 @@ def env(tmp_path, monkeypatch):
     shutil.copytree(REPO / "config", cfg)
     loop = yaml.safe_load((cfg / "research_loop.yaml").read_text())
     loop.update(cycle_interval_seconds=60, candidates_per_cycle=3, finalize_poll_seconds=1, timeframes=["1d"])
+    loop["research_adoption"] = {"enabled": False}   # tests that exercise adoption enable it explicitly
     (cfg / "research_loop.yaml").write_text(yaml.safe_dump(loop))
     data = tmp_path / "data"
     _write_dataset(data, "BTCUSDT", "1d", seed=11)

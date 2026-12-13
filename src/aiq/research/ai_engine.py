@@ -112,8 +112,10 @@ class AIStrategyRow(Base):
 class GrammarExtensionRow(Base):
     """Versioned, reviewed extension of the strategy space: a sandboxed signal component that passed the static
     contract, isolation, look-ahead check and the shared validation with at least `grammar_extension_min_pass` of the
-    hard gates. PROPOSED automatically; ADOPTED or REJECTED only by the owner (ledgered). Adoption launches
-    generalisation runs of the component on every other symbol x timeframe (all counted as trials)."""
+    hard gates. PROPOSED automatically; ADOPTED automatically into the experimental RESEARCH registry when every
+    check in `research/adoption.py` passes (owner instruction 2026-12-13), otherwise left to the owner; REJECTED /
+    RETIRED by the owner. Adoption launches generalisation runs of the component on every other symbol x timeframe
+    (all counted as trials) and grants no paper, live or deployment permission."""
     __tablename__ = "grammar_extensions"
     id: Mapped[str] = mapped_column(String(40), primary_key=True)          # ext:<code hash 16>
     version: Mapped[int] = mapped_column(Integer, default=1)
@@ -163,6 +165,9 @@ class AIResearchEngine:
         self.symbols = lcfg.get("symbols") or self.rcfg["universe"]["symbols"]
         self.timeframes = lcfg.get("timeframes") or self.rcfg["universe"]["timeframes"]
         self.memory = ResearchMemory(self.sf, clock)
+        from .adoption import AdoptionConfig, ResearchAdoption
+        self.adoption = ResearchAdoption(self.sf, self.reg, AdoptionConfig(**lcfg.get("research_adoption", {})),
+                                         self.cfg.grammar_extension_min_pass, clock)
 
     def handlers(self) -> dict:
         return {"ai_research_cycle": self.ai_research_cycle, "ai_develop": self.ai_develop,
@@ -536,7 +541,11 @@ class AIResearchEngine:
         for i, idea in enumerate(critic.get("follow_up_ideas") or []):
             self.memory.remember("opportunity", f"critic_idea:{sid}:{i}", idea[:200], idea, priority=0.55, status="OPEN")
         if status == "EVALUATED" and pf >= self.cfg.grammar_extension_min_pass and ":gen:" not in sid:
-            self._propose_extension(row, jr, pf, metrics)
+            ext_id = self._propose_extension(row, jr, pf, metrics)
+            if ext_id:
+                res = self.adoption.consider(ext_id, self.decide_extension)
+                log.info("research adoption of %s: %s", ext_id, "ADOPTED (experimental research scope)"
+                         if res.get("adopted") else f"stays PROPOSED ({res.get('failed_checks') or res.get('reason')})")
         self._finish_run_if_done(row.run)
         log.info("AI strategy %s -> %s (OOS SR %.2f, DSR %.3f, failed %s, critic veto %s)", sid, jr["verdict"],
                  jr["oos_sharpe"], jr["dsr"], ",".join(jr["failed_hard"]) or "-", critic.get("veto"))
@@ -545,11 +554,11 @@ class AIResearchEngine:
                               "failed_hard": ",".join(jr["failed_hard"])})
 
     # ---- grammar extensions ---------------------------------------------------------------------------
-    def _propose_extension(self, row: AIStrategyRow, jr: dict, pf: float, metrics: dict) -> None:
+    def _propose_extension(self, row: AIStrategyRow, jr: dict, pf: float, metrics: dict) -> str | None:
         ext_id = f"ext:{row.code_hash[:16]}"
         with self.sf.begin() as s:
             if s.get(GrammarExtensionRow, ext_id) is not None:
-                return
+                return None
             prev = s.scalar(select(func.max(GrammarExtensionRow.version))) or 0
             s.add(GrammarExtensionRow(
                 id=ext_id, version=prev + 1, ai_strategy_id=row.id, family=row.family,
@@ -559,8 +568,10 @@ class AIResearchEngine:
                                  "oos_sharpe": jr["oos_sharpe"], "dsr": jr["dsr"], "lookahead_passed": True,
                                  "static_contract": True, "isolation": row.isolation, "sources": row.sources})))
         self.memory.remember("opportunity", ext_id, f"grammar extension proposed: {row.hypothesis.get('title', '')}",
-                             "awaiting owner review (aiq grammar adopt|reject)", priority=0.7, status="OPEN")
+                             "automatic research adoption checks run next; failures stay with the owner "
+                             "(aiq grammar adopt|reject)", priority=0.7, status="OPEN")
         log.info("grammar extension %s proposed from %s (pass %.2f)", ext_id, row.id, pf)
+        return ext_id
 
     def decide_extension(self, ext_id: str, adopt: bool, actor: str = "owner", note: str = "") -> dict:
         """Owner decision. Adoption is ledgered and generalises the component to the whole universe."""

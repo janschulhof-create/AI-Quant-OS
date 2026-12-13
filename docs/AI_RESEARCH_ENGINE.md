@@ -52,7 +52,15 @@ pipeline (`evaluate_strategy` + `judge_and_record`), one lifecycle and one resea
 - AI strategies are arbitrary causal functions of OHLCV, constrained only by the sandbox contract. Their memory
   family keys are `ai_family:<family>`.
 - Code that passes validation is stored in `ai_strategies` (code, hash, attempts, isolation level, optimisation,
-  critic review, sources). Adopting a component into the grammar is a reviewed step that requires the owner. 📋
+  critic review, sources). A component whose source strategy completed the full pipeline is proposed as a grammar
+  extension and **adopted automatically into the isolated experimental research registry** when every deterministic
+  check passes (owner instruction 2026-12-13, `src/aiq/research/adoption.py`): unchanged code hash, current sandbox
+  contract, look-ahead and isolation evidence, Critic review ledgered and no veto, pass fraction >=
+  `grammar_extension_min_pass`, verified ledger, untouched holdout, at most `research_adoption.max_per_day` per day.
+  Adoption only lets research reuse the component (generalisation runs, each a new ledgered trial with full
+  validation); it changes no lifecycle state and grants no paper, live, risk or deployment permission. Every decision
+  is in the hash-chained `research_adoptions` log (`aiq grammar registry`); a component that fails any check stays
+  with the owner (`aiq grammar adopt|reject`), and the owner can `aiq grammar retire` an adopted one. ✅
 - Grammar-expressible hypotheses flow into the deterministic engine through `queue_candidate`. ✅ (PR #2 path)
 
 ## Exhaustion handling

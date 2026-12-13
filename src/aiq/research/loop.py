@@ -145,6 +145,7 @@ class LoopConfig(BaseModel):
     timeframes: list[str] | None = None
     literature: dict = Field(default_factory=dict)
     ai_engine: dict = Field(default_factory=dict)   # validated by ai_engine.AIEngineConfig
+    research_adoption: dict = Field(default_factory=dict)   # validated by research.adoption.AdoptionConfig
 
 
 # ---------------------------------------------------------------------------------------------- analysis

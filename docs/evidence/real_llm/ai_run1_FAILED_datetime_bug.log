@@ -8,65 +8,65 @@ INFO:httpx:HTTP Request: GET https://api.github.com/search/repositories?q=trend+
 INFO:httpx:HTTP Request: GET https://api.github.com/search/repositories?q=time+series+momentum+cryptocurrency&sort=stars&per_page=4 "HTTP/1.1 200 OK"
 ERROR:aiq.orchestrator:task 669d596a-7bd2-45f0-81c1-18711f0364f0 failed
 Traceback (most recent call last):
-  File "/home/user/AI-Quant-OS/src/aiq/orchestration/orchestrator.py", line 142, in _run
+  File "<repo>/src/aiq/orchestration/orchestrator.py", line 142, in _run
     out = handler(task)
-  File "/home/user/AI-Quant-OS/src/aiq/research/ai_engine.py", line 297, in ai_research_cycle
+  File "<repo>/src/aiq/research/ai_engine.py", line 297, in ai_research_cycle
     self._set_run(n, sources=[{k: it.get(k) for k in ("provider", "query", "url", "title", "retrieved_at",
     ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
                                                       "published_at")} for it in uniq] +
                                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
                   [{"error": e} for e in errors])
                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home/user/AI-Quant-OS/src/aiq/research/ai_engine.py", line 177, in _set_run
+  File "<repo>/src/aiq/research/ai_engine.py", line 177, in _set_run
     with self.sf.begin() as s:
          ~~~~~~~~~~~~~^^
   File "/usr/local/lib/python3.13/contextlib.py", line 148, in __exit__
     next(self.gen)
     ~~~~^^^^^^^^^^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 1961, in _maker_context_manager
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 1961, in _maker_context_manager
     with self.begin():
          ~~~~~~~~~~^^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/engine/util.py", line 144, in __exit__
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/util.py", line 144, in __exit__
     with util.safe_reraise():
          ~~~~~~~~~~~~~~~~~^^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/util/langhelpers.py", line 166, in __exit__
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/util/langhelpers.py", line 166, in __exit__
     raise exc_value.with_traceback(exc_tb)
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/engine/util.py", line 142, in __exit__
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/util.py", line 142, in __exit__
     self.commit()
     ~~~~~~~~~~~^^
   File "<sqlalchemy generated _go() wrapper for sqlalchemy.orm.session.SessionTransaction.commit>", line 2, in commit
     return target(fn, self, _to_root=_to_root)
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/orm/state_changes.py", line 137, in _go
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/orm/state_changes.py", line 137, in _go
     ret_value = fn(self, *arg, **kw)
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 1412, in commit
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 1412, in commit
     self._prepare_impl()
     ~~~~~~~~~~~~~~~~~~^^
   File "<sqlalchemy generated _go() wrapper for sqlalchemy.orm.session.SessionTransaction._prepare_impl>", line 2, in _prepare_impl
     return target(fn, self)
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/orm/state_changes.py", line 137, in _go
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/orm/state_changes.py", line 137, in _go
     ret_value = fn(self, *arg, **kw)
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 1386, in _prepare_impl
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 1386, in _prepare_impl
     self.session.flush()
     ~~~~~~~~~~~~~~~~~~^^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 4626, in flush
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 4626, in flush
     self._flush(objects)
     ~~~~~~~~~~~^^^^^^^^^
   File "<sqlalchemy generated warned() wrapper for sqlalchemy.orm.session.Session._flush>", line 2, in _flush
     return target(fn, self, objects=objects)
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/util/deprecations.py", line 281, in warned
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/util/deprecations.py", line 281, in warned
     return fn(*args, **kwargs)  # type: ignore[no-any-return]
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 4769, in _flush
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 4769, in _flush
     with util.safe_reraise():
          ~~~~~~~~~~~~~~~~~^^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/util/langhelpers.py", line 166, in __exit__
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/util/langhelpers.py", line 166, in __exit__
     raise exc_value.with_traceback(exc_tb)
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 4730, in _flush
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 4730, in _flush
     flush_context.execute()
     ~~~~~~~~~~~~~~~~~~~~~^^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/orm/unitofwork.py", line 467, in execute
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/orm/unitofwork.py", line 467, in execute
     rec.execute(self)
     ~~~~~~~~~~~^^^^^^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/orm/unitofwork.py", line 643, in execute
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/orm/unitofwork.py", line 643, in execute
     util.preloaded.orm_persistence._save_obj(
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
         self.mapper,
@@ -77,7 +77,7 @@ Traceback (most recent call last):
         ^^^^
     )
     ^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/orm/persistence.py", line 84, in _save_obj
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/orm/persistence.py", line 84, in _save_obj
     _emit_update_statements(
     ~~~~~~~~~~~~~~~~~~~~~~~^
         base_mapper,
@@ -87,63 +87,63 @@ Traceback (most recent call last):
         ^^^^^^^
     )
     ^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/orm/persistence.py", line 929, in _emit_update_statements
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/orm/persistence.py", line 929, in _emit_update_statements
     c = connection.execute(
         statement, multiparams, execution_options=execution_options
     )
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 1494, in execute
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 1494, in execute
     return meth(
         self,
         distilled_parameters,
         execution_options or NO_OPTIONS,
     )
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/sql/elements.py", line 534, in _execute_on_connection
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/sql/elements.py", line 534, in _execute_on_connection
     return connection._execute_clauseelement(
            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
         self, distilled_params, execution_options
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     )
     ^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 1714, in _execute_clauseelement
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 1714, in _execute_clauseelement
     ret = self._execute_context(
         dialect,
     ...<9 lines>...
         param_dict=param_dict,
     )
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 1868, in _execute_context
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 1868, in _execute_context
     return self._exec_single_context(
            ~~~~~~~~~~~~~~~~~~~~~~~~~^
         dialect, context, statement, parameters
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     )
     ^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 1996, in _exec_single_context
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 1996, in _exec_single_context
     self._handle_dbapi_exception(
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
         e, str_statement, effective_parameters, cursor, context
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     )
     ^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 2354, in _handle_dbapi_exception
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 2354, in _handle_dbapi_exception
     raise exc_info[1].with_traceback(exc_info[2])
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 1977, in _exec_single_context
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 1977, in _exec_single_context
     self.dialect.do_execute(
     ~~~~~~~~~~~~~~~~~~~~~~~^
         cursor, str_statement, effective_parameters, context
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     )
     ^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/engine/default.py", line 1192, in do_execute
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/default.py", line 1192, in do_execute
     cursor.execute(statement, parameters)
     ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/psycopg/cursor.py", line 113, in execute
+  File "<repo>/.venv/lib/python3.13/site-packages/psycopg/cursor.py", line 113, in execute
     self._conn.wait(
     ~~~~~~~~~~~~~~~^
         self._execute_gen(query, params, prepare=prepare, binary=binary)
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     )
     ^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/psycopg/connection.py", line 506, in wait
+  File "<repo>/.venv/lib/python3.13/site-packages/psycopg/connection.py", line 506, in wait
     return waiting.wait(
            ~~~~~~~~~~~~^
         gen, self.pgconn.socket, interval=interval, timeout=timeout
@@ -151,20 +151,20 @@ Traceback (most recent call last):
     )
     ^
   File "psycopg_binary/_psycopg/waiting.pyx", line 386, in psycopg_binary._psycopg.wait_c
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/psycopg/_cursor_base.py", line 205, in _execute_gen
+  File "<repo>/.venv/lib/python3.13/site-packages/psycopg/_cursor_base.py", line 205, in _execute_gen
     pgq = self._convert_query(query, params)
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/psycopg/_cursor_base.py", line 465, in _convert_query
+  File "<repo>/.venv/lib/python3.13/site-packages/psycopg/_cursor_base.py", line 465, in _convert_query
     pgq.convert(query, params)
     ~~~~~~~~~~~^^^^^^^^^^^^^^^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/psycopg/_queries.py", line 92, in convert
+  File "<repo>/.venv/lib/python3.13/site-packages/psycopg/_queries.py", line 92, in convert
     self.dump(vars)
     ~~~~~~~~~^^^^^^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/psycopg/_queries.py", line 103, in dump
+  File "<repo>/.venv/lib/python3.13/site-packages/psycopg/_queries.py", line 103, in dump
     self.params = self._tx.dump_sequence(params, self._want_formats)
                   ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   File "psycopg_binary/_psycopg/transform.pyx", line 355, in psycopg_binary._psycopg.Transformer.dump_sequence
   File "psycopg_binary/_psycopg/transform.pyx", line 407, in psycopg_binary._psycopg.Transformer.dump_sequence
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/psycopg/types/json.py", line 219, in dump
+  File "<repo>/.venv/lib/python3.13/site-packages/psycopg/types/json.py", line 219, in dump
     data = dumps(obj)
   File "/usr/local/lib/python3.13/json/__init__.py", line 235, in dumps
     return _default_encoder.encode(obj)
@@ -185,65 +185,65 @@ INFO:httpx:HTTP Request: GET https://api.github.com/search/repositories?q=trend+
 INFO:httpx:HTTP Request: GET https://api.github.com/search/repositories?q=time+series+momentum+cryptocurrency&sort=stars&per_page=4 "HTTP/1.1 200 OK"
 ERROR:aiq.orchestrator:task 669d596a-7bd2-45f0-81c1-18711f0364f0 failed
 Traceback (most recent call last):
-  File "/home/user/AI-Quant-OS/src/aiq/orchestration/orchestrator.py", line 142, in _run
+  File "<repo>/src/aiq/orchestration/orchestrator.py", line 142, in _run
     out = handler(task)
-  File "/home/user/AI-Quant-OS/src/aiq/research/ai_engine.py", line 297, in ai_research_cycle
+  File "<repo>/src/aiq/research/ai_engine.py", line 297, in ai_research_cycle
     self._set_run(n, sources=[{k: it.get(k) for k in ("provider", "query", "url", "title", "retrieved_at",
     ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
                                                       "published_at")} for it in uniq] +
                                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
                   [{"error": e} for e in errors])
                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home/user/AI-Quant-OS/src/aiq/research/ai_engine.py", line 177, in _set_run
+  File "<repo>/src/aiq/research/ai_engine.py", line 177, in _set_run
     with self.sf.begin() as s:
          ~~~~~~~~~~~~~^^
   File "/usr/local/lib/python3.13/contextlib.py", line 148, in __exit__
     next(self.gen)
     ~~~~^^^^^^^^^^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 1961, in _maker_context_manager
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 1961, in _maker_context_manager
     with self.begin():
          ~~~~~~~~~~^^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/engine/util.py", line 144, in __exit__
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/util.py", line 144, in __exit__
     with util.safe_reraise():
          ~~~~~~~~~~~~~~~~~^^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/util/langhelpers.py", line 166, in __exit__
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/util/langhelpers.py", line 166, in __exit__
     raise exc_value.with_traceback(exc_tb)
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/engine/util.py", line 142, in __exit__
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/util.py", line 142, in __exit__
     self.commit()
     ~~~~~~~~~~~^^
   File "<sqlalchemy generated _go() wrapper for sqlalchemy.orm.session.SessionTransaction.commit>", line 2, in commit
     return target(fn, self, _to_root=_to_root)
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/orm/state_changes.py", line 137, in _go
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/orm/state_changes.py", line 137, in _go
     ret_value = fn(self, *arg, **kw)
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 1412, in commit
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 1412, in commit
     self._prepare_impl()
     ~~~~~~~~~~~~~~~~~~^^
   File "<sqlalchemy generated _go() wrapper for sqlalchemy.orm.session.SessionTransaction._prepare_impl>", line 2, in _prepare_impl
     return target(fn, self)
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/orm/state_changes.py", line 137, in _go
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/orm/state_changes.py", line 137, in _go
     ret_value = fn(self, *arg, **kw)
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 1386, in _prepare_impl
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 1386, in _prepare_impl
     self.session.flush()
     ~~~~~~~~~~~~~~~~~~^^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 4626, in flush
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 4626, in flush
     self._flush(objects)
     ~~~~~~~~~~~^^^^^^^^^
   File "<sqlalchemy generated warned() wrapper for sqlalchemy.orm.session.Session._flush>", line 2, in _flush
     return target(fn, self, objects=objects)
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/util/deprecations.py", line 281, in warned
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/util/deprecations.py", line 281, in warned
     return fn(*args, **kwargs)  # type: ignore[no-any-return]
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 4769, in _flush
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 4769, in _flush
     with util.safe_reraise():
          ~~~~~~~~~~~~~~~~~^^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/util/langhelpers.py", line 166, in __exit__
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/util/langhelpers.py", line 166, in __exit__
     raise exc_value.with_traceback(exc_tb)
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 4730, in _flush
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/orm/session.py", line 4730, in _flush
     flush_context.execute()
     ~~~~~~~~~~~~~~~~~~~~~^^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/orm/unitofwork.py", line 467, in execute
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/orm/unitofwork.py", line 467, in execute
     rec.execute(self)
     ~~~~~~~~~~~^^^^^^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/orm/unitofwork.py", line 643, in execute
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/orm/unitofwork.py", line 643, in execute
     util.preloaded.orm_persistence._save_obj(
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
         self.mapper,
@@ -254,7 +254,7 @@ Traceback (most recent call last):
         ^^^^
     )
     ^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/orm/persistence.py", line 84, in _save_obj
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/orm/persistence.py", line 84, in _save_obj
     _emit_update_statements(
     ~~~~~~~~~~~~~~~~~~~~~~~^
         base_mapper,
@@ -264,63 +264,63 @@ Traceback (most recent call last):
         ^^^^^^^
     )
     ^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/orm/persistence.py", line 929, in _emit_update_statements
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/orm/persistence.py", line 929, in _emit_update_statements
     c = connection.execute(
         statement, multiparams, execution_options=execution_options
     )
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 1494, in execute
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 1494, in execute
     return meth(
         self,
         distilled_parameters,
         execution_options or NO_OPTIONS,
     )
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/sql/elements.py", line 534, in _execute_on_connection
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/sql/elements.py", line 534, in _execute_on_connection
     return connection._execute_clauseelement(
            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
         self, distilled_params, execution_options
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     )
     ^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 1714, in _execute_clauseelement
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 1714, in _execute_clauseelement
     ret = self._execute_context(
         dialect,
     ...<9 lines>...
         param_dict=param_dict,
     )
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 1868, in _execute_context
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 1868, in _execute_context
     return self._exec_single_context(
            ~~~~~~~~~~~~~~~~~~~~~~~~~^
         dialect, context, statement, parameters
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     )
     ^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 1996, in _exec_single_context
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 1996, in _exec_single_context
     self._handle_dbapi_exception(
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
         e, str_statement, effective_parameters, cursor, context
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     )
     ^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 2354, in _handle_dbapi_exception
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 2354, in _handle_dbapi_exception
     raise exc_info[1].with_traceback(exc_info[2])
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 1977, in _exec_single_context
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py", line 1977, in _exec_single_context
     self.dialect.do_execute(
     ~~~~~~~~~~~~~~~~~~~~~~~^
         cursor, str_statement, effective_parameters, context
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     )
     ^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/sqlalchemy/engine/default.py", line 1192, in do_execute
+  File "<repo>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/default.py", line 1192, in do_execute
     cursor.execute(statement, parameters)
     ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/psycopg/cursor.py", line 113, in execute
+  File "<repo>/.venv/lib/python3.13/site-packages/psycopg/cursor.py", line 113, in execute
     self._conn.wait(
     ~~~~~~~~~~~~~~~^
         self._execute_gen(query, params, prepare=prepare, binary=binary)
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     )
     ^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/psycopg/connection.py", line 506, in wait
+  File "<repo>/.venv/lib/python3.13/site-packages/psycopg/connection.py", line 506, in wait
     return waiting.wait(
            ~~~~~~~~~~~~^
         gen, self.pgconn.socket, interval=interval, timeout=timeout
@@ -328,20 +328,20 @@ Traceback (most recent call last):
     )
     ^
   File "psycopg_binary/_psycopg/waiting.pyx", line 386, in psycopg_binary._psycopg.wait_c
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/psycopg/_cursor_base.py", line 205, in _execute_gen
+  File "<repo>/.venv/lib/python3.13/site-packages/psycopg/_cursor_base.py", line 205, in _execute_gen
     pgq = self._convert_query(query, params)
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/psycopg/_cursor_base.py", line 465, in _convert_query
+  File "<repo>/.venv/lib/python3.13/site-packages/psycopg/_cursor_base.py", line 465, in _convert_query
     pgq.convert(query, params)
     ~~~~~~~~~~~^^^^^^^^^^^^^^^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/psycopg/_queries.py", line 92, in convert
+  File "<repo>/.venv/lib/python3.13/site-packages/psycopg/_queries.py", line 92, in convert
     self.dump(vars)
     ~~~~~~~~~^^^^^^
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/psycopg/_queries.py", line 103, in dump
+  File "<repo>/.venv/lib/python3.13/site-packages/psycopg/_queries.py", line 103, in dump
     self.params = self._tx.dump_sequence(params, self._want_formats)
                   ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   File "psycopg_binary/_psycopg/transform.pyx", line 355, in psycopg_binary._psycopg.Transformer.dump_sequence
   File "psycopg_binary/_psycopg/transform.pyx", line 407, in psycopg_binary._psycopg.Transformer.dump_sequence
-  File "/home/user/AI-Quant-OS/.venv/lib/python3.13/site-packages/psycopg/types/json.py", line 219, in dump
+  File "<repo>/.venv/lib/python3.13/site-packages/psycopg/types/json.py", line 219, in dump
     data = dumps(obj)
   File "/usr/local/lib/python3.13/json/__init__.py", line 235, in dumps
     return _default_encoder.encode(obj)

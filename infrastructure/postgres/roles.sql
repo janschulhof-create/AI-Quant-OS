@@ -25,6 +25,7 @@ REVOKE UPDATE, DELETE, TRUNCATE ON
     autonomy_allocations,
     owner_authorization_nonces,
     owner_keyset_pins,
+    api_audit,
     forward_evidence,
     ml_models,
     ml_evaluations,

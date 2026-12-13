@@ -59,6 +59,13 @@ def main(argv: list[str] | None = None) -> int:
     ds = sub.add_parser("dashboard", help="read-only operations dashboard (LLM costs per agent, AI status)")
     ds.add_argument("--host", default="127.0.0.1")
     ds.add_argument("--port", type=int, default=8765)
+    api = sub.add_parser("api", help="dashboard web app: FastAPI backend + static frontend (login required)")
+    api.add_argument("--host", default="127.0.0.1")
+    api.add_argument("--port", type=int, default=8000)
+    us = sub.add_parser("user", help="dashboard users (RBAC): add | list | disable | enable")
+    us.add_argument("action", choices=["add", "list", "disable", "enable"])
+    us.add_argument("username", nargs="?")
+    us.add_argument("--role", choices=["viewer", "operator", "admin"], default="viewer")
     cr = sub.add_parser("cost-report", help="write the dashboard as a static HTML file")
     cr.add_argument("--out", default="reports/operations_dashboard.html")
     g = sub.add_parser("grammar", help="grammar extensions: list / registry / auto-adopt (research scope) / "
@@ -306,6 +313,12 @@ def main(argv: list[str] | None = None) -> int:
         return _llm_check(s)
     elif a.cmd == "ai-run":
         return _ai_run(s, a.timeout)
+    elif a.cmd == "api":
+        from .api.app import serve as serve_api
+        print(f"dashboard API on http://{a.host}:{a.port}/  (login required; create users with `aiq user add`)")
+        serve_api(a.host, a.port)
+    elif a.cmd == "user":
+        return _user_cli(s, a)
     elif a.cmd in ("dashboard", "cost-report"):
         from .agents.runtime import build_runtime
         from .monitoring.dashboard import render_html, serve, snapshot
@@ -349,6 +362,34 @@ def main(argv: list[str] | None = None) -> int:
         hits = scan_for_secrets([REPO_ROOT / f for f in files if (REPO_ROOT / f).is_file()])
         print(json.dumps({"files_scanned": len(files), "hits": hits}, indent=2))
         return 3 if hits else 0
+    return 0
+
+
+def _user_cli(s: Settings, a) -> int:
+    import getpass
+
+    from .api.auth import AuthService
+    from .registry.db import make_session_factory
+    auth = AuthService(make_session_factory(s.database_url))
+    if a.action == "list":
+        print(json.dumps(auth.users(), indent=2, default=str))
+        return 0
+    if not a.username:
+        print("username required")
+        return 2
+    try:
+        if a.action == "add":
+            pw = getpass.getpass(f"password for {a.username} (min 12 chars): ")
+            if pw != getpass.getpass("repeat password: "):
+                print("passwords differ")
+                return 2
+            auth.add_user(a.username, a.role, pw, created_by="cli")
+        else:
+            auth.set_active(a.username, a.action == "enable", "cli")
+    except ValueError as exc:
+        print(f"refused: {exc}")
+        return 2
+    print(json.dumps({"ok": True, "user": a.username, "action": a.action}))
     return 0
 
 

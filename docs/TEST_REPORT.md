@@ -1,6 +1,20 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-12 (§9 ML baselines), Python 3.13, PostgreSQL 16 (`AIQ_TEST_DATABASE_URL`), pytest 9.2.0
+- Command: `uv run pytest`. Result: **208 passed, 2 skipped** (the 2 opt-in real Claude API tests). `ruff check src
+  tests scripts`: the 1 pre-existing E501 in `agents/credentials.py`, nothing new. `aiq secret-scan`: 0 hits.
+- New: `tests/unit/test_ml_baselines.py` (17 tests, SYNTHETIC data, software behaviour only: causal features, label
+  alignment, purging/embargo, train-only scaling, deterministic training of all 4 families, search budget, look-ahead
+  check of the ML strategy, causal HMM filter, calibration, drift, registry versioning/promotion gate/rollback/tamper
+  detection, scheduled drift check with automatic rollback); `tests/integration/test_ml_study.py` (REAL data,
+  BTCUSDT 1d: ledger, reproducible versions, no auto-activation, look-ahead check); `machine_learning` added to
+  `test_deterministic_core_never_imports_llm_code`.
+- Fix found by the full run: hmmlearn's k-means initialisation made HMM parameters differ between runs under load;
+  replaced by a deterministic quantile initialisation (`hmm.py`).
+- Real run: `aiq ml study` on BTC/ETH 4h + 1d (`docs/ML_BASELINE_REPORT.md`).
+
+## Run before that
 - Date: 2026-12-12 22:00 UTC (real Claude API acceptance run), Python 3.13, PostgreSQL 16 (local), pytest 9.2.0
 - Command: `AIQ_TEST_DATABASE_URL=postgresql+psycopg://aiq:***@localhost:5432/aiq_test uv run pytest -o addopts=""`
 - Result: **162 passed, 2 skipped** on the run branch; **195 passed, 2 skipped** after merging Phase 4 from `main` (the skips are the opt-in real tests). `AIQ_RUN_REAL_LLM_TESTS=1 uv run pytest -o addopts=""

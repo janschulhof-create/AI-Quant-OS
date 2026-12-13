@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0 — 2026-12-12 (§9 machine-learning baselines)
+- `src/aiq/machine_learning/`: causal features, next-open-aligned labels, purged k-fold and purged walk-forward CV
+  with embargo, logistic regression / Random Forest / LightGBM / XGBoost, Gaussian HMM with a causal forward filter,
+  bounded seeded hyperparameter search, calibration and importance diagnostics, promotion decision (hard gates + DSR
+  + incremental value vs buy & hold, SMA-200, exposure-matched and simpler ML), content-addressed model registry with
+  hash-chained events and rollback, PSI drift monitoring with automatic rollback (`ml_drift_check`, daily).
+- CLI `aiq ml study|models|activate|rollback|drift`. Config `config/ml.yaml` v1.
+- Real study (BTC/ETH, 4h + 1d): 0/20 models eligible → NO TRADE (ML). `docs/ML_BASELINE_REPORT.md`.
+- Dependencies: scikit-learn 1.10.0, lightgbm 4.7.0, xgboost-cpu 3.4.1, hmmlearn 0.3.3, joblib 1.6.0; Docker image
+  gains libgomp1. Thresholds and risk limits unchanged.
 ## 0.5.1 — 2026-12-12 (real Claude API acceptance run)
 - Seven genuine AI research runs with the owner's key; evidence in `docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md`
   and `docs/evidence/real_llm/` (logs, DB export, AI-generated code).

@@ -50,6 +50,16 @@ def main(argv: list[str] | None = None) -> int:
     ks.add_argument("--mode", choices=["HALT_NEW_ORDERS", "CANCEL_AND_HALT", "FLATTEN"], default="HALT_NEW_ORDERS")
     ks.add_argument("--reason", default="")
     ks.add_argument("--i-am-the-owner", action="store_true", help="required to release")
+    ml = sub.add_parser("ml", help="§9 ML baselines: study / models / activate / rollback / drift")
+    ml.add_argument("action", choices=["study", "models", "activate", "rollback", "drift"])
+    ml.add_argument("--symbols", default=None)
+    ml.add_argument("--timeframes", default=None)
+    ml.add_argument("--workers", type=int, default=4)
+    ml.add_argument("--model-key", default=None, help="e.g. lightgbm_BTCUSDT_1d")
+    ml.add_argument("--version", default=None)
+    ml.add_argument("--actor", default="owner")
+    ml.add_argument("--reason", default="")
+    ml.add_argument("--auto-rollback", action="store_true", help="drift: roll back automatically on PSI alert")
     a = ap.parse_args(argv)
     # Secrets: gitignored .env (never overrides real environment variables), then redact secrets in every log line.
     from .agents.credentials import install_log_redaction, load_dotenv
@@ -150,6 +160,9 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(ai.decide_extension(a.ext_id, a.action == "adopt", "owner", a.note), indent=2))
     elif a.cmd in ("paper", "kill-switch"):
         return _paper_cli(s, a)
+    elif a.cmd == "ml":
+        from .machine_learning.cli_ml import ml_cli
+        return ml_cli(s, a)
     elif a.cmd == "secret-scan":
         import subprocess
         from pathlib import Path

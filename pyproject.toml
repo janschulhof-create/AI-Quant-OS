@@ -17,6 +17,11 @@ dependencies = [
   "scipy==1.18.1",
   "anthropic==2.20.0",
   "defusedxml==0.7.1",
+  "scikit-learn==1.10.0",
+  "lightgbm==4.7.0",
+  "xgboost-cpu==3.4.1",
+  "hmmlearn==0.3.3",
+  "joblib==1.6.0",
 ]
 
 [dependency-groups]

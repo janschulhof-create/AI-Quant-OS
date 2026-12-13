@@ -37,6 +37,9 @@ _Last updated: 2026-12-13 (integration of PRs #7–#11)_
       constraints, PostgreSQL concurrency tests, frozen-config guards, paper vs theoretical metrics; all 7 findings
       reproduced on the pre-fix code; 243 tests green on PostgreSQL 16; independent review: 9 of 10 findings fixed; multi-strategy real-data replay
       (`docs/evidence/PHASE4_EXECUTION_AUDIT.md`)
+- [x] §9 ML baselines (logistic, RF, LightGBM, XGBoost, HMM) with purged CV, calibration, versioning, drift
+      monitoring and rollback; real study BTC/ETH 4h+1d → NO TRADE (0/20 eligible); 208 tests green
+      (`docs/ML_BASELINE_REPORT.md`)
 
 ## Outstanding
 - [ ] CI (GitHub Actions) running tests on every PR
@@ -47,6 +50,8 @@ _Last updated: 2026-12-13 (integration of PRs #7–#11)_
 - [ ] Fresher market data for 1h/4h paper trading (exchange API access needs owner approval of a network host)
 - [x] Daily/weekly/monthly reports (§18), scheduled; `docs/evidence/reports/`
 - [ ] Dashboard, Telegram/email delivery of reports (Phase 5; Telegram needs a bot token = owner decision)
+- [ ] ML study v2: 1h timeframe, volatility-normalised features (pre-register before running); wire an eligible
+      model into the Critic / paper path (none eligible so far)
 - [ ] Deliverables still to write: DEPLOYMENT_GUIDE, CONNECTOR_REGISTRY,
       INTEGRATION_ARCHITECTURE (in their phases); OPERATIONS_RUNBOOK covers Phase 2 only
 

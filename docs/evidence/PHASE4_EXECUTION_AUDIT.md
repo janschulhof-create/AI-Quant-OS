@@ -232,23 +232,25 @@ reported 10 findings. Each confirmed scenario was re-run after the fix; regressi
 | R7 | Low/Med | Acceptance time was the decision time even after retries/backoff | Fixed: each attempt is stamped decision time + elapsed backoff/throttle time. `test_r7_…` |
 | R8 | Low | Frozen-config trigger only on new tables; `validation_max_drawdown` not frozen | Fixed: idempotent `ensure_paper_schema` installs the trigger on existing databases and fails closed on a pre-hardening schema; field frozen. `test_r8_…` |
 | R9 | Low | An automated HALT could downgrade an owner's FLATTEN / CANCEL_AND_HALT set by another process | Fixed: non-owner engage never lowers the mode; check + append under a row lock. `test_r9_…` |
-| R10 | Low (liveness) | Inside the locked transaction, authorisation and kill-switch refresh open a second pooled connection; with many threads on one pool this can wait for the pool timeout (fails closed) | Open, documented. Production runs one worker per account; a follow-up can pass the locked session to these reads |
+| R10 | Low (liveness) | Inside the locked transaction, authorisation and kill-switch refresh open a second pooled connection; with many threads on one pool this can wait for the pool timeout (fails closed) | Fixed 2026-12-13 (integration branch): the authorizer and kill-switch refresh read through the locked session; the venue has its own pool. `test_locked_execution_path_needs_no_second_pooled_connection` (pool_size=1, 4 threads) |
 
 Remaining limitation found while verifying R1/R2 (not fixed in this PR): when a stop is handed over to a market exit
 (strategy sell or FLATTEN), the stop is reduced at decision time and the exit fills at the next bar's open, so the
 position is uncovered for the rest of the current bar (bar-level simulation has no intrabar prices). The same gap
 existed before. Planned fix: an OCO link (exit consumes the stop's lock only when it fills; whichever fills first
-cancels the other). Recorded in PROGRESS.md and the matrix.
+cancels the other). **Resolved 2026-12-13** on the integration branch: OCO exits keep the stop at full size until
+they fill (docs/PAPER_TRADING_GUIDE.md §5, `tests/integration/test_oco_protection.py`, 18 tests).
 
 Note: the reviewer's own repository-level confirmation (`git status` clean) and scratch scripts were outside the
 repository; its scenarios were re-implemented as the tests above.
 
 ## Schema note
-No migrations exist yet (known issue). The hardening changed paper tables; a database created before this PR must
+Superseded 2026-12-13: versioned Alembic migrations (docs/BACKUP_AND_RECOVERY.md); legacy databases are verified and
+stamped, never recreated. Original note: no migrations existed yet. The hardening changed paper tables; a database created before this PR must
 drop and recreate `exec_orders`, `exec_fills`, `exec_cursor`, `paper_venue_*` and `paper_enrollments` (no positions
 exist: no strategy has reached PAPER_TRADING).
 
-## Open questions for the owner (work continued on the stated defaults)
+## Owner questions (answered 2026-12-13: 1 keep 1 %; 2 yes, strictly reducing only; 3 keep stops working)
 1. Aggregate planned-risk cap = daily loss limit (1 %): derived, conservative; in the replay it blocked 127 buys.
    Keep, or set an explicit limit in a new `limits.v2.yaml`?
 2. Risk-reducing orders bypass stale-data and breaker checks (only CANCEL_AND_HALT blocks them). Confirm.

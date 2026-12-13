@@ -45,9 +45,28 @@ have been properly evaluated, which this study does first).
    exposure-matched benchmark and every simpler ML family (logistic for the tree models) by >= 0.2.
    "Eligible" only means the model may be proposed to the Critic / paper pipeline. Nothing is activated
    automatically.
-10. **Versioning** (`registry.py`): content-addressed versions (artifact sha256 + manifest), artifact hash verified
-    before loading, hash-chained append-only event log (register / activate / rollback / suspend). The active version
-    is derived from the log. `activate` refuses a version without a passed promotion decision.
+10. **Registry** (`registry.py`, hardened 2026-12-13 after the owner's integration review). The database, not the
+    files next to the artifact, is authoritative: `ml_models` (artifact digest, manifest digest, dataset id, feature
+    version, ML config version), `ml_evaluations` (protocol `ml-eval-v2`, promotion inputs, ledger sequence numbers,
+    dataset id) and `ml_events` (hash chain with unique `prev_hash`), all append-only (ORM guard + PostgreSQL
+    trigger). Artifacts are written atomically with mode 0600.
+    **Serialization.** joblib/pickle executes code on load, so an artifact is treated as executable: it is loaded only
+    when its sha256 equals the digest in the DB record, from inside the controlled model root, with no symlink or path
+    escape (a tampered or substituted file is refused before unpickling; tested with a malicious pickle). Formats
+    without code execution (ONNX, LightGBM text dumps, skops) were evaluated; they do not cover every model family
+    used here (HMM filter state, scikit-learn pipelines) without extra dependencies, so authenticated pickle is kept
+    and the trust boundary is the DB digest.
+    **Activation** recomputes the promotion decision from the stored inputs with the CURRENT gates (an editable
+    "eligible" flag is never trusted) and fails closed when anything is missing, stale (`max_evaluation_age_days`) or
+    inconsistent: chain, manifest digest, artifact re-hash, feature and config versions, latest evaluation, protocol
+    version, dataset, ledger records (verified and bound). `--scope research` is the default; `--scope production`
+    additionally needs an owner-signed `ml.activate_production` token. Registration, evaluation, activation,
+    suspension and rollback run in single PostgreSQL transactions under a named lock.
+    **Rollback** revalidates every candidate with the same checks; skipped candidates are recorded; with no eligible
+    target the model is suspended (NO TRADE). A rejected, stale or corrupted version is never activated.
+    **Selection.** `walk_forward.nested_selection` chooses the configuration inside each training fold (no
+    re-optimisation on inspected validation data); `validation_reuse.max_prior_looks_per_market` caps validation looks
+    per market and prior ML configurations enter the deflated-Sharpe trial count (cross-run multiple testing).
 11. **Drift and rollback**: the manifest stores the training feature distribution (decile edges + proportions).
     `aiq ml drift` and the daily scheduled `ml_drift_check` compute PSI on bars **after activation** only and roll the
     model back automatically on an alert (PSI > 0.25). Research drift (validation vs development) is reported in the
@@ -68,7 +87,8 @@ Fixed seeds, single-threaded learners; re-running the study yields identical mod
 ```
 uv run aiq ml study [--symbols BTCUSDT --timeframes 1d --workers 4]
 uv run aiq ml models
-uv run aiq ml activate --model-key lightgbm_BTCUSDT_1d --version <v> --actor owner --reason "..."   # refused unless eligible
+uv run aiq ml activate --model-key lightgbm_BTCUSDT_1d --version <v> --reason "..."   # research scope; refused unless the evidence re-verifies
+uv run aiq ml activate ... --scope production --token-file token.json                    # owner-signed only
 uv run aiq ml rollback --model-key lightgbm_BTCUSDT_1d --reason "..."
 uv run aiq ml drift --model-key lightgbm_BTCUSDT_1d [--auto-rollback]
 ```

@@ -27,6 +27,19 @@ def load_risk_limits(config_dir: Path, version: int = 1) -> RiskLimits:
     return RiskLimits(**load_yaml(config_dir / "risk" / f"limits.v{version}.yaml"))
 
 
+def venue_session_factory(sf):
+    """The simulated venue stands for a separate system: it gets its OWN connection pool, so calls the execution
+    service makes to the venue while holding its account lock never compete for the service's pool (R10). An
+    in-memory SQLite database can't be shared across engines and keeps the same factory (tests only)."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    bind = sf.kw["bind"]
+    url = bind.url
+    if url.get_backend_name() == "sqlite" and (url.database in (None, "", ":memory:")):
+        return sf
+    return sessionmaker(create_engine(url.render_as_string(hide_password=False), future=True), expire_on_commit=False)
+
+
 def build_paper(settings: Settings, sf, registry: Registry, *, feed: BarFeed | None = None,
                 faults: FaultPlan | None = None, sleeper=None, venue_clock=None, limiter=None) -> dict:
     if settings.environment is Environment.LIVE or settings.live_trading_enabled:
@@ -34,7 +47,8 @@ def build_paper(settings: Settings, sf, registry: Registry, *, feed: BarFeed | N
     cfg = load_paper_config(settings.config_dir)
     rules, rl = load_markets(settings.config_dir / cfg["markets"])
     fm = cfg["fill_model"]
-    venue = PaperVenue(sf, rules, account=cfg["account"], fee_bps=fm["fee_bps"], half_spread_bps=fm["half_spread_bps"],
+    venue = PaperVenue(venue_session_factory(sf), rules, account=cfg["account"], fee_bps=fm["fee_bps"],
+                       half_spread_bps=fm["half_spread_bps"],
                        slippage_bps=fm["slippage_bps"], max_participation=fm["max_participation"],
                        buy_lock_buffer=fm["buy_lock_buffer"],
                        orders_per_second=rl.get("orders_per_second", 10),

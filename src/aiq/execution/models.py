@@ -75,6 +75,7 @@ class OrderRequest(BaseModel):
     limit_price: float | None = Field(default=None, gt=0)
     stop_price: float | None = Field(default=None, gt=0)
     attached_stop_price: float | None = Field(default=None, gt=0)   # venue-side protective stop for buy fills
+    oco_with: str | None = None     # sell exit linked one-cancels-other to this open protective stop (shared units)
 
 
 class VenueOrder(BaseModel):
@@ -92,6 +93,7 @@ class VenueOrder(BaseModel):
     created_at: datetime            # venue acceptance time
     updated_at: datetime
     parent_client_order_id: str | None = None
+    oco_with: str | None = None
 
     @property
     def avg_price(self) -> float:

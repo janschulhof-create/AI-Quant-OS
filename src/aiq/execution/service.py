@@ -81,6 +81,7 @@ class ExecOrderRow(Base):
     stop_price: Mapped[float | None] = mapped_column(Float, nullable=True)
     attached_stop_price: Mapped[float | None] = mapped_column(Float, nullable=True)
     parent_client_order_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    oco_with: Mapped[str | None] = mapped_column(String(36), nullable=True)   # exit linked to this protective stop
     decision_price: Mapped[float | None] = mapped_column(Float, nullable=True)
     status: Mapped[str] = mapped_column(String(20), index=True)
     filled_qty: Mapped[float] = mapped_column(Float, default=0.0)
@@ -132,7 +133,18 @@ def _aware(dt: datetime | None) -> datetime | None:
     return dt if dt is None or dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
-Authorizer = Callable[[], str | None]   # returns a rejection reason, or None when the strategy is authorised
+Authorizer = Callable[..., str | None]   # (session=None) -> rejection reason, or None when the strategy is authorised
+
+
+def _call_authorizer(authorize: Authorizer, s: Session) -> str | None:
+    """Run the authoriser on the caller's locked session when it accepts one (no second pooled connection)."""
+    import inspect
+    try:
+        if "session" in inspect.signature(authorize).parameters:
+            return authorize(session=s)
+    except (TypeError, ValueError):
+        pass
+    return authorize()
 
 
 class ExecutionService:
@@ -203,9 +215,13 @@ class ExecutionService:
                                   f"{n} consecutive venue failures ({what})")
             self.log_event(now, "kill_switch_engaged", "incident", reason="venue failures", failures=n)
 
-    def _mode(self) -> Mode:
+    def _mode(self, session: Session | None = None) -> Mode:
+        """Fresh durable kill-switch mode. With `session` it is read inside the caller's (locked) transaction, so no
+        second pooled connection is needed while the lock is held (integration review R10: pool liveness)."""
         k = self.risk.kill
-        return k.refresh() if hasattr(k, "refresh") else k.mode
+        if not hasattr(k, "refresh"):
+            return k.mode
+        return k.refresh(session=session) if session is not None else k.refresh()
 
     # ---- orders ----------------------------------------------------------------------------------------------
     def order(self, coid: str) -> ExecOrderRow | None:
@@ -267,7 +283,8 @@ class ExecutionService:
                decision_key: str, order_type: OrderType = OrderType.MARKET, purpose: str = "rebalance",
                decision_price: float | None = None, market_event_ts: datetime | None = None,
                data_available_at: datetime | None = None, attached_stop_price: float | None = None,
-               config_hash: str = "", authorize: Authorizer | None = None) -> ExecOrderRow:
+               config_hash: str = "", authorize: Authorizer | None = None,
+               oco_with: str | None = None) -> ExecOrderRow:
         rules = self.rules.get(intent.symbol)
         for _ in range(3):
             try:
@@ -284,7 +301,7 @@ class ExecutionService:
                         row = self._authorise(s, intent, prices, market, now, rules, decision_key,
                                               0 if prior is None else prior.generation + 1, order_type, purpose,
                                               decision_price, market_event_ts, data_available_at,
-                                              attached_stop_price, config_hash, authorize)
+                                              attached_stop_price, config_hash, authorize, oco_with)
                 break
             except IntegrityError:   # a concurrent worker created this generation first: re-read and dedup
                 continue
@@ -304,7 +321,7 @@ class ExecutionService:
 
     def _authorise(self, s: Session, intent: OrderIntent, prices, market, now, rules, decision_key, gen, order_type,
                    purpose, decision_price, market_event_ts, data_available_at, attached_stop_price, config_hash,
-                   authorize) -> ExecOrderRow:
+                   authorize, oco_with=None) -> ExecOrderRow:
         coid = client_order_id(self.account, decision_key, gen)
         qty = rules.floor_qty(intent.quantity) if rules else 0.0
 
@@ -318,7 +335,8 @@ class ExecutionService:
                            strategy_version=intent.strategy_version, config_hash=config_hash, purpose=purpose,
                            reducing=reducing, symbol=intent.symbol, side=intent.side, type=order_type.value,
                            requested_qty=intent.quantity, quantity=qty, limit_price=limit, stop_price=stop,
-                           attached_stop_price=att, decision_price=decision_price, status="PENDING_SUBMIT",
+                           attached_stop_price=att, oco_with=oco_with, decision_price=decision_price,
+                           status="PENDING_SUBMIT",
                            market_event_ts=market_event_ts, data_available_at=data_available_at,
                            decision_ts=now, created_at=now, updated_at=now)
         pre: list[str] = []
@@ -334,7 +352,9 @@ class ExecutionService:
                 self._ingest(s, now)
             except VenueError as exc:
                 ingest_err = f"venue unreachable, ledger may be incomplete (fail closed): {exc}"
-        auth = None if pre or ingest_err or authorize is None else authorize()
+        if oco_with is not None and (intent.side != "sell" or order_type is OrderType.STOP_MARKET):
+            pre.append("OCO link only for sell exits")
+        auth = None if pre or ingest_err or authorize is None else _call_authorizer(authorize, s)
         if ingest_err:
             row.status, row.reason = "RISK_REJECTED", ingest_err
         elif pre:
@@ -342,7 +362,7 @@ class ExecutionService:
         elif auth:
             row.status, row.reason = "AUTH_REJECTED", auth
         else:
-            self._mode()   # fresh durable kill-switch state for the risk engine
+            self._mode(session=s)   # fresh durable kill-switch state, read in this locked transaction
             view = self.exposure_view(s, prices, now)
             checked = intent.model_copy(update={"client_order_id": coid, "quantity": qty, "limit_price": limit,
                                                 "stop_price": att if not reducing else None})
@@ -350,7 +370,8 @@ class ExecutionService:
                 reserved = view["reserved_sell_qty"].get(intent.symbol, 0.0)
                 if order_type is OrderType.STOP_MARKET:   # stops protect the same units; venue locks prevent overlap
                     reserved = 0.0
-                dec = self.risk.evaluate_reducing(checked, view["state"], now, reserved)
+                dec = self.risk.evaluate_reducing(checked, view["state"], now, reserved,
+                                                  protective=purpose == "protective_stop")
             else:
                 dec = self.risk.evaluate(checked, view["adjusted"], market, now)
                 if dec.approved:
@@ -406,8 +427,15 @@ class ExecutionService:
         return self._update(coid, status="NOT_SENT", reason=reason, updated_at=now)
 
     def _blocked(self, row: ExecOrderRow) -> Mode | None:
+        """Owner policy (2026-12-13): risk-increasing orders are blocked by every suspension; strictly risk-reducing
+        orders may still be sent under HALT_NEW_ORDERS / FLATTEN; under CANCEL_AND_HALT only protective stops
+        (which keep existing positions protected) may be sent."""
         mode = self._mode()
-        if mode is Mode.CANCEL_AND_HALT or (not row.reducing and mode is not Mode.NORMAL):
+        if mode is Mode.NORMAL:
+            return None
+        if not row.reducing:
+            return mode
+        if mode is Mode.CANCEL_AND_HALT and row.purpose != "protective_stop":
             return mode
         return None
 
@@ -418,7 +446,7 @@ class ExecutionService:
         req = OrderRequest(client_order_id=coid, symbol=row.symbol, side=row.side, type=OrderType(row.type),
                            quantity=row.quantity, limit_price=row.limit_price,
                            stop_price=row.stop_price if row.type == OrderType.STOP_MARKET.value else None,
-                           attached_stop_price=row.attached_stop_price)
+                           attached_stop_price=row.attached_stop_price, oco_with=row.oco_with)
         last_err = ""
         waited = 0.0
         for attempt in range(1, self.max_retries + 1):

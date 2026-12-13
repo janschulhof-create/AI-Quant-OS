@@ -167,10 +167,10 @@ def test_r2_rejected_flatten_exit_is_retried_with_a_new_decision(tmp_path):
     p["kill"].engage(Mode.FLATTEN, "owner", "test")
     p["venue"].faults.reject_sells = 1
     rep = p["engine"].step(bar_close(df, k))
-    assert rep["emergency"]["flatten"][sid]["status"] == "REJECTED"
+    assert [st for _, st, _ in rep["emergency"]["flatten"][sid]["orders"]] == ["REJECTED"]
     assert p["service"].open_order_for(sid, "BTCUSDT", "STOP_MARKET")   # re-protected in the same step
     rep = p["engine"].step(bar_close(df, k + 1))
-    assert rep["emergency"]["flatten"][sid]["status"] == "NEW"          # pre-fix: deduplicated forever
+    assert [st for _, st, _ in rep["emergency"]["flatten"][sid]["orders"]] == ["NEW"]   # pre-fix: deduplicated forever
     p["engine"].step(bar_close(df, k + 2))
     p["engine"].step(bar_close(df, k + 3))
     assert p["tracker"].book()["positions"] == {}

@@ -32,7 +32,7 @@ from typing import Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
-from sqlalchemy import JSON, DateTime, Float, Integer, String, Text, event, func, select
+from sqlalchemy import JSON, DateTime, Float, Index, Integer, String, Text, event, func, select
 from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
 
 from ..execution.locks import NamedLockRow, lock
@@ -125,6 +125,7 @@ class AutonomyConfig(BaseModel):
 # ---- persistent records ---------------------------------------------------------------------------------------------
 class AutonomyEventRow(Base):
     __tablename__ = "autonomy_authorizations"
+    __table_args__ = (Index("uq_autonomy_authorizations_prev_hash", "prev_hash", unique=True),)   # no forks
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     event: Mapped[str] = mapped_column(String(16))              # authorize | revoke
@@ -134,7 +135,7 @@ class AutonomyEventRow(Base):
     binding_hash: Mapped[str] = mapped_column(String(64))       # mandate + risk-limits content
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     reason: Mapped[str] = mapped_column(Text, default="")
-    prev_hash: Mapped[str] = mapped_column(String(64), unique=True)   # no forks
+    prev_hash: Mapped[str] = mapped_column(String(64))
     record_hash: Mapped[str] = mapped_column(String(64), unique=True)
 
 

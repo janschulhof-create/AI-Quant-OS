@@ -16,6 +16,12 @@ Matching is driven by CLOSED real market bars (`process_bar`) and is strictly CA
   quantity to a child protective STOP_MARKET (client id derived from the parent), accepted at the fill time and
   checked against the rest of that same bar (pessimistic). A position is protected from the moment it exists, also
   across catch-up bars and process crashes.
+- OCO EXITS (integration review of PR #8): a sell exit may be linked to an open protective stop (`oco_with`). The
+  exit takes no lock of its own: it shares the units locked by the stop. The stop keeps protecting the position
+  until the exit is CONFIRMED FILLED: each exit fill (at the bar open, pass 1) reduces the stop by exactly the filled
+  quantity; each stop fill (pass 2) reduces the linked exits so their open quantity never exceeds the stop's. Whichever
+  fills first consumes the units; together they can never sell more than the protected quantity. A rejected,
+  cancelled or unfilled exit leaves the stop untouched. Cancelling a stop cancels its linked exits.
 This differs on purpose from the research backtester's idealised assumption (fill at the open right after the
 signal bar); see docs/PAPER_TRADING_GUIDE.md. Every result of this module is SIMULATED.
 """
@@ -70,6 +76,7 @@ class VenueOrderRow(Base):
     locked_asset: Mapped[str] = mapped_column(String(10))
     locked_amount: Mapped[float] = mapped_column(Float, default=0.0)
     triggered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)   # stops
+    oco_with: Mapped[str | None] = mapped_column(String(36), nullable=True)    # exit linked to this stop
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))   # acceptance time
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
@@ -173,7 +180,7 @@ class PaperVenue:
                           side=r.side, type=OrderType(r.type), quantity=r.quantity, limit_price=r.limit_price,
                           stop_price=r.stop_price, status=VenueStatus(r.status), filled_qty=r.filled_qty,
                           cum_quote=r.cum_quote, created_at=_aware(r.created_at), updated_at=_aware(r.updated_at),
-                          parent_client_order_id=r.parent_client_order_id)
+                          parent_client_order_id=r.parent_client_order_id, oco_with=r.oco_with)
 
     @staticmethod
     def _fill(r: VenueFillRow) -> VenueFill:
@@ -238,7 +245,18 @@ class PaperVenue:
                 raise OrderRejected("attached stop must be below the reference price")
             if req.quantity * ref < rules.min_notional:
                 raise OrderRejected(f"NOTIONAL: {req.quantity * ref:.2f} below {rules.min_notional}")
-            if req.side == "buy":
+            if req.oco_with is not None:
+                stop = self._order_row(s, req.oco_with)
+                if req.side != "sell" or req.type is OrderType.STOP_MARKET:
+                    raise OrderRejected("OCO link is only supported for sell exits")
+                if stop is None or stop.status not in OPEN or stop.type != OrderType.STOP_MARKET.value or \
+                        stop.symbol != req.symbol:
+                    raise OrderRejected("OCO link needs an open protective stop of the same symbol")
+                linked = sum(o.quantity - o.filled_qty for o in self._oco_exits(s, stop.client_order_id))
+                if req.quantity > stop.quantity - stop.filled_qty - linked + 1e-12:
+                    raise OrderRejected("OCO exit exceeds the open quantity of its protective stop")
+                asset, amount = rules.base_asset, 0.0      # shares the stop's lock: no units are locked twice
+            elif req.side == "buy":
                 asset, amount = rules.quote_asset, req.quantity * ref * (1 + self.buy_lock_buffer + self.fee_rate)
             else:
                 asset, amount = rules.base_asset, req.quantity
@@ -250,7 +268,8 @@ class PaperVenue:
             row = VenueOrderRow(account=self.account, client_order_id=req.client_order_id, symbol=req.symbol,
                                 side=req.side, type=req.type.value, quantity=req.quantity,
                                 limit_price=req.limit_price, stop_price=req.stop_price,
-                                attached_stop_price=req.attached_stop_price, status=VenueStatus.NEW.value,
+                                attached_stop_price=req.attached_stop_price, oco_with=req.oco_with,
+                                status=VenueStatus.NEW.value,
                                 filled_qty=0.0, cum_quote=0.0, locked_asset=asset, locked_amount=amount,
                                 created_at=now, updated_at=now)
             s.add(row)
@@ -272,6 +291,9 @@ class PaperVenue:
             if row is None:
                 raise OrderNotFound(client_order_id)
             if VenueStatus(row.status) not in TERMINAL:
+                if row.type == OrderType.STOP_MARKET.value:   # its OCO exits lose their units: cancel them first
+                    for x in self._oco_exits(s, row.client_order_id):
+                        x.status, x.updated_at = VenueStatus.CANCELED.value, now
                 self._release(s, row)
                 row.status, row.updated_at = VenueStatus.CANCELED.value, now
             return self._model(row)
@@ -311,6 +333,10 @@ class PaperVenue:
             if row.side != "sell" or new_qty > row.quantity + 1e-12 or new_qty < row.filled_qty - 1e-12:
                 raise OrderRejected("amend may only reduce the open quantity of a sell order")
             rules = self._rules[row.symbol]
+            if row.type == OrderType.STOP_MARKET.value:
+                linked = sum(o.quantity - o.filled_qty for o in self._oco_exits(s, row.client_order_id))
+                if new_qty - row.filled_qty < linked - 1e-12:
+                    raise OrderRejected("amend would leave linked OCO exits without protected units")
             if new_qty > row.filled_qty + 1e-12 and abs(rules.floor_qty(new_qty) - new_qty) > 1e-12:
                 raise OrderRejected(f"LOT_SIZE: amended qty {new_qty} not a multiple of {rules.step_size}")
             release = row.quantity - new_qty
@@ -371,6 +397,18 @@ class PaperVenue:
         return {"balances": bals, "open_orders": open_, "last_fill_seq": seq, "last_venue_order_id": oid}
 
     # ---- matching --------------------------------------------------------------------------------------------
+    def _oco_exits(self, s: Session, stop_cid: str) -> list[VenueOrderRow]:
+        return list(s.scalars(select(VenueOrderRow).where(
+            VenueOrderRow.account == self.account, VenueOrderRow.oco_with == stop_cid,
+            VenueOrderRow.status.in_(OPEN)).order_by(VenueOrderRow.venue_order_id)))
+
+    def _close_if_done(self, s: Session, o: VenueOrderRow, rules: SymbolRules, ts: datetime) -> None:
+        if o.quantity - o.filled_qty < rules.min_qty and o.status in OPEN:
+            o.status = VenueStatus.FILLED.value if o.filled_qty > 0 else VenueStatus.CANCELED.value
+            o.updated_at = ts
+            if o.locked_amount:
+                self._release(s, o)
+
     def _release(self, s: Session, row: VenueOrderRow) -> None:
         bal = self._bal(s, row.locked_asset)
         bal.locked -= row.locked_amount
@@ -438,7 +476,14 @@ class PaperVenue:
         px = self._fill_price(o, bar)
         if px is None:
             return
-        qty = rules.floor_qty(min(o.quantity - o.filled_qty, budget["qty"]))
+        stop = self._order_row(s, o.oco_with) if o.oco_with else None
+        avail = o.quantity - o.filled_qty
+        if o.oco_with:
+            if stop is None or stop.status not in OPEN:
+                o.status, o.updated_at = VenueStatus.CANCELED.value, ts      # its units are gone
+                return
+            avail = min(avail, stop.quantity - stop.filled_qty)
+        qty = rules.floor_qty(min(avail, budget["qty"]))
         if qty < rules.min_qty:
             return
         if o.side == "buy":
@@ -460,7 +505,12 @@ class PaperVenue:
         else:
             b_bal = self._bal(s, rules.base_asset)
             b_bal.locked -= qty
-            o.locked_amount -= qty
+            if stop is not None:          # OCO: the units come out of the stop's lock; the stop shrinks by exactly qty
+                stop.locked_amount -= qty
+                stop.quantity -= qty
+                stop.updated_at = ts
+            else:
+                o.locked_amount -= qty
             self._bal(s, rules.quote_asset).free += qty * px * (1 - self.fee_rate)
         if ts < _aware(o.created_at):
             raise AssertionError("causality violated: fill before acceptance")
@@ -479,6 +529,17 @@ class PaperVenue:
         else:
             o.status = VenueStatus.PARTIALLY_FILLED.value
         s.flush()
+        if stop is not None:
+            self._close_if_done(s, stop, rules, ts)
+        if o.type == OrderType.STOP_MARKET.value:       # units sold by the stop are no longer there for its exits
+            room = max(o.quantity - o.filled_qty, 0.0) if o.status in OPEN else 0.0
+            for x in self._oco_exits(s, o.client_order_id):
+                open_x = x.quantity - x.filled_qty
+                if open_x > room + 1e-12:
+                    x.quantity = x.filled_qty + rules.floor_qty(room)
+                    x.updated_at = ts
+                    self._close_if_done(s, x, rules, ts)
+                room -= max(x.quantity - x.filled_qty, 0.0)
         if o.side == "buy" and o.attached_stop_price is not None:
             self._attach_stop(s, o, qty, ts)
 

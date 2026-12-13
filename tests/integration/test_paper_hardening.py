@@ -53,8 +53,9 @@ def test_every_held_unit_is_protected_after_each_step(held):
     for j in range(i, i + 60):
         p["engine"].step(bar_close(df, j))
         h = _held(p, sid)
+        # OCO exits share the stop's units, so the stop must still cover them (integration review: no hand-over gap)
         selling = sum(o.quantity - o.filled_qty for o in p["service"].open_order_for(sid, "BTCUSDT")
-                      if o.side == "sell" and o.type != "STOP_MARKET")
+                      if o.side == "sell" and o.type != "STOP_MARKET" and not o.oco_with)
         assert _covered(p, sid) == pytest.approx(max(h - selling, 0.0), abs=2e-5)
 
 
@@ -139,15 +140,15 @@ def test_flatten_acts_without_a_new_bar(held):
     p["kill"].engage(Mode.FLATTEN, "risk_guardian", "test")
     rep = p["engine"].step(now)
     fl = rep["emergency"]["flatten"][sid]
-    assert fl["status"] == "NEW"
-    assert _covered(p, sid) == 0.0                             # stop reduced in place to free the units
+    assert [st for _, st, _ in fl["orders"]] == ["NEW"]
+    assert _covered(p, sid) == pytest.approx(_held(p, sid))    # OCO: the stop stays until the exit has filled
     assert rep["decisions"] == {} and "FLATTEN" in rep["no_trade"][sid]
     p["engine"].step(bar_close(df, i))
     p["engine"].step(bar_close(df, i + 1))
     assert p["tracker"].book()["positions"] == {}
 
 
-def test_cancel_and_halt_cancels_unsent_orders_and_stops_without_a_new_bar(held):
+def test_cancel_and_halt_cancels_unsent_orders_and_keeps_stops_without_a_new_bar(held):
     from aiq.execution.service import ExecOrderRow
     p, df, sid, i = held
     now = bar_close(df, i - 1, eps_s=600)
@@ -159,10 +160,11 @@ def test_cancel_and_halt_cancels_unsent_orders_and_stops_without_a_new_bar(held)
                            created_at=now, updated_at=now))
     p["kill"].engage(Mode.CANCEL_AND_HALT, "owner", "test")
     rep = p["engine"].step(now)
-    assert rep["emergency"]["canceled"] >= 2
+    assert rep["emergency"]["canceled_buys"] >= 1
     assert p["service"].order("aiq-unsent-000000000000000000000000").status == "NOT_SENT"
-    assert p["venue"].open_orders() == []
-    assert any(e["kind"] == "positions_unprotected" for e in p["service"].events())
+    assert [o.type for o in p["venue"].open_orders()] == ["STOP_MARKET"]   # owner policy: protection preserved
+    assert _covered(p, sid) == pytest.approx(_held(p, sid))
+    assert not any(e["kind"] == "positions_unprotected" for e in p["service"].events())
 
 
 def test_halt_new_orders_cancels_working_buys(held):

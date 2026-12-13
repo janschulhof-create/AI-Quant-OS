@@ -55,7 +55,9 @@ Same assumptions as research (`config/research.yaml` costs): 10 bps fee, 2 bps h
   runs the risk engine, then records the order. Two workers can never spend the same headroom.
 - **Risk-increasing vs risk-reducing.** Buys go through `RiskEngine.evaluate` (limits v1, unchanged). Sells of held
   quantity (exits, protective stops, flatten) go through `RiskEngine.evaluate_reducing`: they are not blocked by stale
-  data, breakers, HALT_NEW_ORDERS or FLATTEN, only by CANCEL_AND_HALT, and can never exceed the free holding.
+  data, breakers, HALT_NEW_ORDERS or FLATTEN; under CANCEL_AND_HALT only protective stops pass. They must have a
+  positive quantity, an existing position, and can never exceed the free holding (no increase, no reversal).
+  Owner policy 2026-12-13.
 - **Aggregate planned risk.** Planned loss of all positions to their stops (unprotected quantity at full value) plus
   all working buys plus the new order may not exceed the daily loss limit (derived from limits v1, no new value).
 - **Decision identity vs authorisation.** A decision has a deterministic `decision_key` (strategy, config hash,
@@ -83,13 +85,21 @@ Every step, `ensure_protection` checks that each held unit not already being sol
 1. shortfall → top-up stop (also under HALT_NEW_ORDERS and with stale data, because stops are risk-reducing);
 2. stop cannot be placed → incident `protection_failed` → market exit of the unprotected quantity;
 3. exit cannot be sent either → incident `unprotected_position` → kill switch HALT_NEW_ORDERS; retried every step.
-Before a strategy sell, the stop is amended DOWN in place (no unprotected gap); if the amend fails the sell is
-deferred and the position stays protected. A rejected or unsent exit is re-protected in the same step.
-Under CANCEL_AND_HALT every order including stops is cancelled (owner policy); the engine logs `positions_unprotected`.
+**Exit hand-over (OCO).** A strategy sell or FLATTEN exit is placed as an OCO exit linked to the protective stop
+(`oco_with`). It locks no extra units: it shares the stop's units, the stop keeps its full size until the exit
+actually FILLS, and each exit fill shrinks the stop by exactly the filled quantity. If the stop fills first, the
+linked exits are trimmed to what is still held. The venue rejects an OCO exit larger than the stop's unclaimed
+quantity; cancelling the stop cancels its linked exits; the stop cannot be amended below its linked exits. The
+position is therefore protected until the replacement exit is confirmed filled (simultaneous trigger, partial fill,
+rejection, crash and restart are covered by `tests/integration/test_oco_protection.py`). Units not covered by a
+stop get a plain market exit. A protective stop is not a guaranteed maximum loss: gaps fill beyond the stop.
 
-**Emergency actions** run at the start of every step and need no new bar or signal: HALT_NEW_ORDERS and FLATTEN
-cancel every working buy; FLATTEN also amends stops down and sends a market exit for every position;
-CANCEL_AND_HALT cancels everything, including recorded-but-unsent orders (marked NOT_SENT).
+**Emergency actions** (owner policy 2026-12-13) run every step and need no new bar or signal. Every suspension
+(HALT_NEW_ORDERS, CANCEL_AND_HALT, FLATTEN) cancels risk-increasing working buys, including recorded-but-unsent
+ones (marked NOT_SENT), and KEEPS protective stops; protection is topped up under every mode. FLATTEN also sends OCO
+exits for every position. Removing protective stops (exceptional cancel-all) needs an owner-signed
+`kill_switch.cancel_all_protective` token (`PaperEngine.cancel_all_including_protective`) and logs a
+`protective_orders_cancelled` incident stating that the positions are then unprotected.
 
 ## 6. Forward-only rule and data hygiene
 - `forward_start` is the first bar that opens after enrolment. No earlier bar is matched, evaluated or reported.
@@ -124,11 +134,12 @@ uv run aiq paper step             # one engine step now (the orchestrator does t
 uv run aiq paper status           # cash, positions, enrolments, open orders, recent incidents
 uv run aiq paper reconcile        # sync + reconciliation report
 uv run aiq paper audit            # Performance Auditor report (may suspend)
-uv run aiq kill-switch show | engage --mode FLATTEN --reason "..." | release --i-am-the-owner --reason "..."
+uv run aiq kill-switch show | engage --mode FLATTEN --reason "..." | release --token-file owner_token.json --reason "..."
 uv run python scripts/paper_parity_replay.py BTCUSDT 1d   # engineering check on development-split data
 ```
-Kill switch modes act on the paper venue: HALT_NEW_ORDERS (no new orders), CANCEL_AND_HALT (cancel everything incl.
-stops), FLATTEN (cancel buys, sell positions).
+Kill switch modes act on the paper venue: HALT_NEW_ORDERS (no new risk-increasing orders), CANCEL_AND_HALT (also
+cancel pending risk-increasing orders; protective stops stay), FLATTEN (cancel buys, OCO exits for every position).
+Schema upgrades and backups: `aiq db current|backup|upgrade`, docs/BACKUP_AND_RECOVERY.md.
 
 ## 9. What is not here
 - No real exchange adapter (CCXT/testnet) and no credentials. Adding one is an owner decision.

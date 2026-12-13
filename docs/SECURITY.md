@@ -9,6 +9,25 @@
 - Docker Compose binds PostgreSQL to 127.0.0.1 and refuses to start without a password.
 - Repository secret scan test (`tests/security/test_repo_hygiene.py`).
 
+## Owner authorisation boundary (2026-12-13)
+- Owner-only actions require an Ed25519-signed, scoped, expiring, single-use token (`src/aiq/security/owner_auth.py`):
+  autonomy.authorize, live.authorize (scope binds the mandate hash), lifecycle.owner_transition (LIVE_CANDIDATE,
+  LIVE_APPROVED, ACTIVE), kill_switch.release, kill_switch.cancel_all_protective, ml.activate_production.
+- Only public keys are stored (`config/owner_keys.yaml`, empty = fail closed). `aiq owner keygen` refuses to write
+  the private key inside the repository or data directory. Signing happens on the owner's machine.
+- Labels are not proof: `Actor.OWNER` without a valid token is rejected; `--i-am-the-owner` was removed. Agents and
+  generated code have no key access; the strategy sandbox rejects imports of the signing modules.
+- Nonces are recorded in the append-only `owner_authorization_nonces` table (replay fails).
+
+## Database integrity
+- Versioned, additive Alembic migrations; legacy databases verified then stamped (docs/BACKUP_AND_RECOVERY.md).
+- Append-only triggers on ledgers and journals (experiments, lifecycle, holdout, autonomy, owner nonces, forward
+  evidence, ML registry); hash chains are recomputed from content and `prev_hash` is unique (no forks).
+- Least-privilege runtime role `aiq_runtime` (`infrastructure/postgres/roles.sql`): no UPDATE/DELETE/TRUNCATE on
+  append-only tables, no schema ownership.
+- ML artifacts are treated as executable (joblib/pickle): only artifacts whose digest matches the DB-held registry
+  record, inside the controlled model root and without symlinks, are loaded.
+
 ## Planned
 - Phase 2: tool gateway with per-agent allow-lists. External content is passed to LLMs as quoted data with
   instruction-stripping, structured-output validation, and injection test corpus. Generated strategy code runs in a

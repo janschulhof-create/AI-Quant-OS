@@ -142,6 +142,10 @@ def _immutable_log(*_):
     raise PermissionError("lifecycle log is append-only")
 
 
+# Guard DDL (CREATE OR REPLACE FUNCTION / triggers) from concurrently starting services collides in the catalog
+# ("tuple concurrently updated"): every transaction that installs guards takes this advisory lock first.
+GUARD_DDL_LOCK = "SELECT pg_advisory_xact_lock(727101)"
+
 POSTGRES_GUARDS = [
     """CREATE OR REPLACE FUNCTION aiq_append_only() RETURNS trigger AS $$
        BEGIN RAISE EXCEPTION 'append-only table %%', TG_TABLE_NAME; END; $$ LANGUAGE plpgsql""",
@@ -162,6 +166,7 @@ def install_append_only(engine, tables: list[str]) -> None:
     if engine.dialect.name != "postgresql":
         return
     with engine.begin() as con:
+        con.exec_driver_sql(GUARD_DDL_LOCK)
         con.exec_driver_sql(POSTGRES_GUARDS[0])
         for t in tables:
             con.exec_driver_sql(f"""DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='{t}_append_only')
@@ -169,13 +174,22 @@ def install_append_only(engine, tables: list[str]) -> None:
                 FOR EACH ROW EXECUTE FUNCTION aiq_append_only(); END IF; END $$""")
 
 
-def make_session_factory(url: str) -> sessionmaker[Session]:
-    engine = create_engine(url, future=True)
-    Base.metadata.create_all(engine)
+def make_session_factory(url: str, **engine_kw) -> sessionmaker[Session]:
+    """PostgreSQL: the schema is versioned (Alembic, aiq/dbmigrate.py): the database is brought to the current
+    revision with ADDITIVE migrations (legacy databases are verified, then stamped; nothing is recreated) or, with
+    AIQ_DB_AUTO_MIGRATE=0, the call fails closed until `aiq db upgrade` was run. SQLite (tests, single-user dev):
+    `create_all`."""
+    import os
+    engine = create_engine(url, future=True, **engine_kw)
     if engine.dialect.name == "postgresql":
+        from ..dbmigrate import ensure_current
+        ensure_current(engine, auto_upgrade=os.environ.get("AIQ_DB_AUTO_MIGRATE", "1") != "0")
         with engine.begin() as con:
+            con.exec_driver_sql(GUARD_DDL_LOCK)
             for stmt in POSTGRES_GUARDS:
                 con.exec_driver_sql(stmt)
+    else:
+        Base.metadata.create_all(engine)
     return sessionmaker(engine, expire_on_commit=False)
 
 

@@ -39,11 +39,16 @@ class PersistentKillSwitch(KillSwitch):
         self.verifier = verifier          # security.owner_auth.OwnerVerifier; release needs a signed owner token
         self.refresh()
 
-    def refresh(self) -> Mode:
-        """Re-read the durable mode (another process, e.g. the CLI, may have engaged the switch)."""
-        with self.sf() as s:
-            last = s.scalar(select(KillSwitchEventRow).where(KillSwitchEventRow.scope == self.scope)
-                            .order_by(KillSwitchEventRow.id.desc()))
+    def refresh(self, session: Session | None = None) -> Mode:
+        """Re-read the durable mode (another process, e.g. the CLI, may have engaged the switch). Pass `session` to
+        read inside the caller's transaction (no second pooled connection while a lock is held)."""
+        q = select(KillSwitchEventRow).where(KillSwitchEventRow.scope == self.scope).order_by(
+            KillSwitchEventRow.id.desc()).limit(1)
+        if session is not None:
+            last = session.scalar(q)
+        else:
+            with self.sf() as s:
+                last = s.scalar(q)
         self.mode = Mode(last.mode) if last else Mode.NORMAL
         return self.mode
 

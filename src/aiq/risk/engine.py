@@ -156,10 +156,12 @@ class RiskEngine:
         return self._decide(r, now, o)
 
     def evaluate_reducing(self, o: OrderIntent, p: PortfolioState, now: datetime | None = None,
-                          reserved_sells: float = 0.0) -> RiskDecision:
-        """Risk-REDUCING orders (long-only: a sell of at most the free holding). They cannot add exposure, so they
-        are not blocked by stale data, daily-loss or drawdown breakers or HALT_NEW_ORDERS/FLATTEN: protective stops
-        and exits must stay possible exactly when risk is elevated. CANCEL_AND_HALT still blocks every order."""
+                          reserved_sells: float = 0.0, protective: bool = False) -> RiskDecision:
+        """Strictly risk-REDUCING orders (long-only spot: a sell of at most the free holding). They cannot add
+        exposure, reverse the position or sell more than is held, so they are not blocked by stale data, daily-loss
+        or drawdown breakers, HALT_NEW_ORDERS or FLATTEN: protective stops and exits must stay possible exactly when
+        risk is elevated. Under CANCEL_AND_HALT only protective stops are allowed (owner policy 2026-12-13: keep
+        existing positions protected)."""
         now = now or datetime.now(UTC)
         r: list[str] = []
         if o.environment == "live" and not self.live_enabled:
@@ -168,9 +170,13 @@ class RiskEngine:
             r.append("duplicate client_order_id")
         if o.side != "sell":
             r.append("only sells can be risk-reducing (long-only spot)")
-        if self.kill.mode is Mode.CANCEL_AND_HALT:
-            r.append("kill switch engaged: CANCEL_AND_HALT (no orders of any kind)")
+        if not (o.quantity > 0) or o.quantity != o.quantity:
+            r.append("quantity must be a positive number")
+        if self.kill.mode is Mode.CANCEL_AND_HALT and not protective:
+            r.append("kill switch engaged: CANCEL_AND_HALT (only protective stops may be placed)")
         held = p.positions.get(o.symbol, 0.0)
+        if held <= 0:
+            r.append("no position to reduce")
         if o.quantity > held - reserved_sells + 1e-9:
             r.append(f"sell {o.quantity} exceeds free holding {held - reserved_sells} (would open a short)")
         return self._decide(r, now, o)

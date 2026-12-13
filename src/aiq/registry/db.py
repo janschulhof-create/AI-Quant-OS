@@ -5,8 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from sqlalchemy import (
@@ -37,7 +38,10 @@ def utcnow() -> datetime:
 
 
 def _clean(obj: Any) -> Any:
-    """Make metrics JSON-safe and canonical (NaN/inf -> None)."""
+    """Make metrics JSON-safe and canonical (NaN/inf -> None; date/datetime -> str(), identical to `canonical`'s
+    default=str so ledger hashes are unchanged)."""
+    if isinstance(obj, (date, datetime)):
+        return str(obj)
     if isinstance(obj, float):
         return None if math.isnan(obj) or math.isinf(obj) else obj
     if isinstance(obj, dict):
@@ -139,13 +143,26 @@ def _immutable_log(*_):
     raise PermissionError("lifecycle log is append-only")
 
 
+# Guard DDL (CREATE OR REPLACE FUNCTION / triggers) from concurrently starting services collides in the catalog
+# ("tuple concurrently updated"): every transaction that installs guards takes this advisory lock first.
+GUARD_DDL_LOCK = "SELECT pg_advisory_xact_lock(727101)"
+
+_TRIGGER_SQL = ("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='@T@_append_only') THEN "
+                "CREATE TRIGGER @T@_append_only BEFORE UPDATE OR DELETE ON @T@ "
+                "FOR EACH ROW EXECUTE FUNCTION aiq_append_only(); END IF; END $$")
+
+
+def _trigger_sql(table: str) -> str:
+    """Append-only trigger DDL for a code-defined table name (validated identifier, never user input)."""
+    if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", table):
+        raise ValueError(f"invalid table identifier {table!r}")
+    return _TRIGGER_SQL.replace("@T@", table)
+
+
 POSTGRES_GUARDS = [
     """CREATE OR REPLACE FUNCTION aiq_append_only() RETURNS trigger AS $$
        BEGIN RAISE EXCEPTION 'append-only table %%', TG_TABLE_NAME; END; $$ LANGUAGE plpgsql""",
-    *[f"""DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='{t}_append_only') THEN
-          CREATE TRIGGER {t}_append_only BEFORE UPDATE OR DELETE ON {t}
-          FOR EACH ROW EXECUTE FUNCTION aiq_append_only(); END IF; END $$"""
-      for t in ("experiments", "lifecycle_transitions", "holdout_access_ledger")],
+    *[_trigger_sql(t) for t in ("experiments", "lifecycle_transitions", "holdout_access_ledger")],
     # Schema upgrade for databases created before prev_hash became unique. A ledger that already forked keeps
     # failing `verify-ledger` (correctly) and gets a warning instead of the index.
     """DO $$ BEGIN CREATE UNIQUE INDEX IF NOT EXISTS experiments_prev_hash_key ON experiments (prev_hash);
@@ -153,14 +170,38 @@ POSTGRES_GUARDS = [
 ]
 
 
-def make_session_factory(url: str) -> sessionmaker[Session]:
-    engine = create_engine(url, future=True)
-    Base.metadata.create_all(engine)
+def install_append_only(engine, tables: list[str]) -> None:
+    """PostgreSQL: forbid UPDATE / DELETE on `tables` with a trigger (in addition to the ORM guards). Idempotent.
+    A no-op on SQLite (tests), where the ORM listeners are the guard."""
+    if engine.dialect.name != "postgresql":
+        return
+    with engine.begin() as con:
+        con.exec_driver_sql(GUARD_DDL_LOCK)
+        con.exec_driver_sql(POSTGRES_GUARDS[0])
+        for t in tables:
+            con.exec_driver_sql(_trigger_sql(t))
+
+
+def make_session_factory(url: str, **engine_kw) -> sessionmaker[Session]:
+    """PostgreSQL: the schema is versioned (Alembic, aiq/dbmigrate.py): the database is brought to the current
+    revision with ADDITIVE migrations (legacy databases are verified, then stamped; nothing is recreated) or, with
+    AIQ_DB_AUTO_MIGRATE=0, the call fails closed until `aiq db upgrade` was run. SQLite (tests, single-user dev):
+    `create_all`."""
+    import os
+    engine = create_engine(url, future=True, **engine_kw)
     if engine.dialect.name == "postgresql":
+        from ..dbmigrate import ensure_current
+        ensure_current(engine, auto_upgrade=os.environ.get("AIQ_DB_AUTO_MIGRATE", "1") != "0")
         with engine.begin() as con:
+            con.exec_driver_sql(GUARD_DDL_LOCK)
             for stmt in POSTGRES_GUARDS:
                 con.exec_driver_sql(stmt)
+    else:
+        Base.metadata.create_all(engine)
     return sessionmaker(engine, expire_on_commit=False)
+
+
+OWNER_SIGNED_TARGETS = frozenset({State.LIVE_CANDIDATE, State.LIVE_APPROVED, State.ACTIVE})
 
 
 class DuplicateHypothesis(ValueError):
@@ -173,8 +214,9 @@ def hypothesis_fingerprint(family: str, rule_description: str) -> str:
 
 
 class Registry:
-    def __init__(self, sf: sessionmaker[Session]):
+    def __init__(self, sf: sessionmaker[Session], verifier: Any = None):
         self.sf = sf
+        self.verifier = verifier          # security.owner_auth.OwnerVerifier; None -> no owner-signed operations
 
     # ---- strategies -------------------------------------------------------------------------
     def register_strategy(self, strategy_id: str, family: str, rule_description: str, source: str,
@@ -215,13 +257,21 @@ class Registry:
             return row.id
 
     def transition(self, strategy_id: str, target: State, actor: Actor, reason: str,
-                   evidence: dict | None = None, version_id: int | None = None) -> None:
+                   evidence: dict | None = None, version_id: int | None = None,
+                   owner_token: str | None = None) -> None:
         with self.sf.begin() as s:
             row = s.get(StrategyRow, strategy_id, with_for_update=True)
             if row is None:
                 raise KeyError(strategy_id)
             current = State(row.state)
             check_transition(current, target, actor)
+            if actor is Actor.OWNER and target in OWNER_SIGNED_TARGETS:
+                # Actor.OWNER is a claim, not proof: require an owner-signed token for this exact transition.
+                if self.verifier is None or owner_token is None:
+                    raise TransitionError(f"owner transition to {target} requires a signed owner authorisation")
+                self.verifier.verify(owner_token, "lifecycle.owner_transition",
+                                     {"strategy_id": strategy_id, "version_id": version_id, "target": target.value},
+                                     session=s)
             if target in (State.LIVE_APPROVED, State.ACTIVE):
                 auth = s.scalar(select(LiveAuthorizationRow).where(
                     LiveAuthorizationRow.strategy_id == strategy_id,
@@ -262,10 +312,14 @@ class Registry:
                     raise
         raise RuntimeError("unreachable")
 
-    def verify_ledger(self) -> tuple[bool, int]:
+    def verify_ledger(self, session: Session | None = None) -> tuple[bool, int]:
+        """Recompute the chain. Pass `session` to read inside the caller's transaction (no second connection)."""
         prev = GENESIS
-        with self.sf() as s:
-            rows = list(s.scalars(select(ExperimentRow).order_by(ExperimentRow.seq)))
+        if session is not None:
+            rows = list(session.scalars(select(ExperimentRow).order_by(ExperimentRow.seq)))
+        else:
+            with self.sf() as s:
+                rows = list(s.scalars(select(ExperimentRow).order_by(ExperimentRow.seq)))
         for r in rows:
             h = hashlib.sha256("|".join([prev, r.strategy_id, r.config_hash, r.dataset_id, r.split, r.kind,
                                          r.payload, r.ts]).encode()).hexdigest()
@@ -293,10 +347,14 @@ class Registry:
         with self.sf() as s:
             return len(list(s.scalars(select(HoldoutAccessRow).where(HoldoutAccessRow.dataset_key == dataset_key))))
 
-    def authorize_live(self, strategy_id: str, version_id: int, mandate: dict, authorized_by: str,
-                       actor: Actor) -> None:
-        if actor is not Actor.OWNER:
-            raise TransitionError("only the owner can authorize live trading")
+    def authorize_live(self, strategy_id: str, version_id: int, mandate: dict, owner_token: str) -> None:
+        """Owner-only, proven by an Ed25519-signed token scoped to this strategy version and mandate hash."""
+        if self.verifier is None:
+            raise TransitionError("live authorisation requires an owner verifier (config/owner_keys.yaml)")
+        mandate_hash = hashlib.sha256(canonical(mandate).encode()).hexdigest()
         with self.sf.begin() as s:
+            auth = self.verifier.verify(owner_token, "live.authorize",
+                                        {"strategy_id": strategy_id, "version_id": version_id,
+                                         "mandate_hash": mandate_hash}, session=s)
             s.add(LiveAuthorizationRow(strategy_id=strategy_id, version_id=version_id, mandate=mandate,
-                                       authorized_by=authorized_by))
+                                       authorized_by=f"owner-key:{auth.key_id}"))

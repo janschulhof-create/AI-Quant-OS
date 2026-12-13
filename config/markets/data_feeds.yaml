@@ -1,0 +1,14 @@
+# Market-data providers for paper decisions (public data only; no exchange account or credentials).
+# Evaluation and rationale: docs/MARKET_DATA_PROVIDERS.md.
+version: 1
+providers:                      # tried in order; a failing provider is skipped for `cooldown_seconds`
+  - binance_public_rest         # data-api.binance.vision public klines: minutes of latency (needs that host allowed)
+  - binance_public_archive_daily  # checksum-verified daily archives (S3 origin): ~1 day latency, fallback
+reference: coinbase_public      # independent cross-check of the last close (BTC-USD/ETH-USD); null disables
+cooldown_seconds: 300
+request_timeout_seconds: 10
+integrity:                      # aiq.market_data.integrity.IntegrityPolicy; failing data -> NO TRADE
+  min_bars: 200
+  gap_window: 200
+  max_bar_return: 0.35          # |close/close_prev - 1| above this on one bar is treated as inconsistent data
+  max_reference_deviation: 0.02 # USDT/USD basis is normally far below 2 %

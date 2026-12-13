@@ -33,6 +33,22 @@
 To disable immediately, set `AIQ_LLM_ENABLED=false`. Research agents stop. Data refresh, backtesting, risk and
 (later) paper trading keep running.
 
+## Periodic reports (§18)
+- The orchestrator's hourly `periodic_reports` task writes, once per closed UTC period, `reports/periodic/daily/<YYYY-MM-DD>.md`,
+  `weekly/<YYYY-Www>.md` and `monthly/<YYYY-MM>.md` (plus `.json`). A missed tick or a restart only delays a report.
+- Manually: `uv run aiq report daily|weekly|monthly [--label 2026-12-11|2026-W50|2026-11] [--overwrite]`, or
+  `uv run aiq report due` for everything still missing.
+- Content: paper performance (SIMULATED venue), LLM and simulated trading costs, kill-switch changes, order rejections,
+  execution incidents, holdout accesses, lifecycle transitions (failed and successful), ledgered experiments, task
+  failures, LLM availability changes, unhealthy connectors, market-data age, and rule-based recommended actions. A
+  section whose source table does not exist yet says so; nothing is estimated.
+- Since 2026-12-13: missed periods are caught up oldest first, at most 14 daily / 8 weekly / 6 monthly back
+  (`MAX_CATCH_UP`); files are written atomically (temp + fsync + rename, JSON before the Markdown completion marker)
+  under an exclusive lock, so two writers or a crash never leave a torn or duplicate report. PERIOD metrics and
+  CURRENT HEALTH (kill switch, market-data freshness per active symbol/timeframe, connectors, LLM availability, as of
+  generation time) are separate sections. Paper returns are time-weighted from the last snapshot at or before the
+  period start, with external capital movements (`capital_flows`) excluded. Telegram / e-mail delivery: later.
+
 ## Failure handling
 | Symptom | Behaviour | Action |
 |---|---|---|
@@ -50,3 +66,20 @@ To disable immediately, set `AIQ_LLM_ENABLED=false`. Research agents stop. Data 
 `SELECT * FROM tool_audit WHERE allowed=0 ORDER BY ts DESC;`
 `SELECT n,status,started_at,finished_at,summary->>'outcomes' FROM research_cycles ORDER BY n;`
 `SELECT agent,status,runs,failures,last_outcome FROM agent_state;`
+
+## Production operations (2026-12-13)
+Deployment, firewall, backups, update/rollback and emergency shutdown on a VPS: `docs/DEPLOYMENT_GUIDE.md`.
+- **Health**: `aiq health --orchestrator` (DB reachable, schema at Alembic head, orchestrator heartbeat < 180 s);
+  dashboard `GET /healthz`. Docker restarts unhealthy services (`restart: unless-stopped`).
+- **Market data**: `aiq market-data-check [--provider binance_public_rest] [--require-fresh]` shows, per provider and
+  symbol/timeframe, availability, age, integrity issues and the reference deviation. Paper reports list the provider
+  used (`data_provider`) and `feed_unavailable` events; data failing freshness or integrity gives NO TRADE
+  (`docs/MARKET_DATA_PROVIDERS.md`).
+- **AI research billing**: an exhausted Anthropic balance sets `PAUSED_BILLING` (no retries, no model fallback);
+  after the cool-down (`auth_cooldown_seconds`, 1 h) a free probe resumes automatically once credit exists. No manual
+  restart. Spend: `aiq cost-report`; hard caps 2 USD/day, 30 USD/month; kill switch `AIQ_LLM_ENABLED=false`.
+- **Owner keys**: `aiq owner keyset` (pinned vs configured key set, pending recovery). Rotation / revocation /
+  recovery: `docs/OWNER_KEY_SECURITY_GUIDE.md` (Czech). A key-set change without a signed rotation disables every
+  owner action (fail closed).
+- **CI**: required checks `lint`, `tests`, `security`, `docker` (`.github/workflows/ci.yml`); the informational
+  `market-data` job checks the public providers. Paid API tests: `real-api.yml`, manual, environment `paid-api`.

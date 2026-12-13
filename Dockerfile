@@ -2,7 +2,9 @@
 # No credentials are baked in; everything sensitive comes from the environment at run time.
 ARG BASE_IMAGE=python:3.13-slim
 FROM ${BASE_IMAGE}
-RUN pip install --no-cache-dir uv==0.11.32
+# libgomp1: OpenMP runtime required by LightGBM / XGBoost wheels
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir uv==0.11.32
 ENV UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1 UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
 COPY pyproject.toml uv.lock README.md ./

@@ -1,0 +1,153 @@
+# Independent CI for AI Quant OS. No secrets are used: the owner's Anthropic key is NOT needed (paid API tests live
+# in real-api.yml, manual and approval-gated). Only GitHub-owned actions are used; uv is installed from PyPI with a
+# pinned version. Required checks for `main`: lint, tests, security, docker (see docs/DEPLOYMENT_GUIDE.md §CI).
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_VERSION: "0.11.32"
+  PYTHON_VERSION: "3.13"
+  AIQ_LLM_ENABLED: "false"
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: "${{ env.PYTHON_VERSION }}"}
+      - run: pip install "uv==${UV_VERSION}"
+      - name: Install from the lock file only
+        run: uv sync --frozen
+      - name: Ruff (static analysis)
+        run: uv run ruff check src tests scripts
+      - name: Bandit (security static analysis, medium+)
+        run: uvx bandit==1.8.6 -q -r src -ll
+
+  tests:
+    name: tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16.6-alpine
+        env:
+          POSTGRES_USER: aiq
+          POSTGRES_PASSWORD: aiqtest      # throwaway CI database, not a secret
+          POSTGRES_DB: aiq_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U aiq -d aiq_test" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      AIQ_TEST_DATABASE_URL: postgresql+psycopg://aiq:aiqtest@localhost:5432/aiq_test
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}   # history: thresholds/risk-limit diff test vs origin/main
+      - uses: actions/setup-python@v5
+        with: {python-version: "${{ env.PYTHON_VERSION }}"}
+      - run: pip install "uv==${UV_VERSION}"
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+      - run: uv sync --frozen
+      - name: Real market data (public Binance archives, checksum-verified)
+        uses: actions/cache@v4
+        with:
+          path: data
+          key: binance-archive-${{ hashFiles('src/aiq/market_data/**', 'config/research.yaml') }}
+      - run: uv run aiq data-build
+      - name: Database migrations on an empty PostgreSQL database
+        env: {AIQ_DATABASE_URL: postgresql+psycopg://aiq:aiqtest@localhost:5432/aiq_test}
+        run: |
+          uv run aiq db upgrade
+          uv run aiq db current
+          uv run aiq health
+      - name: Full test suite (unit, integration, PostgreSQL concurrency, crash recovery, authorisation, acceptance)
+        run: uv run pytest -ra --junitxml=pytest.xml
+      - name: Live trading is impossible under the default configuration
+        run: uv run pytest -q tests/acceptance/test_integrated_acceptance.py::test_live_execution_is_impossible tests/unit/test_data_and_config.py::test_live_mode_fails_closed
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: pytest-results, path: pytest.xml, retention-days: 14}
+
+  security:
+    name: security
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: "${{ env.PYTHON_VERSION }}"}
+      - run: pip install "uv==${UV_VERSION}"
+      - run: uv sync --frozen
+      - name: Secret scan (git-tracked files)
+        run: uv run aiq secret-scan
+      - name: Dependency vulnerability scan (locked versions)
+        run: |
+          uv export --frozen --no-hashes --no-emit-project > requirements-audit.txt
+          uvx pip-audit==2.10.1 -r requirements-audit.txt --no-deps --disable-pip --progress-spinner off
+
+  docker:
+    name: docker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Build the runtime image
+        run: docker build -t aiq:ci .
+      - name: Compose startup with health checks (throwaway credentials, AI disabled)
+        run: |
+          umask 077
+          printf 'AIQ_POSTGRES_PASSWORD=%s\nAIQ_LLM_ENABLED=false\nAIQ_IMAGE_TAG=ci\n' "$(openssl rand -hex 24)" > .env
+          mkdir -p data reports && sudo chown 10001 data reports
+          docker compose up -d --no-build --wait --wait-timeout 300 postgres dashboard orchestrator
+          docker compose ps
+          docker compose run --rm --no-deps orchestrator /app/.venv/bin/aiq db current
+          docker compose exec -T orchestrator /app/.venv/bin/aiq health --orchestrator
+          curl -fsS http://127.0.0.1:8765/healthz
+      - name: Live trading refused inside the container
+        run: |
+          docker compose run --rm --no-deps -e AIQ_LIVE_TRADING_ENABLED=true orchestrator /app/.venv/bin/aiq status && exit 1 || echo "refused as expected"
+          docker compose run --rm --no-deps orchestrator /app/.venv/bin/aiq autonomy status
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail 200
+      - name: Tear down
+        if: always()
+        run: docker compose down -v
+
+  market-data:
+    # Informational (NOT a required check): verifies the public, credential-free market-data providers from a
+    # GitHub-hosted runner, where those hosts are reachable. Result is uploaded as evidence; a provider outage or a
+    # geo-block must not block merges, but it is visible here and on the dashboard.
+    name: market-data (public providers, informational)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: "${{ env.PYTHON_VERSION }}"}
+      - run: pip install "uv==${UV_VERSION}"
+      - run: uv sync --frozen
+      - name: Primary provider (Binance public REST) freshness and integrity, Coinbase reference cross-check
+        run: uv run aiq market-data-check --provider binance_public_rest --require-fresh | tee market_data_check.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: market-data-check, path: market_data_check.json, retention-days: 30}

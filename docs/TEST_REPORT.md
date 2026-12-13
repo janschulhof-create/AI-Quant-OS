@@ -1,6 +1,91 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-13 (final integration acceptance), commit `c6c9131` on `claude/project-thread-em1245`, Python 3.13,
+  PostgreSQL 16 (`AIQ_TEST_DATABASE_URL`), real Binance archive data, pytest 9.2.0.
+- Command: `uv run pytest -ra`. Result: **396 passed, 2 skipped** (the 2 opt-in real Claude API tests), 333 s.
+  Ruff and bandit (-ll) clean; `aiq secret-scan` 0 hits; pip-audit 0 known vulnerabilities (CI job `security`).
+- GitHub Actions (run 49105526385, same commit): lint ✅, security ✅, docker ✅ (image build, Compose startup with
+  health checks), market-data ✅ (informational, real public providers); tests: see
+  `docs/evidence/FINAL_INTEGRATION_ACCEPTANCE.md` §9.
+- New: `tests/security/test_owner_key_security.py` (8: key generation 0600/encrypted, first-use pinning, silent key
+  replacement fails closed, signed rotation single use, immediate revocation, 72 h recovery, concurrent single use,
+  expiry/scope/lifetime, no private-key use in runtime code); `tests/unit/test_market_data_integrity.py` (16: each
+  integrity failure, reference deviation, failover + cool-down, REST paging without credentials, outage, reference
+  hour, config wiring); `tests/unit/test_health.py`; 2 billing-pause tests in `test_llm_gateway.py`.
+- Found by CI: tests inherited `AIQ_LLM_ENABLED=false` from the runner (13 failures) → scrubbed in `conftest.py`;
+  dashboard container crashed on the read-only filesystem → fixed.
+
+## Run before that (integration of PRs #7–#11)
+- Date: 2026-12-13 (integration of PRs #7–#11), commit `e2cfa89` on `claude/project-thread-em1245`, Python 3.13,
+  PostgreSQL 16 (`AIQ_TEST_DATABASE_URL`), real Binance archive data built locally (`aiq data-build`), pytest 9.2.0.
+- Command: `uv run pytest`. Result: **370 passed, 2 skipped** (the 2 opt-in real Claude API tests), 327 s.
+  Ruff: all checks passed. Clean install from the lock in a fresh clone (`uv sync --frozen`): 260 unit + security
+  tests passed. `aiq secret-scan`: 0 hits. pip-audit on the lock: 0 known vulnerabilities (after cryptography 51.0.1).
+- New: `test_oco_protection.py` (18), `test_migrations_and_pool.py` (10), `tests/acceptance/` (3),
+  `test_evidence_redaction.py` (2), adoption tests in `test_ai_engine.py` (9), PR #10 tests (5), billing pause (1);
+  rewritten `test_autonomy_mode.py` (35) and ML registry tests (31). Details:
+  `docs/evidence/INTEGRATED_SYSTEM_ACCEPTANCE.md`.
+
+## Run before that (integration candidate)
+- Commit `e85a151` (PRs #7–#11 merged, before corrections): 276 passed, 4 skipped (PostgreSQL on, real data not yet
+  built, 2 real-LLM opt-in).
+
+## Run before that
+- Date: 2026-12-12 (Full Autonomy Mode switch), Python 3.13, PostgreSQL 16, pytest 9.2.0
+- Command: `uv run pytest`. Result: **195 passed, 2 skipped** (opt-in real Claude API tests). Ruff: only the
+  pre-existing E501 in `agents/credentials.py`.
+- New: `tests/unit/test_autonomy_mode.py` (6 tests: repository default disabled, owner-only authorisation,
+  never-autonomous actions, gated promotion and staged capital, fail closed on mandate/limit edits, expiry,
+  revocation and kill switch, append-only log).
+
+## Run before that
+- Date: 2026-12-12 (§9 ML baselines), Python 3.13, PostgreSQL 16 (`AIQ_TEST_DATABASE_URL`), pytest 9.2.0
+- Command: `uv run pytest`. Result: **208 passed, 2 skipped** (the 2 opt-in real Claude API tests). `ruff check src
+  tests scripts`: the 1 pre-existing E501 in `agents/credentials.py`, nothing new. `aiq secret-scan`: 0 hits.
+- New: `tests/unit/test_ml_baselines.py` (17 tests, SYNTHETIC data, software behaviour only: causal features, label
+  alignment, purging/embargo, train-only scaling, deterministic training of all 4 families, search budget, look-ahead
+  check of the ML strategy, causal HMM filter, calibration, drift, registry versioning/promotion gate/rollback/tamper
+  detection, scheduled drift check with automatic rollback); `tests/integration/test_ml_study.py` (REAL data,
+  BTCUSDT 1d: ledger, reproducible versions, no auto-activation, look-ahead check); `machine_learning` added to
+  `test_deterministic_core_never_imports_llm_code`.
+- Fix found by the full run: hmmlearn's k-means initialisation made HMM parameters differ between runs under load;
+  replaced by a deterministic quantile initialisation (`hmm.py`).
+- Real run: `aiq ml study` on BTC/ETH 4h + 1d (`docs/ML_BASELINE_REPORT.md`).
+
+## Run before that
+- Date: 2026-12-12 22:00 UTC (real Claude API acceptance run), Python 3.13, PostgreSQL 16 (local), pytest 9.2.0
+- Command: `AIQ_TEST_DATABASE_URL=postgresql+psycopg://aiq:***@localhost:5432/aiq_test uv run pytest -o addopts=""`
+- Result: **162 passed, 2 skipped** on the run branch; **195 passed, 2 skipped** after merging Phase 4 from `main` (the skips are the opt-in real tests). `AIQ_RUN_REAL_LLM_TESTS=1 uv run pytest -o addopts=""
+  tests/real` → **2 passed** against the real API. `ruff check src tests scripts`: all checks passed.
+  `aiq secret-scan`: 0 hits.
+- New regression tests for the 8 defects found by the real runs: `test_clean_makes_datetimes_json_safe_*`,
+  `test_schema_violating_output_is_billed_with_request_id`, `test_probe_maps_401_to_auth_error`,
+  `test_invalid_output_on_every_model_does_not_pause_ai_research`, `test_pair_spelling_is_normalised_*`,
+  `test_grammar_designs_do_not_consume_the_daily_code_budget`; credential isolation fixture in `tests/conftest.py`.
+- Date: 2026-12-12 (Phase 4 execution audit / hardening), Python 3.13, pytest 9.2.0
+- `AIQ_TEST_DATABASE_URL=postgresql+psycopg://aiq:***@localhost:5432/aiq_test uv run pytest` (PostgreSQL 16, local):
+  **243 passed, 2 skipped** (the 2 opt-in real Claude API tests).
+- `uv run pytest` (SQLite only): **231 passed, 14 skipped** (12 PostgreSQL tests, 2 real-API tests).
+- `ruff check src tests scripts`: only the pre-existing E501 in `agents/credentials.py`.
+- New: `tests/unit/test_execution_hardening.py` (17), `tests/integration/test_paper_hardening.py` (18),
+  `tests/integration/test_postgres_execution.py` (10, PostgreSQL: concurrency, crash recovery, constraints, rollback,
+  kill switch, frozen-config trigger), `tests/integration/test_review_findings.py` (10, independent review R1–R9). Existing paper tests migrated to the new `submit` API; three expectations
+  changed on purpose: crashed unsent orders become NOT_SENT instead of being sent, connectivity-loss orders become
+  NOT_SENT instead of REJECTED, and fills are strictly causal.
+- Mutation check: with the account lock disabled, 2 PostgreSQL concurrency tests fail (double spend, double fill).
+- Real data (engineering simulations): parity and multi-strategy replays, pre-fix reproduction
+  (`docs/evidence/PHASE4_EXECUTION_AUDIT.md`).
+
+## Run on branch periodic-reports (PR #10, before integration)
+- Date: 2026-12-12 (periodic reports), Python 3.13, PostgreSQL 16, pytest 9.2.0
+- Command: `uv run pytest`. Result: **193 passed, 2 skipped** (opt-in real Claude API tests). Ruff: only the
+  pre-existing E501 in `agents/credentials.py`.
+- New: `tests/unit/test_periodic_reports.py` (4 tests, SYNTHETIC records: calendar-aligned periods, figures read
+  only from the period, recommendations, idempotent writing, empty database reports nothing invented).
+- Real: `aiq report daily` against the development PostgreSQL (`docs/evidence/reports/`).
+
+## Previous run (Phase 4 paper trading)
 - Date: 2026-12-12 (Phase 4 paper trading), Python 3.13, SQLite, pytest 9.2.0
 - Command: `uv run pytest`. Result: **187 passed, 4 skipped** (2 PostgreSQL tests: `AIQ_TEST_DATABASE_URL` not set in
   this container; 2 opt-in real Claude API tests). `ruff check src tests scripts`: 1 pre-existing E501 in
@@ -13,7 +98,7 @@
 - Real data: parity replay of the paper engine against the backtester on BTCUSDT 1d 2021–2022 (development split),
   and a feed check / step against the live daily archives (`docs/evidence/paper/PAPER_TRADING_EVIDENCE.md`).
 
-## Previous run
+## Earlier run (AI research engine)
 - Date: 2026-12-12 (AI research engine, PR #3), Python 3.13, PostgreSQL 16 (local), pytest 9.2.0
 - Result: **155 passed, 2 skipped** (the opt-in REAL Claude API tests, `tests/real/`, which need
   `AIQ_RUN_REAL_LLM_TESTS=1` and a key). `ruff check src tests`: all checks passed. `aiq secret-scan`: 0 hits.

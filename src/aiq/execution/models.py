@@ -44,8 +44,10 @@ class SymbolRules(BaseModel):
     min_notional: float = Field(ge=0)
 
     def floor_qty(self, qty: float) -> float:
+        """Floor to the step size. A relative tolerance of 1e-6 step absorbs float accumulation noise (e.g. a sum of
+        partial fills that is 4e-15 below a whole step), which would otherwise leave unsellable dust."""
         step = Decimal(str(self.step_size))
-        return float((Decimal(str(qty)) / step).to_integral_value(ROUND_DOWN) * step)
+        return float((Decimal(str(qty)) / step + Decimal("1e-6")).to_integral_value(ROUND_DOWN) * step)
 
     def round_price(self, price: float) -> float:
         tick = Decimal(str(self.tick_size))
@@ -72,6 +74,8 @@ class OrderRequest(BaseModel):
     quantity: float = Field(gt=0)
     limit_price: float | None = Field(default=None, gt=0)
     stop_price: float | None = Field(default=None, gt=0)
+    attached_stop_price: float | None = Field(default=None, gt=0)   # venue-side protective stop for buy fills
+    oco_with: str | None = None     # sell exit linked one-cancels-other to this open protective stop (shared units)
 
 
 class VenueOrder(BaseModel):
@@ -86,8 +90,10 @@ class VenueOrder(BaseModel):
     status: VenueStatus
     filled_qty: float
     cum_quote: float
-    created_at: datetime
+    created_at: datetime            # venue acceptance time
     updated_at: datetime
+    parent_client_order_id: str | None = None
+    oco_with: str | None = None
 
     @property
     def avg_price(self) -> float:
@@ -158,7 +164,10 @@ class ExchangeAdapter(Protocol):
     def place_order(self, req: OrderRequest, now: datetime) -> VenueOrder: ...
     def cancel_order(self, client_order_id: str, now: datetime) -> VenueOrder: ...
     def get_order(self, client_order_id: str) -> VenueOrder: ...
+    def amend_quantity(self, client_order_id: str, new_qty: float, now: datetime) -> VenueOrder: ...
     def open_orders(self) -> list[VenueOrder]: ...
+    def orders_since(self, venue_order_id: int) -> list[VenueOrder]: ...
+    def snapshot(self) -> dict: ...
     def fills_since(self, seq: int) -> list[VenueFill]: ...
     def balances(self) -> dict[str, tuple[float, float]]: ...   # asset -> (free, locked)
 

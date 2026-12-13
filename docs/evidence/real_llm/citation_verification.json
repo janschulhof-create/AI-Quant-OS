@@ -1,0 +1,142 @@
+{
+ "source": "docs/evidence/real_llm/db_export.json",
+ "checked_at": "2026-12-13T08:26:49Z",
+ "summary": {
+  "GENUINE": 3,
+  "TITLE_MISMATCH": 0,
+  "NOT_FOUND": 0,
+  "UNVERIFIED": 6
+ },
+ "citations": [
+  {
+   "url": "https://github.com/naplesblue/riskbound",
+   "cited_title": "naplesblue/riskbound",
+   "provider": "github",
+   "cited_by": [
+    "ai:2:0"
+   ],
+   "registry": "github",
+   "found": null,
+   "http": 403,
+   "note": "registry refused the anonymous lookup; existence not verified",
+   "title_similarity": null,
+   "verdict": "UNVERIFIED",
+   "title": ""
+  },
+  {
+   "url": "https://github.com/PThrower/UnconBacktest_TS-Momentum-in-Cryptocurrencies",
+   "cited_title": "PThrower/UnconBacktest_TS-Momentum-in-Cryptocurrencies",
+   "provider": "github",
+   "cited_by": [
+    "ai:2:1"
+   ],
+   "registry": "github",
+   "found": null,
+   "http": 403,
+   "note": "registry refused the anonymous lookup; existence not verified",
+   "title_similarity": null,
+   "verdict": "UNVERIFIED",
+   "title": ""
+  },
+  {
+   "url": "https://github.com/jicheolha/crypto-trading-bot",
+   "cited_title": "jicheolha/crypto-trading-bot",
+   "provider": "github",
+   "cited_by": [
+    "ai:3:0"
+   ],
+   "registry": "github",
+   "found": null,
+   "http": 403,
+   "note": "registry refused the anonymous lookup; existence not verified",
+   "title_similarity": null,
+   "verdict": "UNVERIFIED",
+   "title": ""
+  },
+  {
+   "url": "https://github.com/SluzzleDude/ema_crossover_trend_following_systrader",
+   "cited_title": "SluzzleDude/ema_crossover_trend_following_systrader",
+   "provider": "github",
+   "cited_by": [
+    "ai:3:1"
+   ],
+   "registry": "github",
+   "found": null,
+   "http": 403,
+   "note": "registry refused the anonymous lookup; existence not verified",
+   "title_similarity": null,
+   "verdict": "UNVERIFIED",
+   "title": ""
+  },
+  {
+   "url": "https://doi.org/10.58567/fel05020002",
+   "cited_title": "Regime-Dependent Volatility Sensitivity",
+   "provider": "openalex",
+   "cited_by": [
+    "ai:7:0"
+   ],
+   "registry": "crossref",
+   "found": true,
+   "title": "Regime-Dependent Volatility Sensitivity",
+   "title_similarity": 1.0,
+   "verdict": "GENUINE"
+  },
+  {
+   "url": "https://github.com/younghwan91/quantbox",
+   "cited_title": "younghwan91/quantbox",
+   "provider": "github",
+   "cited_by": [
+    "ai:8:0"
+   ],
+   "registry": "github",
+   "found": null,
+   "http": 403,
+   "note": "registry refused the anonymous lookup; existence not verified",
+   "title_similarity": null,
+   "verdict": "UNVERIFIED",
+   "title": ""
+  },
+  {
+   "url": "https://github.com/mihirvilasshah/explode-radar",
+   "cited_title": "mihirvilasshah/explode-radar",
+   "provider": "github",
+   "cited_by": [
+    "ai:8:0"
+   ],
+   "registry": "github",
+   "found": null,
+   "http": 403,
+   "note": "registry refused the anonymous lookup; existence not verified",
+   "title_similarity": null,
+   "verdict": "UNVERIFIED",
+   "title": ""
+  },
+  {
+   "url": "https://doi.org/10.2139/ssrn.2321140",
+   "cited_title": "Empirical Optimization of Bollinger Bands for Profitability",
+   "provider": "openalex",
+   "cited_by": [
+    "ai:8:1"
+   ],
+   "registry": "crossref",
+   "found": true,
+   "title": "Empirical Optimization of Bollinger Bands for Profitability",
+   "title_similarity": 1.0,
+   "verdict": "GENUINE"
+  },
+  {
+   "url": "https://openalex.org/W1486602986",
+   "cited_title": "Essays on technical analysis in stock markets : a thesis presented in partial fulfilment of the requirements for the degree of Doctor of Philosophy in Finance at Massey University, Albany, New Zealand",
+   "provider": "openalex",
+   "cited_by": [
+    "ai:8:1"
+   ],
+   "registry": "openalex",
+   "found": true,
+   "title": "Essays on technical analysis in stock markets : a thesis presented in partial fulfilment of the requirements for the degree of Doctor of Philosophy in Finance at Massey University, Albany, New Zealand",
+   "http": 200,
+   "title_similarity": 1.0,
+   "verdict": "GENUINE"
+  }
+ ]
+}

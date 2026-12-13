@@ -31,6 +31,25 @@ These rules apply to every Claude Code session and development subagent working 
   then continue with other available tasks.
 - Real-money trading stays disabled until every required validation and an explicit owner authorization are in place.
 
+## Standing owner instructions (2026-12-13, integration review; persistent)
+- Integrate open PRs in the owner's order, resolve conflicts without losing functionality, run the full suite on the
+  integration candidate and report the exact tested commit. Never merge a PR without explicit owner authorisation.
+- Owner identity is proven only by an Ed25519-signed token (`aiq owner sign`); `Actor.OWNER` or a CLI flag is a label,
+  not proof. Agents and generated code must never hold or use an owner key.
+- Validated research components are adopted automatically into the isolated experimental RESEARCH registry; adoption
+  never implies production activation or order permission. Security-sensitive changes, production permissions and
+  financial mandates stay manual (owner-signed).
+- Paper/live protection: keep the derived 1 % aggregate planned-risk cap; only strictly risk-reducing orders during
+  suspensions; HALT_NEW_ORDERS and CANCEL_AND_HALT keep protective stops; removing protection needs an owner-signed
+  cancel-all. Never claim that stops guarantee a maximum loss.
+- Schema changes go through additive Alembic migrations (`src/aiq/migrations`); never drop or recreate records;
+  back up before upgrading (`docs/BACKUP_AND_RECOVERY.md`).
+- Label simulations, mocks and prospective results; never fabricate strategies or results. Redact provider ids and
+  local paths in committed evidence.
+- After integration, follow the priorities in `docs/IMPLEMENTATION_PLAN.md` without stopping at milestones; no
+  unnecessary infrastructure, no increase of the approved API spend, no real money. Communicate with the owner in
+  Czech.
+
 ## Conventions
 - Python 3.13, `uv` for environments, dependencies pinned in `pyproject.toml`. Package code lives in `src/aiq/`.
 - English for code, identifiers, docs and agent instructions. The owner is addressed in Czech.

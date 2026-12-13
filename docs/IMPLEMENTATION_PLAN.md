@@ -17,17 +17,18 @@ validation and authorization conditions are met. Full wording: `CLAUDE.md` → "
 | 6 | Extended paper validation, robustness, failure drills, cost tracking | ≥ 3 months paper data per candidate | Planned |
 | 7 | Live readiness docs and procedures | Owner decision; no activation without explicit approval | Planned |
 
-Next increments (in order; status per requirement lives in `REQUIREMENTS_TRACEABILITY_MATRIX.md`):
-1. Real Claude API verification: 3 consecutive real AI research cycles, `docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md`
-   (in progress in a parallel session).
-2. Phase 4 paper trading: done for the simulated venue (PR #6, `docs/PAPER_TRADING_GUIDE.md`). Open: CCXT/testnet
-   adapter and a fresher public market-data source for 1h/4h (both need owner approval).
-3. Daily Binance archives: used by the paper feed (`ArchiveBarFeed`); research datasets still use monthly archives.
-4. Phase 5: FastAPI + Next.js dashboard (8 modules), daily/weekly/monthly reports, Telegram alerts, auth/RBAC,
-   dependency scanning, backups; `DEPLOYMENT_GUIDE.md`.
-5. §9 ML baselines with purged/embargoed temporal CV; Market Intelligence agent with point-in-time sources;
-   HMM regime model only if justified.
-6. §26 Full Autonomy Mode (off by default, owner-authorised mandate, staged capital, rollback);
-   §27 CONNECTOR_REGISTRY.md, INTEGRATION_ARCHITECTURE.md, periodic connector evaluation.
-7. Phases 6–7: extended paper validation (≥ 3 months), live-readiness documentation. No activation without
-   explicit owner approval.
+Next increments (owner priorities of 2026-12-13, in order; status per requirement lives in
+`REQUIREMENTS_TRACEABILITY_MATRIX.md`). Done 2026-12-13: integration of PRs #7–#11 with the review findings fixed
+(`docs/evidence/INTEGRATED_SYSTEM_ACCEPTANCE.md`), including automatic research component adoption.
+1. Fresh real-time public market data (blocked: needs an allowed public data host; owner decision).
+2. Prospective forward validation on that data (paper, independent of the development/validation splits).
+3. Autonomous research component adoption: done (experimental research scope); extend to more component types.
+4. FastAPI + Next.js dashboard on real backend data only.
+5. Telegram delivery (bot token = owner decision).
+6. Market Intelligence Agent with point-in-time sources.
+7. Operational monitoring (service health, data freshness alerts, budget alerts).
+8. Authentication / RBAC for API and dashboard.
+9. Backup / disaster recovery (off-host copies, restore drills; `aiq db backup` exists).
+10. Secure VPS deployment (owner host; Docker build to verify there).
+Constraints: no unnecessary infrastructure, no increase of the approved API spend, real money stays disabled,
+continue after milestones without waiting for a re-request.

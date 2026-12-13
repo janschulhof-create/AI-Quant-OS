@@ -50,16 +50,23 @@ def test_forward_validation_only_uses_bars_after_forward_start():
     assert forward_validate(strat, df2, "1d", fs, FWD, CostModel())["metrics"] == r["metrics"]
 
 
-def test_kill_switch_is_durable_and_owner_only(tmp_path):
+def test_kill_switch_is_durable_and_owner_only(tmp_path, owner):
     sf = make_session_factory(f"sqlite:///{tmp_path / 'k.db'}")
-    k = PersistentKillSwitch(sf, "paper:test")
+    k = PersistentKillSwitch(sf, "paper:test", verifier=owner.verifier(sf))
     k.engage(Mode.CANCEL_AND_HALT, "risk_guardian", "drill")
     assert PersistentKillSwitch(sf, "paper:test").mode is Mode.CANCEL_AND_HALT   # survives a restart
     with pytest.raises(PermissionError):
         k.release("research", "x")
-    k.release("owner", "ok")
+    with pytest.raises(PermissionError):
+        k.release("owner", "ok")                                  # claim only, no signed token
+    tok = owner.token("kill_switch.release", {"scope": "paper:test"})
+    k.release("owner", "ok", tok)
     assert PersistentKillSwitch(sf, "paper:test").mode is Mode.NORMAL
-    assert [e["mode"] for e in k.events()] == ["CANCEL_AND_HALT", "NORMAL"]
+    k.engage(Mode.HALT_NEW_ORDERS, "risk_guardian", "again")
+    with pytest.raises(PermissionError):                          # single use: a replayed token is refused
+        k.release("owner", "replay", tok)
+    assert PersistentKillSwitch(sf, "paper:test").mode is Mode.HALT_NEW_ORDERS
+    assert [e["mode"] for e in k.events()] == ["CANCEL_AND_HALT", "NORMAL", "HALT_NEW_ORDERS"]
 
 
 def _zip_csv(rows: list[list]) -> bytes:

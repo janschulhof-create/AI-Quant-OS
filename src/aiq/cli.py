@@ -3,8 +3,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+from pathlib import Path
 
 from .config import REPO_ROOT, Settings
+
+
+def _heartbeat_file() -> str:
+    from .monitoring.health import DEFAULT_HEARTBEAT
+    return os.environ.get("AIQ_HEARTBEAT_FILE", DEFAULT_HEARTBEAT)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -20,6 +27,26 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--timeframes", default=None)
     r.add_argument("--workers", type=int, default=4)
     sub.add_parser("verify-ledger", help="verify the tamper-evident experiment ledger")
+    au = sub.add_parser("autonomy", help="§26 Full Autonomy Mode: status / authorize (owner only) / revoke")
+    au.add_argument("action", choices=["status", "authorize", "revoke"])
+    au.add_argument("--days", type=int, default=None, help="authorisation validity (capped by the mandate)")
+    au.add_argument("--reason", default="")
+    au.add_argument("--token-file", default=None,
+                    help="owner-signed authorisation (aiq owner sign --action autonomy.authorize ...) - required")
+    ow = sub.add_parser("owner", help="owner keys and signed authorisations (run on the OWNER's machine, not the server)")
+    ow.add_argument("action", choices=["keygen", "protect", "fingerprint", "sign", "binding",
+                                       "keyset", "rotate", "recover"],
+                    help="owner machine: keygen|protect|fingerprint|sign; server: binding|keyset|rotate|recover")
+    ow.add_argument("--encrypt", action="store_true", help="keygen: protect the private key with a passphrase")
+    ow.add_argument("--out", default=None, help="protect: path of the NEW encrypted key file")
+    ow.add_argument("--token-file", default=None, help="rotate: owner-signed keys.rotate authorisation")
+    ow.add_argument("--confirm-recovery", action="store_true",
+                    help="recover: start the 72 h recovery of the configured key set (all pinned keys lost)")
+    ow.add_argument("--key", default="~/.aiq/owner_ed25519.pem", help="owner PRIVATE key path (outside the repo)")
+    ow.add_argument("--key-id", default="owner-1")
+    ow.add_argument("--auth-action", default=None, help="owner action to authorise, e.g. autonomy.authorize")
+    ow.add_argument("--scope", default="{}", help="JSON scope the authorisation is bound to")
+    ow.add_argument("--ttl-hours", type=float, default=1.0)
     o = sub.add_parser("orchestrator", help="run the scheduler + durable task orchestrator until interrupted")
     o.add_argument("--concurrency", type=int, default=2)
     o.add_argument("--poll", type=float, default=5.0)
@@ -34,18 +61,47 @@ def main(argv: list[str] | None = None) -> int:
     ds.add_argument("--port", type=int, default=8765)
     cr = sub.add_parser("cost-report", help="write the dashboard as a static HTML file")
     cr.add_argument("--out", default="reports/operations_dashboard.html")
-    g = sub.add_parser("grammar", help="list / adopt / reject proposed grammar extensions (owner review)")
-    g.add_argument("action", choices=["list", "adopt", "reject"])
+    g = sub.add_parser("grammar", help="grammar extensions: list / registry / auto-adopt (research scope) / "
+                                       "adopt / reject / retire (owner)")
+    g.add_argument("action", choices=["list", "registry", "auto-adopt", "adopt", "reject", "retire"])
     g.add_argument("ext_id", nargs="?")
     g.add_argument("--note", default="")
     sub.add_parser("secret-scan", help="scan git-tracked files for secret-shaped strings (exit 3 if any)")
+    rp = sub.add_parser("report", help="write the daily / weekly / monthly operating report (default: last closed period)")
+    rp.add_argument("period", choices=["daily", "weekly", "monthly", "due"])
+    rp.add_argument("--label", default=None, help="e.g. 2026-12-11, 2026-W50, 2026-11")
+    rp.add_argument("--overwrite", action="store_true")
     pp = sub.add_parser("paper", help="paper trading (SIMULATED venue, real market data): status/step/reconcile/audit")
     pp.add_argument("action", choices=["status", "step", "reconcile", "audit", "feed-check"])
     ks = sub.add_parser("kill-switch", help="paper kill switch: show, engage a mode, or release (owner only)")
     ks.add_argument("action", choices=["show", "engage", "release"])
     ks.add_argument("--mode", choices=["HALT_NEW_ORDERS", "CANCEL_AND_HALT", "FLATTEN"], default="HALT_NEW_ORDERS")
     ks.add_argument("--reason", default="")
-    ks.add_argument("--i-am-the-owner", action="store_true", help="required to release")
+    ks.add_argument("--token-file", default=None, help="owner-signed kill_switch.release authorisation (release)")
+    ml = sub.add_parser("ml", help="§9 ML baselines: study / models / activate / rollback / drift")
+    ml.add_argument("action", choices=["study", "models", "activate", "rollback", "drift"])
+    ml.add_argument("--symbols", default=None)
+    ml.add_argument("--timeframes", default=None)
+    ml.add_argument("--workers", type=int, default=4)
+    ml.add_argument("--model-key", default=None, help="e.g. lightgbm_BTCUSDT_1d")
+    ml.add_argument("--version", default=None)
+    ml.add_argument("--actor", default="critic")
+    ml.add_argument("--scope", choices=["research", "production"], default="research",
+                    help="production needs --token-file (owner-signed ml.activate_production)")
+    ml.add_argument("--token-file", default=None)
+    ml.add_argument("--reason", default="")
+    ml.add_argument("--auto-rollback", action="store_true", help="drift: roll back automatically on PSI alert")
+    hc = sub.add_parser("health", help="container health check: database reachable, schema current, orchestrator "
+                                       "heartbeat fresh (exit 0 healthy, 1 unhealthy)")
+    hc.add_argument("--orchestrator", action="store_true", help="also require a fresh orchestrator heartbeat")
+    hc.add_argument("--max-age", type=float, default=180.0, help="heartbeat max age in seconds")
+    md = sub.add_parser("market-data-check", help="per-provider availability, freshness and integrity of public market "
+                                                  "data for every configured symbol/timeframe (JSON)")
+    md.add_argument("--provider", action="append", default=None)
+    md.add_argument("--require-fresh", action="store_true", help="exit 1 unless the first provider is fresh+valid")
+    db = sub.add_parser("db", help="versioned PostgreSQL schema: current / upgrade / backup (see BACKUP_AND_RECOVERY)")
+    db.add_argument("action", choices=["current", "upgrade", "backup"])
+    db.add_argument("--out", default=None, help="backup directory (default data/backups)")
     a = ap.parse_args(argv)
     # Secrets: gitignored .env (never overrides real environment variables), then redact secrets in every log line.
     from .agents.credentials import install_log_redaction, load_dotenv
@@ -70,6 +126,144 @@ def main(argv: list[str] | None = None) -> int:
         for row in out["results"]:
             print(f"{row['strategy_id']:45s} {row['verdict']:20s} "
                   f"OOS SR={row.get('oos_sharpe', float('nan')):6.2f} fails={row.get('failed_hard', '')}")
+    elif a.cmd == "market-data-check":
+        from .market_data.connectivity import market_data_check
+        out = market_data_check(s, a.provider)
+        print(json.dumps(out, indent=2, default=str))
+        if a.require_fresh:
+            first = [r for r in out["results"] if r["provider"] == out["results"][0]["provider"]] if out["results"] else []
+            return 0 if first and all(r["tradable"] for r in first) else 1
+        return 0
+    elif a.cmd == "health":
+        from .monitoring.health import check_health
+        res = check_health(s.database_url, orchestrator=a.orchestrator, max_age=a.max_age,
+                           heartbeat_path=_heartbeat_file())
+        print(json.dumps(res))
+        return 0 if res["healthy"] else 1
+    elif a.cmd == "db":
+        from sqlalchemy import create_engine
+
+        from . import dbmigrate
+        eng = create_engine(s.database_url, future=True)
+        if a.action == "current":
+            print(json.dumps({"dialect": eng.dialect.name, "current": dbmigrate.current_revision(eng)
+                              if eng.dialect.name == "postgresql" else None, "head": dbmigrate.head_revision()}))
+        elif a.action == "upgrade":
+            print(json.dumps(dbmigrate.upgrade(eng)))
+        else:
+            out = Path(a.out) if a.out else s.data_dir / "backups"
+            print(json.dumps({"backup": str(dbmigrate.backup(s.database_url, out))}))
+        eng.dispose()
+    elif a.cmd == "report":
+        from datetime import UTC, datetime
+
+        from .monitoring.reports import builder_for, generate_due, parse_period, write_report
+        from .registry.db import make_session_factory
+        b = builder_for(s, make_session_factory(s.database_url).kw["bind"])
+        out_dir = s.reports_dir / "periodic"
+        if a.period == "due":
+            print(json.dumps(generate_due(b, out_dir), indent=2))
+        else:
+            path = write_report(b, parse_period(a.period, a.label, datetime.now(UTC)), out_dir, a.overwrite)
+            print(path or "report exists (use --overwrite)")
+    elif a.cmd == "owner":
+        import getpass
+        from datetime import timedelta
+
+        from .security import owner_auth as oa
+
+        def new_passphrase() -> bytes:
+            p1 = getpass.getpass("New owner key passphrase (min 12 chars): ")
+            if len(p1) < 12 or p1 != getpass.getpass("Repeat passphrase: "):
+                raise SystemExit("passphrase too short or not repeated identically")
+            return p1.encode()
+        if a.action == "keygen":
+            entry = oa.generate_keypair(Path(a.key), a.key_id, forbidden_roots=[REPO_ROOT, s.data_dir],
+                                        passphrase=new_passphrase() if a.encrypt else None)
+            print("Private key written to", Path(a.key).expanduser(), "(keep it OFF the server).")
+            print("Public-key fingerprint:", oa.public_key_fingerprint(entry["public_key"]))
+            print("Add this PUBLIC key to config/owner_keys.yaml under `keys:` (owner-reviewed change):")
+            print(json.dumps(entry))
+            return 0
+        if a.action == "protect":
+            if not a.out:
+                raise SystemExit("protect needs --out <new encrypted key path>")
+            out = oa.protect_private_key(Path(a.key), Path(a.out), new_passphrase())
+            print("Encrypted copy written to", Path(a.out).expanduser(), "- fingerprint", out["fingerprint"])
+            print("Check `aiq owner fingerprint --key", a.out, "` then securely delete the unencrypted file.")
+            return 0
+        if a.action == "fingerprint":
+            from cryptography.hazmat.primitives import serialization
+            pub = oa.load_private_key(Path(a.key)).public_key().public_bytes(
+                serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+            pub_b64 = oa._b64(pub)
+            print(json.dumps({"public_key": pub_b64, "fingerprint": oa.public_key_fingerprint(pub_b64)}))
+            return 0
+        if a.action == "sign":
+            print(oa.sign_authorization(Path(a.key), a.key_id, a.auth_action, json.loads(a.scope),
+                                        ttl=timedelta(hours=a.ttl_hours)))
+            return 0
+        if a.action in ("keyset", "rotate", "recover"):
+            from datetime import UTC, datetime
+
+            from .registry.db import make_session_factory
+            v = oa.OwnerVerifier(s.config_dir, make_session_factory(s.database_url))
+            configured = v.configured_keys()
+            if a.action == "rotate":
+                if not a.token_file:
+                    print("rotate needs --token-file signed with a PINNED key for scope "
+                          + json.dumps({"new_keyset_hash": oa.keyset_hash(configured)}))
+                    return 2
+                row = v.rotate(Path(a.token_file).read_text())
+                print("rotated: key set", row.keyset_hash[:16], "authorised by", row.authorized_by)
+                return 0
+            if a.action == "recover":
+                if not a.confirm_recovery:
+                    print("recover replaces the pinned key set after a 72 h delay (owner actions disabled meanwhile)."
+                          " Re-run with --confirm-recovery.")
+                    return 2
+                row = v.recover()
+                print("recovery pending until", row.effective_at.isoformat(), "- key set", row.keyset_hash[:16])
+                return 0
+            with v.sf() as ss:
+                eff, pending = v.pinned(ss, datetime.now(UTC))
+            print(json.dumps({
+                "configured_keyset": oa.keyset_hash(configured) if configured else None,
+                "configured_keys": {k: oa.public_key_fingerprint(p) for k, p in configured.items()},
+                "pinned_keyset": eff.keyset_hash if eff else None, "pinned_method": eff.method if eff else None,
+                "pending_recovery_until": pending.effective_at.isoformat() if pending else None}, indent=2))
+            return 0
+        else:
+            from .registry.db import make_session_factory
+            from .risk.autonomy import AutonomyMode
+            print(AutonomyMode(make_session_factory(s.database_url), s.config_dir).binding_hash())
+        return 0
+    elif a.cmd == "autonomy":
+        from .registry.db import make_session_factory
+        from .risk.autonomy import AutonomyMode
+        from .risk.persistence import KillSwitchEventRow
+        sf = make_session_factory(s.database_url)
+
+        def ks_mode():
+            with sf() as ss:
+                last = ss.query(KillSwitchEventRow).order_by(KillSwitchEventRow.id.desc()).first()
+            return last.mode if last else "NORMAL"
+        am = AutonomyMode(sf, s.config_dir, kill_switch_mode=ks_mode)
+        if a.action == "authorize":
+            if not a.token_file or not a.days:
+                print("authorize requires --days and --token-file with an owner-signed authorisation for scope "
+                      + json.dumps({"binding_hash": am.binding_hash(), "days": a.days}))
+                return 2
+            try:
+                out = am.authorize(Path(a.token_file).read_text(), a.days, a.reason or "owner authorisation")
+            except PermissionError as exc:
+                print(f"refused: {exc}")
+                return 2
+        elif a.action == "revoke":
+            out = am.revoke("operator_cli", a.reason or "manual revoke")
+        else:
+            out = am.status_report()
+        print(json.dumps(out, indent=2, default=str))
     elif a.cmd == "verify-ledger":
         from .registry.db import Registry, make_session_factory
         ok, n = Registry(make_session_factory(s.database_url)).verify_ledger()
@@ -87,7 +281,8 @@ def main(argv: list[str] | None = None) -> int:
                                                    a.worker_id, a.concurrency, a.lease, a.poll)
         signal.signal(signal.SIGTERM, lambda *_: rt["orchestrator"].stop())
         try:
-            rt["orchestrator"].run_forever(a.poll, tick=rt["scheduler"].tick)
+            rt["orchestrator"].run_forever(a.poll, tick=rt["scheduler"].tick,
+                                           heartbeat_path=_heartbeat_file())
         except KeyboardInterrupt:
             rt["orchestrator"].stop()
     elif a.cmd == "status":
@@ -119,7 +314,6 @@ def main(argv: list[str] | None = None) -> int:
             print(f"dashboard on http://{a.host}:{a.port}/  (JSON: /api/costs.json)")
             serve(rt, a.host, a.port)
         else:
-            from pathlib import Path
             Path(a.out).parent.mkdir(parents=True, exist_ok=True)
             Path(a.out).write_text(render_html(snapshot(rt)))
             print(a.out)
@@ -128,15 +322,27 @@ def main(argv: list[str] | None = None) -> int:
         ai = build_runtime(s)["ai"]
         if a.action == "list":
             print(json.dumps(ai.extensions(), indent=2, default=str))
+        elif a.action == "registry":
+            print(json.dumps({"scope": "experimental_research", "log_verified": ai.adoption.verify_log(),
+                              "components": ai.adoption.registry()}, indent=2))
+        elif a.action == "auto-adopt":
+            pending = [e["id"] for e in ai.extensions() if e["status"] == "PROPOSED"]
+            print(json.dumps([ai.adoption.consider(x, ai.decide_extension) for x in pending], indent=2, default=str))
+        elif a.action == "retire":
+            if not a.ext_id:
+                ap.error("ext_id required")
+            print(json.dumps(ai.adoption.retire(a.ext_id, "owner", a.note), indent=2))
         else:
             if not a.ext_id:
                 ap.error("ext_id required")
             print(json.dumps(ai.decide_extension(a.ext_id, a.action == "adopt", "owner", a.note), indent=2))
     elif a.cmd in ("paper", "kill-switch"):
         return _paper_cli(s, a)
+    elif a.cmd == "ml":
+        from .machine_learning.cli_ml import ml_cli
+        return ml_cli(s, a)
     elif a.cmd == "secret-scan":
         import subprocess
-        from pathlib import Path
 
         from .agents.credentials import scan_for_secrets
         files = subprocess.run(["git", "ls-files"], cwd=REPO_ROOT, capture_output=True, text=True).stdout.split()
@@ -157,10 +363,15 @@ def _paper_cli(s: Settings, a) -> int:
         if a.action == "engage":
             p["kill"].engage(Mode(a.mode), "operator_cli", a.reason or "manual")
         elif a.action == "release":
-            if not a.i_am_the_owner:
-                print("release requires --i-am-the-owner (only the owner may release the kill switch)")
+            if not a.token_file:
+                print("release requires --token-file with an owner-signed authorisation for scope "
+                      + json.dumps({"scope": p["kill"].scope}))
                 return 2
-            p["kill"].release("owner", a.reason or "manual release")
+            try:
+                p["kill"].release("owner", a.reason or "manual release", Path(a.token_file).read_text())
+            except PermissionError as exc:
+                print(f"refused: {exc}")
+                return 2
         print(json.dumps({"mode": p["kill"].refresh().value, "events": p["kill"].events()[-10:]}, indent=2))
         return 0
     if a.action == "step":

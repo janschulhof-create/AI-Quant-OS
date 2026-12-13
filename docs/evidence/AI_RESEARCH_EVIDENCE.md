@@ -2,8 +2,9 @@
 
 This file records what was **actually executed** in the development container, which has **no Anthropic key**.
 
-Real Claude API runs, made with the owner's key in a separate session, are recorded in
-`docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md`. No claim in this file depends on real LLM output.
+Real Claude API runs (seven AI research runs on 2026-12-12, 20:01–22:00 UTC, made with the owner's key in a
+separate session) are recorded in `docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md`. No claim in this file depends on
+real LLM output.
 
 ## 1. Real connector calls (✅ real)
 `docs/evidence/ai_engine/source_calls.txt` contains the rows of `source_calls` and `connector_health` written by

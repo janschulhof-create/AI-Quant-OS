@@ -1,0 +1,17 @@
+# §26 Full Autonomy Mode v2. DISABLED by default. Setting `full_autonomy_mode: enabled` has NO effect on its own:
+# the owner must also record an Ed25519-signed authorisation (`aiq autonomy authorize --days N --token-file F`,
+# token from `aiq owner sign` on the owner's machine) for exactly this mandate
+# and the current risk-limits file. Editing the mandate or the risk limits afterwards invalidates the authorisation
+# (fail closed) until the owner re-authorises. Research / AI agents have no write access to this file.
+version: 2
+full_autonomy_mode: disabled          # disabled | enabled
+live_venue_available: false           # no live execution path exists yet (Phase 7); live promotion fails closed
+mandate:
+  max_capital_usd: 0                  # authorised capital ceiling; the system can never raise it
+  stages: [0.10, 0.25, 0.50, 1.00]    # staged capital allocation, fraction of max_capital_usd per strategy
+  min_forward_days_per_stage: 30      # independent forward (paper or live) evidence before each stage-up
+  max_live_strategies: 3
+  symbols: [BTCUSDT, ETHUSDT]
+  risk_limits_file: limits.v1.yaml    # authorisation is bound to this file's content hash
+  max_authorisation_days: 90          # authorisations expire; the owner renews explicitly
+  max_forward_evidence_age_hours: 48  # forward evidence older than this (auditor not running) fails closed

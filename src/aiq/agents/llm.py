@@ -51,12 +51,29 @@ class AuthError(FatalProviderError):
     """Credential missing, invalid or revoked. Pauses all AI research until the credential changes."""
 
 
+class BillingError(AuthError):
+    """The provider account cannot pay for calls (credit balance exhausted, HTTP 402 or the 400 "credit balance is
+    too low" reply). Like an auth error it pauses AI research (PAUSED_BILLING) instead of trying every fallback
+    model; the free Models API probe cannot see it, so the pause holds for the auth cooldown and is re-tested with
+    one real call (real check 2026-12-13)."""
+
+
+def _is_billing(status_code: int, message: str) -> bool:
+    m = (message or "").lower()
+    return status_code == 402 or (status_code == 400 and ("credit balance" in m or "billing" in m))
+
+
 class BudgetExceeded(LLMError):
     pass
 
 
 class LLMUnavailable(LLMError):
     """All models failed. Callers must degrade safely (research pauses; trading is unaffected)."""
+
+
+class LLMOutputRejected(LLMUnavailable):
+    """Every model answered (and was billed) but no answer was usable (schema violation, refusal, truncation).
+    Not an outage: it does not pause AI research. Callers retry like LLMUnavailable."""
 
 
 class LLMDisabled(LLMError):
@@ -70,8 +87,9 @@ class UsageRow(Base):
     ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     agent: Mapped[str] = mapped_column(String(64), index=True)
     model: Mapped[str] = mapped_column(String(64))
-    # status: reserved | ok | cached | transient_error | fatal_error | auth_error | unavailable | released |
-    #         budget_refused | probe_ok
+    # status: reserved | ok | cached | transient_error | fatal_error | auth_error | billing_error | unavailable |
+    # output_rejected
+    #         | released | budget_refused | probe_ok
     status: Mapped[str] = mapped_column(String(32))
     request_id: Mapped[str | None] = mapped_column(String(160), nullable=True)  # "msg_... | req_..." from the API
     input_tokens: Mapped[int] = mapped_column(Integer, default=0)
@@ -138,15 +156,23 @@ class AnthropicProvider:
                 anthropic.InternalServerError) as exc:
             raise TransientProviderError(f"{type(exc).__name__}") from exc
         except anthropic.APIStatusError as exc:
+            if exc.status_code in (401, 403):  # an invalid key must keep the state PAUSED_AUTH, not PAUSED_PROVIDER
+                raise AuthError(f"HTTP {exc.status_code}: authentication/permission failed") from exc
             raise FatalProviderError(f"HTTP {exc.status_code}") from exc
 
     def complete(self, *, model, system, user, schema, max_tokens, effort):
+        """One billed call with a JSON-schema output format. Parsing is done here, not inside the SDK, so a reply
+        that violates a constraint the API does not enforce (e.g. maxLength) still reports its billed usage and
+        request id (real run 2026-12-12: the SDK's parse() raised before usage could be read)."""
         import anthropic
+        from anthropic.lib._parse._transform import transformed_json_schema
+        from pydantic import TypeAdapter
+        fmt = {"type": "json_schema", "schema": transformed_json_schema(TypeAdapter(schema))}
         try:
-            resp = self.client.messages.parse(
+            resp = self.client.messages.create(
                 model=model, max_tokens=max_tokens, system=system,
                 messages=[{"role": "user", "content": user}],
-                output_format=schema, output_config={"effort": effort},
+                output_config={"effort": effort, "format": fmt},
             )
         except (anthropic.RateLimitError, anthropic.APIConnectionError, anthropic.APITimeoutError,
                 anthropic.InternalServerError) as exc:
@@ -156,15 +182,22 @@ class AnthropicProvider:
                 raise TransientProviderError(f"HTTP {exc.status_code}") from exc
             if exc.status_code in (401, 403):
                 raise AuthError(f"HTTP {exc.status_code}: authentication/permission failed") from exc
+            if _is_billing(exc.status_code, str(exc.message)):
+                raise BillingError(f"HTTP {exc.status_code}: provider account has no usable credit balance") from exc
             raise FatalProviderError(f"HTTP {exc.status_code}: {str(exc.message)[:300]}") from exc
         usage = resp.usage
         rid = f"{getattr(resp, 'id', None) or '-'} | {getattr(resp, '_request_id', None) or '-'}"
         billed = (usage.input_tokens, usage.output_tokens, resp.model, rid)
         if resp.stop_reason == "refusal":
             raise FatalProviderError(f"refusal: {getattr(resp.stop_details, 'category', None)}", billed)
-        if resp.stop_reason == "max_tokens" or resp.parsed_output is None:
-            raise FatalProviderError(f"no valid structured output (stop_reason={resp.stop_reason})", billed)
-        return ProviderResponse(resp.parsed_output, usage.input_tokens, usage.output_tokens, resp.model, rid)
+        if resp.stop_reason == "max_tokens":
+            raise FatalProviderError("no valid structured output (stop_reason=max_tokens)", billed)
+        text = "".join(getattr(b, "text", "") for b in resp.content if getattr(b, "type", None) == "text")
+        try:
+            parsed = schema.model_validate_json(text)
+        except ValidationError as exc:
+            raise FatalProviderError(f"structured output failed schema validation: {str(exc)[:400]}", billed) from exc
+        return ProviderResponse(parsed, usage.input_tokens, usage.output_tokens, resp.model, rid)
 
 
 # ------------------------------------------------------------------ gateway
@@ -224,7 +257,8 @@ class LLMGateway:
     def _recent_failure(self) -> tuple[str, datetime] | None:
         """Most recent provider-level failure that has not been followed by a success."""
         with self.sf() as s:
-            row = s.scalar(select(UsageRow).where(UsageRow.status.in_(["ok", "auth_error", "unavailable", "probe_ok"]))
+            row = s.scalar(select(UsageRow).where(UsageRow.status.in_(["ok", "auth_error", "billing_error", "unavailable",
+                                                                    "probe_ok"]))
                            .order_by(UsageRow.id.desc()).limit(1))
         if row is None or row.status in ("ok", "probe_ok"):
             return None
@@ -258,9 +292,10 @@ class LLMGateway:
                                                "resumes next UTC month")
         elif (fail := self._recent_failure()) is not None:
             kind, ts = fail
-            wait = self.p.auth_cooldown_seconds if kind == "auth_error" else self.p.provider_cooldown_seconds
+            wait = self.p.auth_cooldown_seconds if kind in ("auth_error", "billing_error") \
+                else self.p.provider_cooldown_seconds
             if now < ts + timedelta(seconds=wait):
-                status = "PAUSED_AUTH" if kind == "auth_error" else "PAUSED_PROVIDER"
+                status = {"auth_error": "PAUSED_AUTH", "billing_error": "PAUSED_BILLING"}.get(kind, "PAUSED_PROVIDER")
                 reason = f"last API failure ({kind}) at {ts.isoformat()}; next probe after {wait}s cooldown"
             elif probe and hasattr(self.provider, "probe"):
                 model = self.p.tiers["cheap"][0] if "cheap" in self.p.tiers else next(iter(self.p.tiers.values()))[0]
@@ -361,7 +396,7 @@ class LLMGateway:
         models = self.p.tiers.get(tier)
         if not models:
             raise FatalProviderError(f"unknown tier {tier!r}")
-        errors = []
+        errors, transient_seen = [], False
         for model in models:
             h = hashlib.sha256("\x1f".join([model, system, user, schema_json, str(max_tokens), effort]).encode()).hexdigest()
             if use_cache and (hit := self._cache_get(h, schema)) is not None:
@@ -382,6 +417,7 @@ class LLMGateway:
                                                       max_tokens=max_tokens, effort=effort)
                         parsed = schema.model_validate(resp.parsed.model_dump())  # re-validate independently
                     except TransientProviderError as exc:
+                        transient_seen = True
                         self._record(agent=agent, model=model, status="transient_error", request_hash=h,
                                      latency_ms=int((time.monotonic() - t0) * 1000), detail=str(exc)[:500])
                         errors.append(f"{model}: {exc}")
@@ -389,7 +425,8 @@ class LLMGateway:
                             self.sleep(min(2 ** attempt, 30))
                         continue
                     except AuthError as exc:
-                        self._settle(rid, status="auth_error", latency_ms=int((time.monotonic() - t0) * 1000),
+                        st = "billing_error" if isinstance(exc, BillingError) else "auth_error"
+                        self._settle(rid, status=st, latency_ms=int((time.monotonic() - t0) * 1000),
                                      detail=str(exc)[:500])
                         settled = True
                         raise LLMUnavailable(f"{model}: {exc}") from exc
@@ -413,6 +450,12 @@ class LLMGateway:
             finally:
                 if not settled:  # transient failures only (not billed) or an unexpected crash: release it
                     self._settle(rid, status="released", detail="reservation released: " + "; ".join(errors)[-400:])
+        if not transient_seen and errors:
+            # real run 2026-12-12: schema-invalid replies from every tier model were recorded as an outage and paused
+            # all AI research for the provider cooldown. They are output problems, not availability problems.
+            self._record(agent=agent, model=models[0], status="output_rejected", request_hash="-",
+                         detail="; ".join(errors)[:500])
+            raise LLMOutputRejected("; ".join(errors))
         self._record(agent=agent, model=models[0], status="unavailable", request_hash="-",
                      detail="; ".join(errors)[:500])
         raise LLMUnavailable("; ".join(errors) or "no model available")

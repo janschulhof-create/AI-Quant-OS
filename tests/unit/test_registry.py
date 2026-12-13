@@ -30,7 +30,7 @@ def test_illegal_and_unauthorized_transitions(registry):
         registry.transition("s1", State.VALIDATED, Actor.RESEARCH, "self-approve", version_id=vid)
 
 
-def test_unauthorized_live_activation_is_blocked(registry):
+def test_unauthorized_live_activation_is_blocked(registry, owner):
     vid = _reg(registry)
     for st in (State.SPECIFIED, State.IMPLEMENTED, State.BACKTESTED):
         registry.transition("s1", st, Actor.RESEARCH, "x", version_id=vid)
@@ -41,10 +41,25 @@ def test_unauthorized_live_activation_is_blocked(registry):
         registry.transition("s1", State.LIVE_APPROVED, Actor.CRITIC, "x", version_id=vid)
     with pytest.raises(TransitionError):  # owner without an authorization record for this version
         registry.transition("s1", State.LIVE_APPROVED, Actor.OWNER, "x", version_id=vid)
-    with pytest.raises(TransitionError):
-        registry.authorize_live("s1", vid, {"capital": 100}, "agent", Actor.RESEARCH)
-    registry.authorize_live("s1", vid, {"capital": 100}, "owner", Actor.OWNER)
-    registry.transition("s1", State.LIVE_APPROVED, Actor.OWNER, "authorized", version_id=vid)
+    import hashlib
+
+    from aiq.registry.db import canonical
+    from aiq.security.owner_auth import OwnerAuthError
+    with pytest.raises(TransitionError):                       # no verifier configured: fail closed
+        registry.authorize_live("s1", vid, {"capital": 100}, "{}")
+    registry.verifier = owner.verifier(registry.sf)
+    mh = hashlib.sha256(canonical({"capital": 100}).encode()).hexdigest()
+    with pytest.raises(OwnerAuthError):                        # token for another version
+        registry.authorize_live("s1", vid, {"capital": 100},
+                                owner.token("live.authorize", {"strategy_id": "s1", "version_id": vid + 1,
+                                                               "mandate_hash": mh}))
+    registry.authorize_live("s1", vid, {"capital": 100},
+                            owner.token("live.authorize", {"strategy_id": "s1", "version_id": vid, "mandate_hash": mh}))
+    with pytest.raises(TransitionError):                       # owner CLAIM without a signed transition token
+        registry.transition("s1", State.LIVE_APPROVED, Actor.OWNER, "authorized", version_id=vid)
+    registry.transition("s1", State.LIVE_APPROVED, Actor.OWNER, "authorized", version_id=vid,
+                        owner_token=owner.token("lifecycle.owner_transition",
+                                                {"strategy_id": "s1", "version_id": vid, "target": "LIVE_APPROVED"}))
     assert registry.get("s1").state == "LIVE_APPROVED"
 
 
@@ -95,3 +110,17 @@ def test_concurrent_ledger_appends_never_fork_the_chain(registry):
     [t.join() for t in ts]
     assert not errs
     assert registry.verify_ledger() == (True, 100)
+
+
+def test_clean_makes_datetimes_json_safe_and_keeps_canonical_hash():
+    # Regression (real run 2026-12-12): GitHub connector items carry datetime published_at; storing them in a JSON
+    # column raised "datetime is not JSON serializable" and killed the AI research cycle.
+    import json
+    from datetime import UTC, date, datetime
+
+    from aiq.registry.db import _clean, canonical
+    obj = {"published_at": datetime(2024, 5, 1, 12, 0, tzinfo=UTC), "d": date(2024, 5, 1), "x": [float("nan")]}
+    cleaned = _clean(obj)
+    json.dumps(cleaned)
+    assert cleaned["published_at"] == str(obj["published_at"]) and cleaned["x"] == [None]
+    assert canonical(obj) == json.dumps(cleaned, sort_keys=True, separators=(",", ":"))

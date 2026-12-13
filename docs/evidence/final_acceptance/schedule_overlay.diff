@@ -1,0 +1,5 @@
+diff -r config/schedules/default.yaml <scratch>/config/schedules/default.yaml
+10c10
+<   - {kind: ai_research_cycle, every_seconds: 10800, payload: {}}
+---
+>   - {kind: ai_research_cycle, every_seconds: 1200, payload: {}}

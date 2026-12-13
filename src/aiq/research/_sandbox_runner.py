@@ -49,7 +49,7 @@ def main(workdir: str) -> None:
         safe = {k: getattr(builtins, k) for k in SAFE if hasattr(builtins, k)}
         safe["__import__"] = _import
         g = {"__builtins__": safe, "__name__": "strategy"}
-        exec(compile(code, "strategy.py", "exec"), g)  # noqa: S102 - contained by process isolation
+        exec(compile(code, "strategy.py", "exec"), g)  # noqa: S102  # nosec B102 - AST-checked code, isolated process
         signal = g["signal"]
     except BaseException as exc:  # noqa: BLE001
         out.write(json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"[:2000]}) + "\n")

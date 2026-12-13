@@ -1,0 +1,51 @@
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+INFO:aiq.orchestrator:orchestrator orchestrator-real-3 started: concurrency=2 lease=300s poll=5.0s
+INFO:aiq.orchestrator:task 09abbd0e kind=ai_research_cycle started (attempt 1)
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:httpx:HTTP Request: GET https://export.arxiv.org/api/query?search_query=all%3Avolatility+AND+all%3Aregime+AND+all%3Afilter+AND+all%3Atrend+AND+all%3Afollowing+AND+all%3Acrypto&start=0&max_results=4&sortBy=relevance&sortOrder=descending "HTTP/1.1 200 OK"
+INFO:httpx:HTTP Request: GET https://api.semanticscholar.org/graph/v1/paper/search?query=volatility+regime+filter+trend+following+crypto&limit=4&fields=title%2Cabstract%2Curl%2Cyear%2CpublicationDate "HTTP/1.1 429 "
+INFO:httpx:HTTP Request: GET https://api.github.com/search/repositories?q=volatility+regime+filter+trend+following+crypto&sort=stars&per_page=4 "HTTP/1.1 200 OK"
+INFO:httpx:HTTP Request: GET https://api.openalex.org/works?search=volatility+regime+filter+trend+following+crypto&per-page=4&select=id%2Cdoi%2Ctitle%2Cpublication_date%2Cabstract_inverted_index%2Ccited_by_count "HTTP/1.1 200 OK"
+INFO:httpx:HTTP Request: GET https://api.github.com/search/repositories?q=trade+concentration+profit+dependence+trend+strategies&sort=stars&per_page=4 "HTTP/1.1 200 OK"
+INFO:httpx:HTTP Request: GET https://api.openalex.org/works?search=trade+concentration+profit+dependence+trend+strategies&per-page=4&select=id%2Cdoi%2Ctitle%2Cpublication_date%2Cabstract_inverted_index%2Ccited_by_count "HTTP/1.1 200 OK"
+INFO:httpx:HTTP Request: GET https://api.github.com/search/repositories?q=volatility+targeting+position+sizing&sort=stars&per_page=4 "HTTP/1.1 200 OK"
+INFO:httpx:HTTP Request: GET https://api.openalex.org/works?search=risk+parity+crypto+unleveraged&per-page=4&select=id%2Cdoi%2Ctitle%2Cpublication_date%2Cabstract_inverted_index%2Ccited_by_count "HTTP/1.1 200 OK"
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+ERROR:aiq.orchestrator:task 09abbd0e-1ef1-46e4-b940-0bf6c6459567 failed
+Traceback (most recent call last):
+  File "<repo>/src/aiq/orchestration/orchestrator.py", line 142, in _run
+    out = handler(task)
+  File "<repo>/src/aiq/research/ai_engine.py", line 343, in ai_research_cycle
+    d = self.agents.design(h, self.memory.context(3000))
+  File "<repo>/src/aiq/agents/research_agents.py", line 177, in design
+    return self.llm.run_agent("quant_research", instructions=QUANT, schema=StrategyDesign,
+           ~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                              task=f"<hypothesis>\n{hypothesis}\n</hypothesis>\n<research_memory>\n"
+                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                                   f"{memory_context}\n</research_memory>\nProduce the strategy design.")
+                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<repo>/src/aiq/agents/llm.py", line 459, in run_agent
+    return self.run(agent=agent, **kw)
+           ~~~~~~~~^^^^^^^^^^^^^^^^^^^
+  File "<repo>/src/aiq/agents/llm.py", line 431, in run
+    raise LLMUnavailable("; ".join(errors) or "no model available")
+aiq.agents.llm.LLMUnavailable: claude-sonnet-5-5: structured output failed schema validation: 1 validation error for StrategyDesign
+failure_modes
+  List should have at most 6 items after validation, not 7 [type=too_long, input_value=['Sizing only scales down...repeated small losses.'], input_type=list]
+    For further information visit https://errors.pydantic.dev/2.14/v/too_long; claude-haiku-5-5: structured output failed schema validation: 1 validation error for StrategyDesign
+expected_time_in_market
+  String should have at most 200 characters [type=string_too_long, input_value='Long on roughly half to ...e deterministic engine.', input_type=str]
+    For further information visit https://errors.pydantic.dev/2.14/v/string_too_long
+INFO:aiq.orchestrator:task 09abbd0e kind=ai_research_cycle -> PENDING LLMUnavailable: claude-sonnet-5-5: structured output failed schema validation: 1 validation error for StrategyDesign
+failure_modes
+  List should have at most 6 items after validation, not 7 [type=too_
+INFO:aiq.orchestrator:task 650d9f3c kind=ai_develop started (attempt 1)
+WARNING:aiq.llm:AI research PAUSED_PROVIDER: last API failure (unavailable) at 2026-12-12T21:21:26.207167+00:00; next probe after 900s cooldown
+INFO:aiq.orchestrator:task 650d9f3c kind=ai_develop -> DEFERRED AI paused: last API failure (unavailable) at 2026-12-12T21:21:26.207167+00:00; next probe after 900s cooldown
+INFO:aiq.orchestrator:task 09abbd0e kind=ai_research_cycle started (attempt 2)
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:aiq.ai_engine:AI run 7: {'directions': 3, 'sources': 8, 'source_errors': 2, 'hypotheses': 3, 'designs': [{'id': 'ai:7:0', 'note': 'already designed'}, {'id': 'ai:7:1', 'approach': 'grammar'}]}
+INFO:aiq.orchestrator:task 09abbd0e kind=ai_research_cycle -> SUCCEEDED 

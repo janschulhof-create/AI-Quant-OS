@@ -60,6 +60,7 @@ A key added to `.env` while the service runs is picked up on the next availabili
 | `PAUSED_BUDGET` | less than 0.05 USD left of the daily or monthly cap | next UTC day or month |
 | `PAUSED_PROVIDER` | API unreachable (all models failed) | a free Models API probe succeeds after a 15 min cool-down |
 | `PAUSED_AUTH` | 401/403 | a probe succeeds after a 1 h cool-down (e.g. a new key) |
+| `PAUSED_BILLING` | provider account has no credit (HTTP 402 or 400 "credit balance is too low"); found in the real check of 2026-12-13 | one real call after the 1 h cool-down succeeds (the free probe cannot see billing) |
 
 Every change of state is appended to `llm_runtime_events`. The `ai_research_cycle` watchdog retries every 3 hours.
 Deterministic research never checks availability and keeps running in every state.

@@ -145,6 +145,7 @@ class LoopConfig(BaseModel):
     timeframes: list[str] | None = None
     literature: dict = Field(default_factory=dict)
     ai_engine: dict = Field(default_factory=dict)   # validated by ai_engine.AIEngineConfig
+    research_adoption: dict = Field(default_factory=dict)   # validated by research.adoption.AdoptionConfig
 
 
 # ---------------------------------------------------------------------------------------------- analysis
@@ -307,7 +308,10 @@ class ResearchLoop:
         self.cfg = LoopConfig(**load_yaml(settings.config_dir / "research_loop.yaml"))
         self.symbols = self.cfg.symbols or self.rcfg["universe"]["symbols"]
         self.timeframes = self.cfg.timeframes or self.rcfg["universe"]["timeframes"]
-        (settings.reports_dir / "cycles").mkdir(parents=True, exist_ok=True)
+        try:
+            (settings.reports_dir / "cycles").mkdir(parents=True, exist_ok=True)
+        except OSError:  # read-only consumers (dashboard) never write cycle reports
+            log.warning("reports dir %s is not writable; cycle reports disabled here", settings.reports_dir)
 
     def handlers(self) -> dict:
         return {"research_cycle": self.research_cycle, "evaluate_candidate": self.evaluate_candidate,

@@ -1,0 +1,4 @@
+#6 7.090   Could not resolve 'deb.debian.org'
+#6 7.090   Could not resolve 'deb.debian.org'
+#6 7.091   Could not resolve 'deb.debian.org'
+docker build --network host (proxy build args) of e2c4be6+, 2026-12-13: apt-get in python:3.13-slim cannot reach deb.debian.org (not in the environment's network allow-list); base image pull from registry-1.docker.io worked.

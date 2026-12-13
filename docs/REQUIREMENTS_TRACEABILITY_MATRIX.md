@@ -1,6 +1,9 @@
 # Requirements Traceability Matrix — MASTER PROJECT SPECIFICATION
 
-_Audit of 2026-12-12 against branch `ai-research-engine` (PR #3), updated for Phase 4 paper trading. This is an honest audit. A requirement is ✅
+_Audit of 2026-12-12 against branch `ai-research-engine` (PR #3), updated for Phase 4 paper trading, the seven genuine
+Claude API research runs (`docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md`), the Phase 4 execution audit
+(`docs/evidence/PHASE4_EXECUTION_AUDIT.md`) and, on 2026-12-13, the integration of PRs #7–#11
+(`docs/evidence/INTEGRATED_SYSTEM_ACCEPTANCE.md`). This is an honest audit. A requirement is ✅
 only when code exists **and** a test or a real run executed successfully._
 
 | Symbol | Status |
@@ -29,7 +32,7 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 | Separation of research / computation / validation / portfolio / risk / execution / monitoring / UI | 🟡 | Separate packages; `execution/`, `portfolio/` implemented in Phase 4 (paper); UI is Phase 5 |
 | AI agents have no account access or execution privileges | ✅ | `tool_gateway.py` allow-lists; `tests/security/test_prompt_injection.py`; `test_deterministic_core_never_imports_llm_code` |
 | Structured, validated signals / order intents | ✅ | `risk/engine.py` `OrderIntent` (pydantic) |
-| Deterministic risk engine approves every order | ✅ paper | `ExecutionService.submit` calls `RiskEngine.evaluate` before any venue call; rejected intents are stored, never sent (`test_risk_rejected_intent_is_recorded_and_never_sent`); real-data parity replay: every buy carried an approved risk decision (`docs/evidence/paper/`) |
+| Deterministic risk engine approves every order | ✅ paper | `ExecutionService.submit` authorises every generation of every order under an account DB lock with reservations of all working orders (`evaluate` for risk-increasing, `evaluate_reducing` for exits/stops); never retransmits without a fresh check (`test_p0_1_*`, `test_p1_4_*`, `test_pg_simultaneous_submissions_cannot_double_spend_headroom`); real-data replays (`docs/evidence/PHASE4_EXECUTION_AUDIT.md`) |
 | Research agents cannot change risk limits or activate live | ✅ | Lifecycle actor permissions (`registry/lifecycle.py`); `test_thresholds_and_risk_limits_unchanged` |
 | Isolated environments; fail closed | 🟡 | `Settings._fail_closed`, sandbox isolation ✅; paper stack refuses live env and non-simulated venues (`test_live_environment_and_real_venues_are_refused`); no live deployment exists |
 
@@ -43,18 +46,18 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 ## §6 Multi-agent architecture
 | Agent | Status | Implementation | Tests / evidence |
 |---|---|---|---|
-| 6.1 Chief Orchestrator (durable state machine, no loops/dupes, budgets) | ✅ | `orchestration/{orchestrator,task_store,scheduler}.py` (Postgres tasks, leases, idempotency keys, bounded attempts, Defer) + AI `research_orchestrator` agent ⏳ | `test_task_store.py`, `test_orchestrator.py`, `test_research_loop.py`; real run with kill -9 |
-| 6.2 Alpha Discovery (sources, rationale, rules, weaknesses, validation; untrusted input) | 🧪⏳ | `agents/alpha_discovery.py`, literature from real connectors ✅ | `test_prompt_injection.py`, `test_ai_engine.py`; real API pending |
-| 6.3 Quantitative Research | 🧪⏳ | `research_agents.py` `StrategyDesign` (features, params, failure modes) | `test_ai_engine.py` |
-| 6.4 Strategy Development (standard interface, tests, isolated until reviewed) | 🧪⏳ | `research_agents.py` + `research/sandbox.py` (✅ isolation real) + look-ahead check; grammar extension review | `test_sandbox.py`, `test_ai_engine.py` |
+| 6.1 Chief Orchestrator (durable state machine, no loops/dupes, budgets) | ✅ | `orchestration/{orchestrator,task_store,scheduler}.py` (Postgres tasks, leases, idempotency keys, bounded attempts, Defer) + AI `research_orchestrator` agent ✅ (real, Haiku 5.5, `docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md`) | `test_task_store.py`, `test_orchestrator.py`, `test_research_loop.py`; real run with kill -9 |
+| 6.2 Alpha Discovery (sources, rationale, rules, weaknesses, validation; untrusted input) | ✅ | `agents/alpha_discovery.py`, literature from real connectors | `test_prompt_injection.py`, `test_ai_engine.py`, `test_alpha_scope.py`; 17 real hypotheses with citations (`docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md` §6) |
+| 6.3 Quantitative Research | ✅ | `research_agents.py` `StrategyDesign` (features, params, failure modes) | `test_ai_engine.py`; real designs incl. new features (`docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md` §7) |
+| 6.4 Strategy Development (standard interface, tests, isolated until reviewed) | ✅ (repair escalation 🧪) | `research_agents.py` + `research/sandbox.py` (✅ isolation real) + look-ahead check; grammar extension review | `test_sandbox.py`, `test_ai_engine.py`; real code `ai:7:0`, `ai:8:0` passed sandbox + look-ahead (`docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md` §7) |
 | 6.5 Backtesting (costs, spread, slippage, delays, constraints; no fabricated data) | ✅ | `backtesting/{engine,costs}.py`, next-bar-open fills | `test_backtest_engine.py`; real runs |
-| 6.6 Optimization (dev data only, plateaus, budgets, all trials recorded) | ✅ / 🧪 | `optimization/grid.py` (plateau, budget 64), ledgered trials; AI optimization agent 🧪 | `test_metrics_optimizer.py`, `test_ai_engine.py` |
-| 6.7 Independent Critic (REJECTED/NEEDS_REVIEW/APPROVED_FOR_PAPER; no edits; no live approval) | ✅ deterministic, 🧪 LLM | `validation/critic.py` gates; LLM critic can only veto | `test_splits_and_critic.py`, `test_ai_engine.py` |
+| 6.6 Optimization (dev data only, plateaus, budgets, all trials recorded) | ✅ / 🧪 | `optimization/grid.py` (plateau, budget 64), ledgered trials; AI optimization agent ✅ (real, 2 runs) | `test_metrics_optimizer.py`, `test_ai_engine.py` |
+| 6.7 Independent Critic (REJECTED/NEEDS_REVIEW/APPROVED_FOR_PAPER; no edits; no live approval) | ✅ | `validation/critic.py` gates; LLM critic (Opus 5.5) can only veto: real reviews incl. one veto (`docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md` §7) | `test_splits_and_critic.py`, `test_ai_engine.py` |
 | 6.8 Market Intelligence (source + timestamp, point-in-time, LLM leakage caveat) | ❌ | Untrusted wrapper requires `published_at`; no news agent yet (Phase 3b) | — |
-| 6.9 Market Regime (interpretable first) | 🟡 | Causal SMA200 / volatility regimes in `memory.regime_sharpes` and grammar filters; HMM ❌ | `test_ai_engine.py` (regime in metrics) |
+| 6.9 Market Regime (interpretable first) | 🟡 | Causal SMA200 / volatility regimes in `memory.regime_sharpes` and grammar filters; HMM ✅ evaluated (`machine_learning/hmm.py`, causal forward filter, BIC-selected 2/3 states, real run: no edge over buy & hold, `ML_BASELINE_REPORT.md`); no runtime regime agent | `test_ai_engine.py`, `test_hmm_uses_filtered_not_smoothed_probabilities` |
 | 6.10 Portfolio Management | 🟡 | `portfolio/allocator.py` inverse-vol weights with position / correlation-group / gross caps; `portfolio/tracker.py` event-sourced book | `test_inverse_vol_weights_respect_position_group_and_gross_caps`; no strategy has reached paper yet, so no real allocation |
-| 6.11 Risk Guardian (deterministic hard limits) | 🧪 | `risk/engine.py`, kill switch | `test_risk_engine.py` |
-| 6.12 Execution Service (idempotent ids, reconciliation, partial fills, …) | 🧪 / ✅ replay | `execution/service.py`, `paper_venue.py` (SIMULATED venue): deterministic client ids, write-ahead, bounded retries, lookup after lost responses, rate limits, precision/min-notional, partial fills, cancels, stale remainders, reconciliation → kill switch | `tests/unit/test_paper_venue.py`, `tests/integration/test_paper_engine.py`; real-data parity replay 729 steps, reconciliation OK every step |
+| 6.11 Risk Guardian (deterministic hard limits) | 🧪 | `risk/engine.py` (increasing vs reducing orders, aggregate planned risk ≤ daily loss limit), durable kill switch with emergency actions independent of new bars, protection policy (stop → exit → incident + HALT) | `test_risk_engine.py`, `test_paper_hardening.py`, `test_pg_durable_kill_switch_is_enforced_across_connections` |
+| 6.12 Execution Service (idempotent ids, reconciliation, partial fills, …) | 🧪 / ✅ replay | `execution/service.py`, `paper_venue.py` (SIMULATED venue): decision identity vs per-generation authorisation, NOT_SENT recovery (no blind retransmission), strictly causal fills, venue-attached protective stops, atomic reservations under DB locks, DB unique constraints, bounded retries, lookup after lost responses, rate limits, precision/min-notional, partial fills, amend/cancel, reconciliation on a consistent snapshot → kill switch, lifecycle timestamps | `tests/unit/test_paper_venue.py`, `tests/unit/test_execution_hardening.py`, `tests/integration/test_paper_engine.py`, `tests/integration/test_paper_hardening.py`, `tests/integration/test_postgres_execution.py` (PostgreSQL 16), `tests/integration/test_review_findings.py` (independent review, 10/10 fixed), `tests/integration/test_oco_protection.py` (OCO exit hand-over: the stop stays until the exit fills; partial, simultaneous, rejected, crash, restart), `tests/integration/test_migrations_and_pool.py` (pool liveness with pool_size=1, Alembic migrations, DB role); real-data replays: parity 729/729 and multi-strategy 2,183/2,183 steps reconciled, 0 unprotected positions, 0 fills before acceptance (`docs/evidence/PHASE4_EXECUTION_AUDIT.md`) |
 | 6.13 Performance Auditor (suspend on deterioration, no auto-promotion to live) | 🧪 | `monitoring/paper_auditor.py`: shortfall vs cost assumption, drawdown on allocation, forward validation → SUSPENDED; never LIVE_CANDIDATE | `test_auditor_suspends_but_never_promotes`, `test_monitor_rejects_validated_strategy_that_no_longer_passes` |
 | 6.14 System Guardian (health, freshness, budgets, alerts) | 🟡 | `system_health` task, connector health, LLM availability, dashboard; alerts/Telegram ❌ | `test_orchestrator.py`, `test_llm_gateway.py` |
 
@@ -77,7 +80,16 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 ## §9 Machine learning
 | Req | Status | Evidence |
 |---|---|---|
-| Logistic regression, LightGBM, XGBoost, RF, HMM with purged temporal CV, calibration, versioning, drift, rollback | ❌ | `src/aiq/machine_learning/` empty. Next after paper trading per §9 ("only after simpler approaches") |
+| Logistic regression, LightGBM, XGBoost, RF, HMM evaluated | ✅ | `machine_learning/{models,hmm,pipeline}.py`; real study BTC/ETH 4h+1d, 100 configs, 20 validation looks → NO TRADE (`docs/ML_BASELINE_REPORT.md`, `docs/evidence/ml/`) | `test_ml_baselines.py` (17), `test_ml_study.py` (real data) |
+| Time-aware features, train-only preprocessing, label construction | ✅ | `features.py` (causal), scaler inside each pipeline, labels aligned to next-open execution, boundary-crossing labels dropped | `test_features_are_causal_prefix_invariant`, `test_preprocessing_is_fitted_on_training_rows_only`, `test_labels_*`, `test_dataset_drops_labels_crossing_the_split_boundary` |
+| Temporal CV with purging and embargo | ✅ | `cv.py` purged k-fold + purged walk-forward | `test_purged_kfold_*`, `test_purged_walk_forward_*` |
+| Hyperparameter search controls | ✅ | `config/ml.yaml` v2: budget 8 configs/family, seeded, nested per-fold selection, validation-look budget per market, prior ML configs counted in DSR; every config ledgered (`ml_cv`) | `test_search_budget_is_a_hard_cap_and_seeded`, `test_ml_study.py` |
+| Feature importance, calibration evaluation | ✅ | native + permutation importance; reliability table, ECE, Brier/log-loss vs base rate | `test_classification_and_calibration_metrics`; real values in the report |
+| Model versioning, reproducible training, rollback | ✅ | `registry.py` (2026-12-13): DB-authoritative append-only registry (`ml_models`, `ml_evaluations`, `ml_events`), artifact loaded only if it matches the DB digest, activation re-derives the decision from stored inputs with current gates and verifies dataset/feature/protocol/ledger bindings, production activation owner-signed, rollback revalidates targets or suspends | `test_ml_baselines.py` (31 incl. malicious pickle, symlink, ledger tamper, concurrency), `test_ml_study.py` (real data, incl. validation-look budget) |
+| Data drift monitoring | 🧪 | PSI vs stored training profile; scheduled `ml_drift_check` (daily) with automatic rollback for ACTIVE models; research drift validation vs dev measured on real data (PSI > 0.25, volatility features) | `test_drift_*`, `test_scheduled_drift_check_rolls_back_an_active_model_on_alert`; no model active, so no real operational drift run yet |
+| Promotion only with incremental value vs simpler baselines after costs | ✅ | `promotion_decision`: all hard gates + DSR (ML-config and validation-reuse contexts) + beat B&H, SMA-200, exposure-matched and simpler ML families by ≥ 0.2 Sharpe; `activate` refuses otherwise; nothing auto-activates | `test_ml_study.py`; real run: 0/20 eligible |
+| ML models in the strategy lifecycle / paper | ❌ | Not wired: an eligible model would go to the Critic path first; none eligible |
+| Deep learning / RL | ❌ (by design) | §9: only after the simpler approaches; they show no edge yet |
 
 ## §10 Validation standards
 | Req | Status | Evidence |
@@ -95,7 +107,7 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 | Benchmark comparison | ✅ | Soft gate vs buy & hold |
 | Holdout ledger, no iterative optimisation on holdout, reuse ≠ untouched | ✅ | `holdout_access` (0 accesses); F1 in the audit |
 | Count of attempted strategies/configurations | ✅ | Ledger (`grid_dev` 1,212 configs, 121 validation looks at audit time) |
-| Prospective forward validation | 🧪 | `validation/forward.py` on bars after paper enrolment only (frozen config, never used for tuning); `test_forward_validation_only_uses_bars_after_forward_start`. Research splits unchanged; no strategy enrolled yet |
+| Prospective forward validation | 🧪 | `validation/forward.py` on bars after paper enrolment only; frozen config enforced by ORM guard + DB trigger + per-step hash check; missing bars → DATA_INCOMPLETE; paper execution metrics reported separately from the theoretical forward backtest; `test_forward_validation_only_uses_bars_after_forward_start`, `test_frozen_configuration_cannot_be_modified`, `test_pg_frozen_enrollment_trigger`, `test_forward_validation_reports_gaps_and_delay_and_never_passes_with_missing_bars`, `test_research_code_never_reads_paper_or_forward_results`. No strategy enrolled yet (no real forward data) |
 
 ## §11 Metrics
 | Req | Status | Evidence |
@@ -103,7 +115,7 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 | Gross/net/annualised returns, Sharpe, Sortino, Calmar, DSR, MaxDD, PF, expectancy, win rate, avg win/loss, exposure, turnover, trades, costs, tail risk (VaR/CVaR), benchmark-relative | ✅ | `backtesting/metrics.py`; `test_metrics_optimizer.py` |
 | Slippage as separate metric | 🟡 | `impact_costs` (modelled) |
 | Strategy correlation | 🟡 | Behavioural signature correlation (novelty), no portfolio correlation report |
-| AI/infra operating costs | ✅ / ⏳ | Per-agent LLM cost accounting + dashboard (🧪); real spend pending |
+| AI/infra operating costs | ✅ | Per-agent LLM cost accounting with request ids; real spend 0.70 USD for 7 runs (`docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md` §4) |
 | Confidence intervals | ✅ | Sharpe CI95 (block bootstrap) |
 | NO TRADE when nothing passes; never lower standards | ✅ | Real runs: all NO TRADE; thresholds unchanged (test) |
 
@@ -120,7 +132,7 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 | Item | Status |
 |---|---|
 | Python, Postgres, DuckDB/Parquet, pytest, Docker Compose | ✅ |
-| Anthropic API for runtime agents | ⏳ (implemented; real calls pending key) |
+| Anthropic API for runtime agents | ✅ real calls (`docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md`) |
 | Paper execution | 🧪 Own engine instead of Freqtrade (decision in `docs/PAPER_TRADING_GUIDE.md`) |
 | FastAPI + Next.js + charts | ❌ Phase 5 (interim: read-only stdlib dashboard `aiq dashboard`) |
 | Telegram | ❌ Phase 5 |
@@ -129,7 +141,7 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 ## §14 AI model and cost management
 | Req | Status | Evidence |
 |---|---|---|
-| Provider interface, models by task complexity, verified model ids | 🧪⏳ | `agents/llm.py`, `llm.yaml` v2 (Haiku/Sonnet/Opus 5.5, escalation); `test_model_choice_by_agent_*`, `test_escalation_tier` |
+| Provider interface, models by task complexity, verified model ids | ✅ selection + fallback real; escalation 🧪 | `agents/llm.py`, `llm.yaml` v2 (Haiku/Sonnet/Opus 5.5, escalation); `test_model_choice_by_agent_*`, `test_escalation_tier` |
 | Daily/monthly caps, per-agent token budgets | 🧪 | Atomic worst-case reservations; `test_daily_spending_cap_*`, `test_concurrent_reservations_never_exceed_the_daily_cap` |
 | Caching, bounded retries, dedup, fallback, structured output validation, usage + latency | 🧪 | `test_llm_gateway.py` |
 | Deterministic engine continues when the LLM is unavailable | ✅ | Real run without a key: `PAUSED_NO_CREDENTIAL`, deterministic research unaffected (`docs/evidence/ai_engine/`) |
@@ -138,7 +150,7 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 | Req | Status | Evidence |
 |---|---|---|
 | Historical OHLCV ingestion with validation, UTC, raw vs processed, versioned datasets, documented sources | ✅ | `market_data/*`, checksums; `test_data_and_config.py` |
-| Real-time ingestion | 🟡 | `ArchiveBarFeed`: checksum-verified Binance DAILY archives (real, ~1 day latency; `docs/evidence/paper/feed_check_real.json`). Exchange REST/WebSocket blocked by network policy |
+| Real-time ingestion | ⏳ | Public, credential-free providers with failover (`market_data/rest_feed.py`, `config/markets/data_feeds.yaml`): Binance public REST primary, checksum-verified daily archives fallback, Coinbase public reference cross-check; decision-time integrity gate (`market_data/integrity.py`: incomplete, duplicates, off-grid/unclosed timestamps, missing bars, inconsistent prices, reference deviation, outages) → NO TRADE. **Externally verified** from a GitHub-hosted runner: all 6 series fresh + valid (`docs/evidence/market_data/ci_binance_rest_check_run49105526385.json`); archive fallback verified here (`archive_check_20261213.json`). Pending: the same check on the owner's VPS. Tests `test_market_data_integrity.py` |
 | Extensible interfaces (trades, order book, funding) | 🟡 | `DataNeed` enum; only OHLCV implemented |
 | Synthetic data only in labelled tests | ✅ | `synthetic_ohlcv` docstrings, test headers |
 
@@ -149,9 +161,9 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 | Never expose keys in frontend/logs/git/LLM context | ✅ | Log redaction, secret scan, empty sandbox env; `test_credentials.py` |
 | Prompt-injection protection | ✅ | `untrusted.py`, schema-only outputs; `test_prompt_injection.py` |
 | Generated code in a restricted environment without secrets | ✅ | Sandbox (nobody, no network, rlimits, empty env); `test_sandbox.py`, `docs/evidence/ai_engine/sandbox_isolation.txt` |
-| Least privilege, separate keys, trade-only/no-withdrawal, IP restriction | 🟡 | Policy in `SECURITY.md`; exchange keys not used yet |
-| Authentication, RBAC, audit logging | 🟡 | Tool-call audit + ledger ✅; dashboard token only, no RBAC ❌ |
-| Dependency scanning, backups | ❌ | Phase 5 |
+| Least privilege, separate keys, trade-only/no-withdrawal, IP restriction | 🟡 | Policy in `SECURITY.md`; PostgreSQL runtime role without UPDATE/DELETE on audit tables (`infrastructure/postgres/roles.sql`, `test_postgres_database_role_cannot_rewrite_append_only_logs`); runtime container user cannot edit config; exchange keys not used yet |
+| Authentication, RBAC, audit logging | 🟡 | Owner actions need Ed25519-signed, scoped, expiring, single-use tokens ✅; owner key `owner-1` registered (owner-confirmed 2026-12-13); key-set pinning against unauthorised key replacement, signed rotation, immediate revocation, 72 h recovery, passphrase-encrypted keys (`security/owner_auth.py`, migration 0004, `tests/security/test_owner_key_security.py`, guide `docs/OWNER_KEY_SECURITY_GUIDE.md`) 🧪; tool-call audit + ledgers with recomputed hash chains ✅; dashboard token only, no multi-user RBAC ❌ |
+| Dependency scanning, backups | 🟡 | CI (`.github/workflows/ci.yml`, job `security`): pip-audit on the locked export + secret scan, bandit in `lint` ✅ (green on GitHub runners); `aiq db backup` (pg_dump, 0600) + restore docs (`docs/BACKUP_AND_RECOVERY.md`, `test_backup_and_restore_round_trip`), cron + off-host procedure in `docs/DEPLOYMENT_GUIDE.md` §8; restore drills on the VPS: operator, not yet done |
 | Authorization before paid services / real money | ✅ | Owner approved Claude API with caps; live disabled |
 
 ## §17 Dashboard
@@ -164,16 +176,17 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 ## §18 Autonomous operation
 | Req | Status | Evidence |
 |---|---|---|
-| Scheduled data updates, evaluation, discovery, backtesting, validation, health | ✅ / ⏳ | `config/schedules/default.yaml` (data_refresh, research_cycle watchdog, ai_research_cycle, connector_health, strategy_monitor, system_health) |
+| Scheduled data updates, evaluation, discovery, backtesting, validation, health | ✅ / ⏳ | `config/schedules/default.yaml` (data_refresh, research_cycle watchdog, ai_research_cycle, connector_health, strategy_monitor, system_health, ml_drift_check) |
 | Persistent state across restarts, bounded concurrency, recovery, safe shutdown | ✅ | Real kill -9 / Docker restart run; `test_restart_recovery_*`, `test_interrupted_ai_task_resumes_*` |
-| Daily/weekly/monthly reports | ❌ | Per-cycle reports only (`reports/cycles/`) |
+| Daily/weekly/monthly reports (performance, costs, risks, failed strategies, successful experiments, operational issues, recommended actions) | ✅ | `monitoring/reports.py`, scheduled `periodic_reports` (hourly tick, one report per closed UTC day / ISO week / month), `aiq report`; generated from the real platform DB (`docs/evidence/reports/`); 2026-12-13: bounded catch-up, atomic locked writes, period vs current health, freshness per symbol/timeframe, time-weighted returns excluding `capital_flows` | `test_periodic_reports.py` (9); delivery by Telegram/email ❌ (needs a bot token: owner decision) |
 
 ## §19 Deployment and promotion
 | Req | Status | Evidence |
 |---|---|---|
 | Default research/paper; live needs owner authorization | ✅ | `Settings._fail_closed`; `test_live_mode_fails_closed`, `test_unauthorized_live_activation_is_blocked` |
-| Material modification returns to validation; AI strategies never bypass paper | ✅ | Code-hash versioning; AI strategies max state VALIDATED; adoption of extensions needs owner |
+| Material modification returns to validation; AI strategies never bypass paper | ✅ | Code-hash versioning; AI strategies max state VALIDATED; validated components are adopted automatically into the isolated experimental RESEARCH registry only (`research/adoption.py`, no lifecycle/paper/live effect; `test_ai_engine.py` adoption tests) |
 | Environments 1–5 | 🟡 | Dev, research sandbox, backtesting ✅; paper 🧪 (simulated venue, real data); live ❌ (disabled) |
+| Deployment package (VPS), CI | 🟡 | `docs/DEPLOYMENT_GUIDE.md`; hardened `docker-compose.yml` (health checks, limits, log rotation, read-only FS, localhost-only ports, migrate one-shot); GitHub Actions CI: Docker image build + Compose startup + health checks pass on a GitHub-hosted runner (isolated staging) ✅; not deployed to the owner's server (needs authorisation); branch protection must be enabled by the owner (proxy refuses settings writes) |
 
 ## §20 Repository structure, CLAUDE.md, subagents
 ✅ Layout per §20 (`src/aiq/...`, `config/`, `tests/{unit,integration,regression,security}`), `CLAUDE.md`,
@@ -181,14 +194,16 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 
 ## §21 Acceptance criteria
 See `docs/TEST_REPORT.md`:
-- Partial fills, execution-side connectivity loss and emergency cancel/flatten are covered for the paper venue
-  (Phase 4, tests in `tests/unit/test_paper_venue.py`, `tests/integration/test_paper_engine.py`). Live orders don't exist.
+- Partial fills, execution-side connectivity loss, crash recovery without retransmission, protection failures and
+  emergency cancel/flatten without a new bar are covered for the paper venue (Phase 4 + execution audit, tests in
+  `tests/unit/test_execution_hardening.py`, `tests/integration/test_paper_hardening.py`,
+  `tests/integration/test_postgres_execution.py`). Live orders don't exist.
 - End-to-end research on real data with an independent verdict: ✅. The result was NO TRADE.
 - Paper trading support: 🧪 simulated venue on real data (Phase 4, `docs/PAPER_TRADING_GUIDE.md`).
 
 ## §22–23 Roadmap and deliverables
 - Phases 0–2 are ✅.
-- Phase 3 (Strategy Factory) is ✅ deterministic and 🧪/⏳ AI.
+- Phase 3 (Strategy Factory) is ✅ deterministic and ✅ AI (real runs; no approved strategy yet).
 - Phases 4–7 are ❌.
 - Deliverables: all present except `PAPER_TRADING_GUIDE.md` and `DEPLOYMENT_GUIDE.md`. Interim deployment steps
   are in `OPERATIONS_RUNBOOK.md` and `AI_AGENT_RUNTIME.md`.
@@ -207,16 +222,16 @@ See `docs/TEST_REPORT.md`:
 ## §26 Full Autonomy Mode
 | Req | Status | Evidence |
 |---|---|---|
-| Optional mode, disabled by default, owner-authorised | ❌ | Not implemented. Nothing can trade, so there is nothing to authorise |
-| Autonomous discovery, development, backtesting, optimisation, validation | ✅ deterministic / 🧪⏳ AI | Research loop (real), AI engine (simulated; real pending) |
+| Optional mode, disabled by default, owner-authorised | 🧪 | `risk/autonomy.py` + `config/autonomy.yaml` v2 (disabled): owner authorisation by signed token (not a CLI flag) bound to mandate + risk-limits hash, expiry, revocation under a DB lock, kill switch unavailable → SUSPENDED, schema-validated config, evidence read from trusted records only, append-only hash chain with recomputed hashes and unique prev_hash; never-autonomous actions (capital, limits, leverage, permissions) always denied; gated promotion / staged capital checks; `aiq autonomy`. No live path exists, so live promotion is always denied (`docs/FULL_AUTONOMY_MODE.md`) | `test_autonomy_mode.py` (35 incl. adversarial), `tests/acceptance/test_integrated_acceptance.py::test_live_execution_is_impossible` |
+| Autonomous discovery, development, backtesting, optimisation, validation | ✅ | Research loop (real) and AI engine (real: 7 runs, 2 code strategies evaluated, `docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md`) |
 | Continuous research and improvement; NO TRADE doesn't stop research | ✅ | `test_no_trade_does_not_stop_research_*`, real 14-cycle run |
 | Automatic operational recovery | ✅ | Leases, watchdogs, restart recovery (real) |
 | Champion–Challenger with independent forward testing | 🟡 | Champion–challenger + one-time ledgered holdout confirmation (`test_champion_challenger_*`); champions auto-enrol in paper + forward validation 🧪 (`test_registry_paper_strategies_are_enrolled_automatically`) |
 | Autonomous paper trading, promotion, reallocation, execution, suspension/retirement, staged capital | 🟡 | Paper: scheduled `paper_step`/`paper_reconcile`/`paper_audit`, auto-enrolment, reallocation, suspension 🧪. Promotion to live and staged capital ❌ (owner only, Phase 7) |
 | Never expand capital, limits, leverage or permissions without approval | ✅ | No code path can; config changes need owner (CLAUDE.md, tests) |
 | AI code never touches production infrastructure / bypasses pipeline | ✅ | Sandbox, no deployment tools for agents |
-| Rollback, emergency suspension, immutable audit logs | 🟡 | Kill switch + ledger ✅; rollback ❌ |
-| Runs without Claude Code / browser | ✅ | Docker service, own credentials |
+| Rollback, emergency suspension, immutable audit logs | 🟡 | Kill switch + ledger ✅; ML model rollback ✅ (automatic on drift, `test_scheduled_drift_check_*`); strategy-version rollback ❌ |
+| Runs without Claude Code / browser | ✅ deterministic / 🟡 AI | Docker service with own credentials (real, without LLM); real AI runs used a detached orchestrator process that no Claude Code turn drives, inside the development container. A real-LLM run on an owner host is pending |
 
 ## §27 Connectors and integration
 | Req | Status | Evidence |
@@ -239,12 +254,22 @@ See `docs/TEST_REPORT.md`:
 | 27.8 Deliverables CONNECTORS, CONNECTOR_SECURITY_POLICY, templates, health monitoring, integration tests | ✅ | `docs/CONNECTORS.md`, `docs/CONNECTOR_SECURITY_POLICY.md`, `config/connectors/_template.yaml`, `connector_health`, `test_ai_engine.py` (fixture), real calls |
 | 27.8 CONNECTOR_REGISTRY.md, INTEGRATION_ARCHITECTURE.md | ❌ | To write (content partly in CONNECTOR_STATUS / AI_RESEARCH_ENGINE) |
 
-## Biggest open items (prioritised)
-1. **Real Claude API verification.** Three real AI research cycles are running in the separate session that holds
-   the key (`docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md`).
-2. **Phase 4.** Exchange adapter (paper), execution service (idempotency, reconciliation, partial fills),
-   portfolio, paper performance auditor, forward validation.
-3. **Phase 5.** FastAPI + Next.js dashboard, Telegram alerts, daily/weekly/monthly reports, RBAC, dependency
-   scanning, backups.
-4. **§9 ML baselines** with purged CV. **Market Intelligence agent** with point-in-time news.
-5. **§26 Full Autonomy Mode switch** (owner-authorised), staged capital, rollback.
+## Remaining mandatory requirements (prioritised, 2026-12-13 final integration acceptance)
+Resolved since the previous list: Anthropic credit topped up and automatic `PAUSED_BILLING` recovery verified for
+real; Docker build + Compose start verified on GitHub-hosted CI; fresh public market data verified from CI
+(`docs/evidence/FINAL_INTEGRATION_ACCEPTANCE.md`).
+
+| # | Requirement (spec) | Status | Next step |
+|---|---|---|---|
+| 1 | Secure deployment + disaster recovery (§13, §16, §19) | 🟡 package + staging CI | owner authorises a VPS; run DEPLOYMENT_GUIDE; restore drill |
+| 2 | Real-time market data on the deployment (§15, §27.2) | ⏳ verified from CI | `aiq market-data-check --require-fresh` on the VPS |
+| 3 | Prospective forward validation (§10, §26) | 🟡 engine exists; needs fresh data + a paper strategy | runs automatically once 2 holds and a strategy reaches paper |
+| 4 | Operational monitoring + Telegram notifications (§6.14, §17, §18, §27.2) | 🟡 health checks, reports; ❌ Telegram | owner creates a bot token (free) → delivery of incidents/reports |
+| 5 | Professional FastAPI + Next.js dashboard (§13, §17) | ❌ (interim stdlib dashboard) | Phase 5 |
+| 6 | Authentication + role-based access control (§16, §17) | 🟡 owner Ed25519 ✅; ❌ user roles | with the FastAPI dashboard |
+| 7 | Market Intelligence Agent (§6.8) | ❌ | point-in-time news/sentiment from allowed public sources |
+| 8 | Champion–Challenger lifecycle with forward testing (§26) | 🟡 | forward-test gate for challengers (needs 2–3) |
+| 9 | Autonomous paper promotion and replacement (§26) | 🟡 | after 3/8 |
+| 10 | Portfolio optimisation (§6.10) | 🟡 inverse-vol + caps | correlation/risk-budget optimiser when ≥2 strategies |
+| 11 | Full Autonomy Mode integration (§26) | 🟡 switch + mandate binding, **disabled** | stays disabled; only with owner-signed authorisation |
+| 12 | ML in the strategy lifecycle (§9) | ❌ none eligible | re-run study protocol v2 |

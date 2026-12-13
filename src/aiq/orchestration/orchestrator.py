@@ -171,9 +171,17 @@ class Orchestrator:
         with ThreadPoolExecutor(max_workers=self.concurrency) as pool:
             return list(pool.map(self._execute, tasks))
 
-    def run_forever(self, poll_seconds: float = 5.0, tick: Callable[[datetime], None] | None = None) -> None:
-        """Main loop. `tick` (e.g. Scheduler.tick) runs each iteration. Stops cleanly after in-flight tasks."""
+    def run_forever(self, poll_seconds: float = 5.0, tick: Callable[[datetime], None] | None = None,
+                    heartbeat_path: str | None = None) -> None:
+        """Main loop. `tick` (e.g. Scheduler.tick) runs each iteration. Stops cleanly after in-flight tasks.
+        `heartbeat_path`: a file touched every iteration, read by the container health check (`aiq health`)."""
         while not self._stop.is_set():
+            if heartbeat_path:
+                try:
+                    with open(heartbeat_path, "w") as fh:
+                        fh.write(datetime.now(UTC).isoformat())
+                except OSError as exc:  # never fatal: the health check reports the stale heartbeat
+                    log.warning("heartbeat file %s not writable: %s", heartbeat_path, exc)
             if tick:
                 tick(datetime.now(UTC))
             if not self.run_once():

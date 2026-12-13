@@ -1,0 +1,33 @@
+{
+  "credential_source": "env:AIQ_ANTHROPIC_API_KEY (fingerprint 9866259a)",
+  "enabled": true,
+  "availability": {
+    "status": "ACTIVE",
+    "available": true,
+    "reason": "API reachable, credential present, budget available",
+    "spent_today_usd": 0.0,
+    "spent_month_usd": 0.0,
+    "daily_cap_usd": 2.0,
+    "monthly_cap_usd": 30.0,
+    "credential_source": "env:AIQ_ANTHROPIC_API_KEY (fingerprint 9866259a)"
+  },
+  "call_error": "LLMUnavailable: claude-haiku-5-5: HTTP 401: authentication/permission failed",
+  "usage_all_time": [
+    {
+      "agent": "runtime_check",
+      "model": "claude-haiku-5-5",
+      "status": "auth_error",
+      "calls": 1,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cost_usd": 0.0,
+      "avg_latency_ms": 88
+    }
+  ],
+  "usage_summary": {
+    "today_usd": 0.0,
+    "month_usd": 0.0,
+    "daily_cap_usd": 2.0,
+    "monthly_cap_usd": 30.0
+  }
+}

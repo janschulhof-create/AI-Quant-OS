@@ -1,6 +1,6 @@
 {
   "label": "ENGINEERING CHECK on real development-split data; probe strategy is NOT validated; SIMULATED fills",
-  "generated_at": "2026-12-12T20:28:35.911026+00:00",
+  "generated_at": "2026-12-12T22:07:50.654055+00:00",
   "dataset_id": "2e925ab2f7ece7ec5f90e3a181141e08092632ca26e5ba685e8d1e754f1e8b4b",
   "symbol": "BTCUSDT",
   "timeframe": "1d",
@@ -11,20 +11,20 @@
   "steps": 729,
   "reconciliation_ok_steps": 729,
   "paper": {
-    "fills": 41,
-    "market_fills": 40,
+    "fills": 27,
+    "market_fills": 26,
     "stop_fills": 1,
     "max_fill_price_error_bps_vs_next_open_model": 0.0,
-    "final_equity": 99945.92107301916,
-    "return": -0.0005407892698084948,
-    "avg_gross_exposure": 0.006546518561370274
+    "final_equity": 99923.95898984687,
+    "return": -0.0007604101015312725,
+    "avg_gross_exposure": 0.0063527687936294815
   },
   "backtest": {
     "fills": 40,
     "return": -0.0017590353300619421,
     "avg_exposure": 0.4087786501316613
   },
-  "in_position_agreement": 0.9972527472527473,
+  "in_position_agreement": 0.9546703296703297,
   "notes": [
     "Paper positions are capped by the risk engine (0.25% planned risk per trade with a 3xATR stop), so paper exposure is a fraction of the backtester's 100% exposure; returns are not expected to match.",
     "Disagreement in in-position bars comes from protective stop-outs (paper) and risk-capped sizing."

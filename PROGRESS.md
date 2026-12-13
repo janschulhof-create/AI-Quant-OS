@@ -1,6 +1,6 @@
 # PROGRESS
 
-_Last updated: 2026-12-12 (Phase 4 paper trading)_
+_Last updated: 2026-12-13 (final integration acceptance of PR #12)_
 
 ## Completed (verified by tests or runs)
 - [x] Phase 0 discovery and architecture docs
@@ -19,32 +19,75 @@ _Last updated: 2026-12-12 (Phase 4 paper trading)_
       with kill -9/restart documented in `docs/evidence/AUTONOMY_EVIDENCE.md`
 - [x] AI research engine (PR #3): 6 runtime agents, sandbox (real isolation), 5 literature connectors (4 verified
       real), research memory, secure Claude API config, auto pause/resume, atomic budget reservations, per-agent costs,
-      dashboard, grammar extension registry, validation-reuse DSR; 155 tests green. Real-API runs: in progress
-      (separate session with the owner's key). Requirements audit: `docs/REQUIREMENTS_TRACEABILITY_MATRIX.md`
+      dashboard, grammar extension registry, validation-reuse DSR; 155 tests green. Requirements audit:
+      `docs/REQUIREMENTS_TRACEABILITY_MATRIX.md`
+- [x] Real Claude API acceptance run (2026-12-12): 7 genuine AI research runs (6 started by the scheduler), 17
+      hypotheses with real citations, 2 new-mechanism strategies coded by Claude, sandboxed, optimised, validated
+      and criticised (both REJECTED → NO TRADE), 1 grammar extension proposed, 0.70 USD. 8 defects found by the real
+      runs fixed with regression tests; 162 tests green. Evidence: `docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md`
 
 - [x] Phase 4 paper trading (SIMULATED venue, real market data): execution service (idempotent client ids,
       write-ahead, bounded retries, rate limits, precision, partial fills, cancels, reconciliation), durable kill
       switch, portfolio tracker + allocator, forward-only paper engine, forward validation, paper performance auditor,
       scheduled tasks and CLI; 187 tests green; real-data parity replay and live daily-archive feed check
       (`docs/evidence/paper/PAPER_TRADING_EVIDENCE.md`)
+- [x] Phase 4 execution audit / hardening (corrective PR after an independent review): no blind retransmission
+      after crashes (NOT_SENT + fresh per-generation authorisation), strictly causal fills, venue-attached protective
+      stops + protection policy, atomic reservations under DB locks, emergency actions without a new bar, DB unique
+      constraints, PostgreSQL concurrency tests, frozen-config guards, paper vs theoretical metrics; all 7 findings
+      reproduced on the pre-fix code; 243 tests green on PostgreSQL 16; independent review: 9 of 10 findings fixed; multi-strategy real-data replay
+      (`docs/evidence/PHASE4_EXECUTION_AUDIT.md`)
+- [x] §9 ML baselines (logistic, RF, LightGBM, XGBoost, HMM) with purged CV, calibration, versioning, drift
+      monitoring and rollback; real study BTC/ETH 4h+1d → NO TRADE (0/20 eligible); 208 tests green
+      (`docs/ML_BASELINE_REPORT.md`)
+- [x] §26 Full Autonomy Mode switch (disabled by default, owner-only, mandate-bound, fail closed); live promotion
+      stays impossible until Phase 7 (`docs/FULL_AUTONOMY_MODE.md`)
+- [x] Integration of PRs #7–#11 with the owner's review findings fixed (2026-12-13, branch
+      `claude/project-thread-em1245`): signed owner authorisation, trusted autonomy evidence, DB-authoritative ML
+      registry, OCO stop protection and suspension policy, Alembic migrations + backups + DB role, robust periodic
+      reports, automatic research adoption (experimental scope), evidence redaction and citation check, billing-aware
+      AI pause. Full suite on PostgreSQL + real data green (`docs/evidence/INTEGRATED_SYSTEM_ACCEPTANCE.md`)
+
+- [x] Final integration acceptance of PR #12 (2026-12-13, `docs/evidence/FINAL_INTEGRATION_ACCEPTANCE.md`):
+      GitHub Actions CI (lint/bandit, full suite on PostgreSQL + real data, migrations, secret scan, pip-audit,
+      Docker image build + Compose startup + health checks on GitHub runners); real billing recovery from
+      `PAUSED_BILLING` after the top-up; 4 genuine autonomous AI runs (2 code strategies beyond the grammar, Critic
+      veto, REJECTED → NO TRADE, 1 automatic experimental adoption, 0.71 USD); owner key `owner-1` registered;
+      key-set pinning/rotation/revocation/72 h recovery and encrypted owner keys; public market-data failover with an
+      integrity gate (Binance REST fresh 6/6 verified from CI); VPS deployment guide. 396 tests green.
 
 ## Outstanding
-- [ ] CI (GitHub Actions) running tests on every PR
-- [ ] Switch on real LLM calls (needs an Anthropic credential in the runtime environment)
+- [x] Anthropic credit topped up 2026-12-13; automatic recovery from `PAUSED_BILLING` verified for real
+- [x] Docker image build + Compose startup verified on GitHub-hosted CI (blocked only in the dev container)
+- [ ] **Owner action:** enable branch protection on `main` with required checks lint/tests/security/docker (the
+      environment's GitHub proxy refuses settings writes)
+- [ ] **Owner authorisation:** deploy to a VPS per `docs/DEPLOYMENT_GUIDE.md`; run `aiq market-data-check` there
+- [ ] ML study under protocol v2 (`ml-eval-v2`)
+- [x] CI (GitHub Actions) running tests on every PR (`.github/workflows/ci.yml`)
 - [ ] Portfolio-level evaluation, regime analysis (Phase 3); cross-run trial accounting done for loop candidates
 - [ ] Deploy the orchestrator as a long-running service on a host the owner controls (the dev container is ephemeral)
 - [ ] A strategy that reaches PAPER_TRADING (none so far: every research run ended NO TRADE)
-- [ ] Fresher market data for 1h/4h paper trading (exchange API access needs owner approval of a network host)
-- [ ] Dashboard, reports, Telegram (Phase 5)
-- [ ] Deliverables still to write: DEPLOYMENT_GUIDE, CONNECTOR_REGISTRY,
-      INTEGRATION_ARCHITECTURE (in their phases); OPERATIONS_RUNBOOK covers Phase 2 only
+- [x] Fresh public market data: Binance public REST primary + archive fallback + Coinbase reference, integrity gate;
+      verified fresh from CI (still to be checked on the VPS)
+- [x] Daily/weekly/monthly reports (§18), scheduled; `docs/evidence/reports/`
+- [ ] Dashboard, Telegram/email delivery of reports (Phase 5; Telegram needs a bot token = owner decision)
+- [ ] ML study v2: 1h timeframe, volatility-normalised features (pre-register before running); wire an eligible
+      model into the Critic / paper path (none eligible so far)
+- [x] DEPLOYMENT_GUIDE, OWNER_KEY_SECURITY_GUIDE (Czech), MARKET_DATA_PROVIDERS; runbook production section
+- [ ] Deliverables still to write: CONNECTOR_REGISTRY, INTEGRATION_ARCHITECTURE (in their phases)
 
 ## Known issues / limitations
 - arXiv is blocked by the dev container's network policy; LLM discovery is off until a credential exists. The loop
   currently explores the deterministic grammar only.
 - Validation window 2023–2024 is a single bull regime. No strategy beat buy-and-hold's Sharpe there.
-- No alembic migrations yet: the schema is created via SQLAlchemy metadata, and Postgres guards come from idempotent SQL.
-- Development container can't reach exchange APIs (proxy allowlist). Only the S3 archive origin is reachable.
+- Resolved 2026-12-13: migrations (Alembic), exit hand-over gap (OCO), pool liveness (R10), and the owner's answers to
+  the execution-audit questions (1 % cap kept; strictly reducing orders allowed; stops kept under CANCEL_AND_HALT).
+- Protective stops are not a guaranteed maximum loss (gaps fill beyond the stop).
+- Owner public key `owner-1` registered 2026-12-13 (owner-confirmed). The key set is pinned on first use; changes
+  need a signed rotation.
+- Development container can't reach exchange APIs (proxy allowlist); CI runners and a VPS can.
+- The repository is public: evidence must stay free of secrets (provider request ids in old PR #7 history are not
+  credentials; squash merge does not remove them from PR history).
 - Datasets end 2026-11-30 (monthly archives only); daily archives are planned for Phase 3.
 - Operator jurisdiction / exchange accessibility not confirmed (assumption A8).
 

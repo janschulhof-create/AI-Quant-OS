@@ -1,0 +1,43 @@
+# PAID Claude API checks. Manual only, never on pull requests or pushes, gated by the `paid-api` environment
+# (configure required reviewers = the owner in Settings → Environments). The key comes from that environment's
+# secret AIQ_ANTHROPIC_API_KEY. The platform's hard caps (2 USD/day, 30 USD/month, config/agents/llm.yaml) apply;
+# this job's own cap is one tiny integration call plus the two opt-in real tests (well below 0.10 USD).
+name: real-api
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type PAID to run billed Claude API checks"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-api
+  cancel-in-progress: false
+
+jobs:
+  real-api:
+    if: ${{ inputs.confirm == 'PAID' }}
+    runs-on: ubuntu-24.04
+    environment: paid-api
+    timeout-minutes: 20
+    env:
+      AIQ_ANTHROPIC_API_KEY: ${{ secrets.AIQ_ANTHROPIC_API_KEY }}
+      AIQ_DATABASE_URL: sqlite:///ci-real-api.db
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - run: pip install "uv==0.11.32"
+      - run: uv sync --frozen
+      - name: Integration check (probe + one tiny call, costs recorded)
+        run: uv run aiq llm-check
+      - name: Opt-in real tests
+        env: {AIQ_RUN_REAL_LLM_TESTS: "1"}
+        run: uv run pytest -q tests/real
+      - name: Cost of this run
+        run: uv run aiq cost-report --out cost-report.html && uv run aiq status

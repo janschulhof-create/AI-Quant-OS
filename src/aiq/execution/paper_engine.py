@@ -1,13 +1,21 @@
 """Paper Trading Engine: runs PAPER_TRADING strategies forward on new market data against the simulated venue.
 
 One `step(now)` (scheduled, idempotent, restart-safe):
- 1. refresh the durable kill switch; enrol new PAPER_TRADING strategies (frozen config) and retire others;
- 2. pull fills / refresh orders from the venue (execution service sync);
- 3. per (symbol, timeframe): fetch CLOSED bars; match the venue on bars after the cursor (orders decided at a
-    bar's close fill no earlier than the next bar's open); keep protective stops in place; cancel stale remainders;
- 4. decide target exposure at the latest bar close -> sized order intent (allocation x exposure, capped by the
-    risk-per-trade limit with an ATR protective stop) -> RiskEngine -> venue;
- 5. snapshot the portfolio, reconcile with the venue, write an audit event.
+ 1. refresh the durable kill switch; enrol new PAPER_TRADING strategies (frozen config) and retire others; verify
+    every frozen configuration (hash) -> mismatch suspends the enrolment and raises an incident;
+ 2. pull fills / refresh orders from the venue (execution service sync; unsent orders become NOT_SENT, never resent);
+ 3. EMERGENCY handling, independent of new bars or signals: FLATTEN cancels risk-increasing orders and sends exits
+    for every position; CANCEL_AND_HALT cancels everything (including recorded-but-unsent orders);
+ 4. per (symbol, timeframe): fetch CLOSED bars; match the venue on bars after the cursor (strict causality: an
+    order only fills on a bar that opened at or after its acceptance); cancel stale remainders;
+ 5. PROTECTION: every held quantity that is not already being sold is covered by a protective stop. Entries carry a
+    venue-attached stop (protected from the first fill, across catch-up bars and crashes); any shortfall is topped
+    up; if a stop cannot be placed -> incident + market exit of the unprotected quantity; if that also fails ->
+    incident + kill switch HALT_NEW_ORDERS (safe recovery policy);
+ 6. decide target exposure at the latest bar close -> sized order intent (allocation x exposure, capped by the
+    risk-per-trade limit with an ATR protective stop) -> fresh authorisation + RiskEngine with reservations -> venue;
+    protection is re-checked afterwards (re-protects if an exit was rejected);
+ 7. snapshot the portfolio, reconcile with the venue, write an audit event.
 
 Forward-only: an enrolment's `forward_start` is the first bar opening after enrolment. No bar before it is ever
 matched, evaluated or reported; earlier bars are indicator warm-up only. Missing or stale data -> NO TRADE.
@@ -20,7 +28,7 @@ from datetime import UTC, datetime
 
 import numpy as np
 import pandas as pd
-from sqlalchemy import JSON, DateTime, Float, String, Text, select
+from sqlalchemy import JSON, DateTime, Float, String, Text, event, inspect, select
 from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
 
 from ..market_data.live_feed import BarFeed, FeedUnavailable
@@ -33,7 +41,7 @@ from ..research.spec import ComposedStrategy, StrategySpec
 from ..risk.engine import MarketState, Mode, OrderIntent
 from ..strategies.indicators import atr
 from .models import Bar, OrderType, client_order_id
-from .service import ExecutionService, jsonable
+from .service import WORKING, ExecOrderRow, ExecutionService, jsonable
 
 log = logging.getLogger("aiq.paper")
 
@@ -60,6 +68,64 @@ class PaperEnrollmentRow(Base):
     last_decision: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+FROZEN_FIELDS = ("config_hash", "spec", "params", "symbol", "timeframe", "version", "forward_start", "strategy_id",
+                 "account", "enrolled_at", "validation_max_drawdown")
+
+
+@event.listens_for(PaperEnrollmentRow, "before_update")
+def _frozen_guard(_mapper, _conn, target) -> None:
+    """A frozen paper configuration can never be modified (only status / bookkeeping fields change)."""
+    st = inspect(target)
+    changed = [f for f in FROZEN_FIELDS if st.attrs[f].history.has_changes()]
+    if changed:
+        raise PermissionError(f"paper enrolment {target.strategy_id}: frozen fields cannot change: {changed}")
+
+
+# Database-level guard as well (also blocks raw SQL updates). Installed idempotently by `ensure_paper_schema`,
+# so databases created before the guard existed get it too.
+_FROZEN_COLS = ("config_hash", "spec", "params", "symbol", "timeframe", "version", "forward_start",
+                "validation_max_drawdown")
+_SQLITE_TRIGGER = (
+    "CREATE TRIGGER IF NOT EXISTS paper_enrollments_frozen BEFORE UPDATE ON paper_enrollments FOR EACH ROW WHEN "
+    + " OR ".join(f"CAST(NEW.{c} AS TEXT) IS NOT CAST(OLD.{c} AS TEXT)" for c in _FROZEN_COLS)
+    + " BEGIN SELECT RAISE(ABORT, 'paper enrollment configuration is frozen'); END")
+_PG_GUARDS = (
+    "CREATE OR REPLACE FUNCTION paper_enrollments_frozen() RETURNS trigger AS $$ BEGIN IF "
+    + " OR ".join(f"NEW.{c}::text IS DISTINCT FROM OLD.{c}::text" for c in _FROZEN_COLS)
+    + " THEN RAISE EXCEPTION 'paper enrollment configuration is frozen'; END IF; RETURN NEW; END; $$ LANGUAGE plpgsql",
+    "DROP TRIGGER IF EXISTS paper_enrollments_frozen ON paper_enrollments",
+    "CREATE TRIGGER paper_enrollments_frozen BEFORE UPDATE ON paper_enrollments FOR EACH ROW "
+    "EXECUTE FUNCTION paper_enrollments_frozen()",
+)
+_REQUIRED = {"exec_orders": {"decision_key", "generation", "accepted_at"}, "paper_venue_orders": {"triggered_at"},
+             "exec_cursor": {"last_venue_order_id"}}
+
+
+def ensure_paper_schema(sf: sessionmaker[Session]) -> None:
+    """Install the frozen-configuration trigger (idempotent) and fail closed on a pre-hardening schema (no migrations
+    exist yet: such tables must be dropped and recreated)."""
+    from sqlalchemy import inspect as sa_inspect
+    eng = sf.kw["bind"]
+    insp = sa_inspect(eng)
+    for table, cols in _REQUIRED.items():
+        have = {c["name"] for c in insp.get_columns(table)} if insp.has_table(table) else cols
+        if not cols <= have:
+            raise RuntimeError(f"table {table} predates the Phase 4 hardening (missing {sorted(cols - have)}); "
+                               "drop and recreate the paper tables (see docs/PAPER_TRADING_GUIDE.md)")
+    with eng.begin() as con:
+        if eng.dialect.name == "postgresql":
+            con.exec_driver_sql("SELECT pg_advisory_xact_lock(424242)")   # concurrent installers
+            for stmt in _PG_GUARDS:
+                con.exec_driver_sql(stmt)
+        elif eng.dialect.name == "sqlite":
+            con.exec_driver_sql(_SQLITE_TRIGGER)
+
+
+def decision_key(kind: str, *parts: object) -> str:
+    """Deterministic decision identity (dedup across retries, restarts and concurrent workers)."""
+    return f"{kind}:{client_order_id(kind, *parts)}"
+
+
 def _aware(dt: datetime | None) -> datetime | None:
     return dt if dt is None or dt.tzinfo else dt.replace(tzinfo=UTC)
 
@@ -78,6 +144,7 @@ class PaperTradingEngine:
         self.venue, self.risk, self.tracker = service.venue, service.risk, service.tracker
         self.account = cfg["account"]
         self.rcfg = research_cfg or {}
+        ensure_paper_schema(sf)
 
     # ---- enrolment -------------------------------------------------------------------------------------------
     def enrol(self, strategy_id: str, spec: dict, params: dict, now: datetime,
@@ -150,27 +217,199 @@ class PaperTradingEngine:
                    close_time=(ts + pd.Timedelta(TIMEFRAME_FREQ[timeframe])).to_pydatetime(), open=r["open"],
                    high=r["high"], low=r["low"], close=r["close"], quote_volume=r["quote_volume"])
 
-    def _held(self, sid: str, symbol: str) -> float:
-        return self.tracker.book()["strategy_positions"].get(sid, {}).get(symbol, 0.0)
+    def _held(self, sid: str, symbol: str, book: dict | None = None) -> float:
+        b = book or self.tracker.book()
+        return b["strategy_positions"].get(sid, {}).get(symbol, 0.0)
 
-    def _intent(self, e: PaperEnrollmentRow, side: str, qty: float, coid: str, stop: float | None) -> OrderIntent:
-        return OrderIntent(client_order_id=coid, strategy_id=e.strategy_id, strategy_version=e.version,
+    def _intent(self, e: PaperEnrollmentRow, side: str, qty: float, stop: float | None) -> OrderIntent:
+        # client_order_id is assigned by the execution service per (decision_key, generation)
+        return OrderIntent(client_order_id="pending-assignment", strategy_id=e.strategy_id, strategy_version=e.version,
                            environment="paper", symbol=e.symbol, side=side, quantity=qty, stop_price=stop,
                            timeframe=e.timeframe)
 
+    @staticmethod
+    def _remaining(o: ExecOrderRow) -> float:
+        return max(o.quantity - o.filled_qty, 0.0)
+
+    def _authorizer(self, e: PaperEnrollmentRow):
+        """Fresh authorisation, evaluated by the execution service inside its locked transaction right before the
+        risk check of every risk-increasing order (also of a later generation after a crash)."""
+        def check() -> str | None:
+            with self.sf() as s:
+                cur = s.get(PaperEnrollmentRow, e.strategy_id)
+                st = s.get(StrategyRow, e.strategy_id)
+            if cur is None or cur.status != "ACTIVE":
+                return f"enrolment not ACTIVE ({cur.status if cur else 'missing'})"
+            if st is None or st.state != State.PAPER_TRADING.value:
+                return f"registry state is {st.state if st else 'missing'}, not PAPER_TRADING"
+            if cur.config_hash != e.config_hash or cur.version != e.version:
+                return "strategy configuration/version changed since the decision"
+            if self._config_hash(cur) != cur.config_hash:
+                return "frozen configuration hash mismatch"
+            return None
+        return check
+
+    @staticmethod
+    def _config_hash(e: PaperEnrollmentRow) -> str:
+        return ComposedStrategy(StrategySpec(**e.spec), **e.params).config_hash()
+
+    def verify_frozen(self, now: datetime) -> list[str]:
+        bad = []
+        for e in self.enrollments({"ACTIVE"}):
+            try:
+                h = self._config_hash(e)
+            except Exception as exc:   # noqa: BLE001 - a config that no longer loads is a mismatch too
+                h = f"error: {exc}"
+            if h != e.config_hash:
+                self._set(e.strategy_id, status="SUSPENDED",
+                          status_reason=f"frozen configuration mismatch (stored {e.config_hash}, now {h})")
+                self.svc.log_event(now, "frozen_config_mismatch", "incident", strategy_id=e.strategy_id,
+                                   stored=e.config_hash, recomputed=h)
+                bad.append(e.strategy_id)
+        return bad
+
+    # ---- emergency -------------------------------------------------------------------------------------------
+    def _kill_epoch(self) -> int:
+        k = self.risk.kill
+        return len(k.events()) if hasattr(k, "events") else 0
+
+    def emergency(self, mode: Mode, now: datetime, prices: dict[str, float]) -> dict:
+        """Kill-switch actions that do not wait for a new bar or a strategy signal."""
+        out: dict = {"mode": mode.value}
+        if mode is Mode.CANCEL_AND_HALT:
+            out["canceled"] = self.svc.cancel_all(now, "kill switch CANCEL_AND_HALT")
+            book = self.tracker.book()
+            if book["positions"]:
+                self.svc.log_event(now, "positions_unprotected", "incident", mode=mode.value,
+                                   positions=book["positions"],
+                                   note="CANCEL_AND_HALT cancels every order incl. protective stops (owner policy)")
+            return out
+        if mode is Mode.NORMAL:
+            return out
+        # HALT_NEW_ORDERS and FLATTEN: no risk-increasing order may stay working (or be sent later)
+        out["canceled_buys"] = self.svc.cancel_all(now, f"kill switch {mode.value}: cancel risk-increasing orders",
+                                                   side="buy")
+        if mode is not Mode.FLATTEN:
+            return out
+        book = self.tracker.book()
+        epoch = self._kill_epoch()
+        out["flatten"] = {}
+        for e in self.enrollments():
+            held = self._held(e.strategy_id, e.symbol, book)
+            rules = self.svc.rules[e.symbol]
+            working = self.svc.open_order_for(e.strategy_id, e.symbol)
+            selling = sum(self._remaining(o) for o in working if o.side == "sell" and o.type != OrderType.STOP_MARKET)
+            qty = rules.floor_qty(held - selling)
+            if qty < rules.min_qty:
+                continue
+            attempt = sum(1 for o in self.svc.orders(None, e.strategy_id)
+                          if o.symbol == e.symbol and o.purpose == "flatten" and o.status not in WORKING)
+            if not self._resize_stops(e, max(held - selling - qty, 0.0), now, "free units for FLATTEN"):
+                out["flatten"][e.strategy_id] = "stop could not be reduced; position stays protected, retry next step"
+                continue
+            row = self.svc.submit(self._intent(e, "sell", qty, None), prices, MarketState(last_bar_close_time={}), now,
+                                  decision_key=decision_key("flatten", e.strategy_id, e.symbol, epoch, attempt),
+                                  purpose="flatten", decision_price=prices.get(e.symbol),
+                                  data_available_at=now, config_hash=e.config_hash)
+            out["flatten"][e.strategy_id] = {"qty": qty, "status": row.status, "reason": row.reason}
+        return out
+
+    # ---- protection ------------------------------------------------------------------------------------------
+    def _resize_stops(self, e: PaperEnrollmentRow, target: float, now: datetime, reason: str) -> bool:
+        """Reduce the strategy's protective stops to cover at most `target` units (amend in place: no gap)."""
+        stops = sorted(self.svc.open_order_for(e.strategy_id, e.symbol, OrderType.STOP_MARKET.value),
+                       key=lambda o: o.created_at, reverse=True)
+        rules = self.svc.rules[e.symbol]
+        excess = sum(self._remaining(o) for o in stops) - target
+        ok = True
+        for o in stops:
+            if excess <= rules.step_size / 2:
+                break
+            cut = min(self._remaining(o), excess)
+            new_qty = max(rules.floor_qty(o.quantity - cut), o.filled_qty)   # whole lot-size steps only
+            if self.svc.amend(o.client_order_id, new_qty, now, reason):
+                excess -= o.quantity - new_qty
+            else:
+                ok = False
+        return ok and excess <= rules.step_size / 2
+
+    def ensure_protection(self, rows: list[PaperEnrollmentRow], prices: dict[str, float], now: datetime) -> dict:
+        """Every held unit that is not already being sold is covered by a protective stop. Policy if not possible:
+        incident -> market exit of the unprotected quantity -> if that fails too: incident + HALT_NEW_ORDERS."""
+        out: dict = {}
+        book = self.tracker.book()
+        for e in rows:
+            rules = self.svc.rules[e.symbol]
+            held = self._held(e.strategy_id, e.symbol, book)
+            working = self.svc.open_order_for(e.strategy_id, e.symbol)
+            stops = [o for o in working if o.type == OrderType.STOP_MARKET.value]
+            selling = sum(self._remaining(o) for o in working
+                          if o.side == "sell" and o.type != OrderType.STOP_MARKET.value)
+            need = max(held - selling, 0.0)
+            covered = sum(self._remaining(o) for o in stops)
+            if held <= 0 and not stops:
+                continue
+            if covered > need + rules.step_size / 2:
+                self._resize_stops(e, need, now, "stop larger than the unsold position")
+                out[e.strategy_id] = {"status": "stop_reduced", "need": need}
+                continue
+            short = rules.floor_qty(need - covered)
+            if short < rules.min_qty or short * prices.get(e.symbol, 0.0) < rules.min_notional:
+                out[e.strategy_id] = {"status": "protected" if short <= 0 else "residual_below_exchange_minimum",
+                                      "held": held, "covered": covered, "selling": selling}
+                continue
+            closed = sum(1 for o in self.svc.orders(None, e.strategy_id)
+                         if o.symbol == e.symbol and o.status not in WORKING)
+            seq = max((f.venue_seq for f in self.tracker.fills(e.strategy_id)), default=0)
+            stop = e.stop_level
+            res: dict = {"held": held, "covered": covered, "short": short, "stop": stop}
+            row = None
+            if stop is not None:
+                row = self.svc.submit(self._intent(e, "sell", short, stop), prices, MarketState(last_bar_close_time={}), now,
+                                      decision_key=decision_key("protect", e.strategy_id, e.symbol, seq, closed),
+                                      order_type=OrderType.STOP_MARKET, purpose="protective_stop",
+                                      data_available_at=now, config_hash=e.config_hash)
+                res["stop_status"] = row.status
+            if row is not None and row.status in WORKING:
+                res["status"] = "stop_topped_up"
+                out[e.strategy_id] = res
+                continue
+            self.svc.log_event(now, "protection_failed", "incident", strategy_id=e.strategy_id, symbol=e.symbol,
+                               unprotected_qty=short, stop=stop, reason=row.reason if row else "no stop level")
+            ex = self.svc.submit(self._intent(e, "sell", short, None), prices, MarketState(last_bar_close_time={}), now,
+                                 decision_key=decision_key("unprotected_exit", e.strategy_id, e.symbol, seq, closed),
+                                 purpose="unprotected_exit", decision_price=prices.get(e.symbol),
+                                 data_available_at=now, config_hash=e.config_hash)
+            res["exit_status"] = ex.status
+            if ex.status in WORKING:
+                res["status"] = "unprotected_exit_sent"
+            else:
+                res["status"] = "UNPROTECTED"
+                self.svc.log_event(now, "unprotected_position", "incident", strategy_id=e.strategy_id,
+                                   symbol=e.symbol, qty=short, exit_reason=ex.reason)
+                if self.risk.kill.mode is Mode.NORMAL:
+                    self.risk.kill.engage(Mode.HALT_NEW_ORDERS, "paper_engine",
+                                          f"{e.strategy_id}: position could not be protected or exited")
+            out[e.strategy_id] = res
+        return out
+
     # ---- step ------------------------------------------------------------------------------------------------
+    def _prices(self, frames: dict, book: dict) -> dict[str, float]:
+        prices = {k[0]: float(df["close"].iloc[-1]) for k, df in frames.items() if len(df)}
+        for s in list(book["positions"]) + [e.symbol for e in self.enrollments()]:
+            if s not in prices:
+                p = self.venue.last_price(s)
+                if p:
+                    prices[s] = p
+        return prices
+
     def step(self, now: datetime | None = None) -> dict:
         now = now or datetime.now(UTC)
         mode = self.risk.kill.refresh() if hasattr(self.risk.kill, "refresh") else self.risk.kill.mode
         report: dict = {"ts": now.isoformat(), "simulated": True, "kill_switch": mode.value,
-                        "enrollments": self.sync_enrollments(now), "decisions": {}, "no_trade": {}}
+                        "enrollments": self.sync_enrollments(now), "frozen_mismatch": self.verify_frozen(now),
+                        "decisions": {}, "no_trade": {}}
         report["sync"] = self.svc.sync(now)
-        if mode is Mode.CANCEL_AND_HALT:
-            report["canceled"] = self.svc.cancel_all(now, "kill switch CANCEL_AND_HALT")
-        elif mode is Mode.FLATTEN:   # keep risk-reducing orders working, drop everything that adds risk
-            report["canceled"] = sum(self.svc.cancel(o.client_order_id, now, "kill switch FLATTEN").status == "CANCELED"
-                                     for o in self.svc.orders({"NEW", "PARTIALLY_FILLED", "SUBMIT_UNKNOWN"})
-                                     if o.side == "buy")
         rows = [r for r in self.enrollments() if r.status == "ACTIVE" or abs(self._held(r.strategy_id, r.symbol)) > 0]
         frames: dict[tuple[str, str], pd.DataFrame] = {}
         for key in sorted({(r.symbol, r.timeframe) for r in rows}):
@@ -179,7 +418,7 @@ class PaperTradingEngine:
             except FeedUnavailable as exc:
                 self.svc.log_event(now, "feed_unavailable", "warning", symbol=key[0], timeframe=key[1], error=str(exc))
                 report["no_trade"][f"{key[0]}:{key[1]}"] = f"market data unavailable: {exc}"
-        # 3. match venue on new forward bars (finest timeframe first)
+        # match venue on new forward bars (finest timeframe first)
         order = sorted(frames, key=lambda k: pd.Timedelta(TIMEFRAME_FREQ[k[1]]))
         for key in order:
             df = frames[key]
@@ -199,18 +438,23 @@ class PaperTradingEngine:
                     if (r.symbol, r.timeframe) == key:
                         self._set(r.strategy_id, last_bar_ts=new.index[-1].to_pydatetime())
         report["sync_after_match"] = self.svc.sync(now)
-        prices = {k[0]: float(df["close"].iloc[-1]) for k, df in frames.items() if len(df)}
+        # emergency actions AFTER matching the bars that closed by `now` (orders and stops were live during those
+        # bars; cancelling first would rewrite history). They need no new bar or signal: run on every step.
+        mode = self.risk.kill.refresh() if hasattr(self.risk.kill, "refresh") else self.risk.kill.mode
+        report["kill_switch"] = mode.value
+        report["emergency"] = self.emergency(mode, now, self._prices(frames, self.tracker.book()))
         book = self.tracker.book()
-        missing = [s for s in book["positions"] if s not in prices]
-        for s in missing:
-            p = self.venue.last_price(s)
-            if p:
-                prices[s] = p
+        prices = self._prices(frames, book)
         if any(s not in prices for s in book["positions"]):
             report["no_trade"]["portfolio"] = "missing price for a held symbol (fail closed)"
+            self.svc.log_event(now, "missing_price", "incident", positions=book["positions"])
             report["reconciliation"] = self.svc.reconcile(now, self.cfg["quote_asset"])
-            self.svc.log_event(now, "paper_step", report=report)
+            self.svc.log_event(now, "paper_step", report=jsonable(report))
             return report
+        mode = self.risk.kill.refresh() if hasattr(self.risk.kill, "refresh") else self.risk.kill.mode
+        self._cancel_stale(now, rows)
+        if mode is not Mode.CANCEL_AND_HALT:
+            report["protection"] = self.ensure_protection(rows, prices, now)
         # weights (portfolio management)
         active = [r for r in rows if r.status == "ACTIVE" and (r.symbol, r.timeframe) in frames]
         vols = {}
@@ -221,23 +465,19 @@ class PaperTradingEngine:
             ppy = pd.Timedelta("365D") / pd.Timedelta(TIMEFRAME_FREQ[r.timeframe])
             vols[r.strategy_id] = float(lr.std() * np.sqrt(ppy)) if len(lr.dropna()) > 5 else float("nan")
         weights = inverse_vol_weights(vols, {r.strategy_id: r.symbol for r in active}, self.risk.limits)
-        pstate = self.tracker.state(prices, now)
-        mstate = MarketState(last_bar_close_time={
-            k[0]: (df.index[-1] + pd.Timedelta(TIMEFRAME_FREQ[k[1]])).to_pydatetime()
-            for k, df in frames.items() if len(df)})
-        # 3b. hygiene: stale remainders, protective stops
-        self._cancel_stale(now, rows)
-        for r in rows:
-            if (r.symbol, r.timeframe) in frames:
-                self._ensure_stop(r, now, pstate, mstate, frames[(r.symbol, r.timeframe)].index[-1])
-        # 4. decisions
+        # decisions (none under FLATTEN / CANCEL_AND_HALT: the emergency path owns those)
         for r in rows:
             key = (r.symbol, r.timeframe)
+            if mode in (Mode.FLATTEN, Mode.CANCEL_AND_HALT):
+                report["no_trade"][r.strategy_id] = f"kill switch {mode.value}"
+                continue
             if key not in frames or not len(frames[key]):
                 report["no_trade"][r.strategy_id] = "no market data"
                 continue
             report["decisions"][r.strategy_id] = self._decide(r, frames[key], weights.get(r.strategy_id, 0.0),
-                                                              now, mode)
+                                                              now, prices)
+        if mode is not Mode.CANCEL_AND_HALT:   # re-protect if an exit was rejected / not sent
+            report["protection_after"] = self.ensure_protection(self.enrollments(), prices, now)
         report["snapshot"] = self.tracker.snapshot(now, prices)
         report["reconciliation"] = self.svc.reconcile(now, self.cfg["quote_asset"])
         self.svc.log_event(now, "paper_step", report=jsonable(report))
@@ -246,36 +486,14 @@ class PaperTradingEngine:
     def _cancel_stale(self, now: datetime, rows: list[PaperEnrollmentRow]) -> None:
         tf = {r.strategy_id: r.timeframe for r in rows}
         for o in self.svc.orders({"NEW", "PARTIALLY_FILLED"}):
-            if o.type == OrderType.STOP_MARKET.value or o.strategy_id not in tf:
+            if o.type == OrderType.STOP_MARKET.value or o.strategy_id not in tf or o.purpose != "rebalance":
                 continue
             age = now - _aware(o.decision_ts)
             if age > int(self.cfg["execution"]["max_order_age_bars"]) * pd.Timedelta(TIMEFRAME_FREQ[tf[o.strategy_id]]):
                 self.svc.cancel(o.client_order_id, now, "stale remainder (max_order_age_bars)")
 
-    def _ensure_stop(self, r: PaperEnrollmentRow, now: datetime, pstate, mstate, bar_ts: pd.Timestamp) -> None:
-        held = self._held(r.strategy_id, r.symbol)
-        stops = self.svc.open_order_for(r.strategy_id, r.symbol, OrderType.STOP_MARKET.value)
-        covered = sum(o.quantity - o.filled_qty for o in stops)
-        selling = sum(o.quantity - o.filled_qty for o in self.svc.open_order_for(r.strategy_id, r.symbol)
-                      if o.side == "sell" and o.type != OrderType.STOP_MARKET.value)
-        held -= selling
-        if held <= 0 or r.stop_level is None:
-            for o in stops:
-                self.svc.cancel(o.client_order_id, now, "no position to protect")
-            return
-        rules = self.svc.rules[r.symbol]
-        if abs(covered - rules.floor_qty(held)) < rules.step_size / 2:
-            return
-        for o in stops:
-            self.svc.cancel(o.client_order_id, now, "resize protective stop")
-        qty = rules.floor_qty(held)
-        if qty < rules.min_qty:
-            return
-        coid = client_order_id(self.account, r.strategy_id, r.config_hash, r.symbol, bar_ts.isoformat(), "stop", qty)
-        self.svc.submit(self._intent(r, "sell", qty, coid, r.stop_level), pstate, mstate, now,
-                        order_type=OrderType.STOP_MARKET, purpose="protective_stop")
-
-    def _decide(self, r: PaperEnrollmentRow, df: pd.DataFrame, weight: float, now: datetime, mode: Mode) -> dict:
+    def _decide(self, r: PaperEnrollmentRow, df: pd.DataFrame, weight: float, now: datetime,
+                prices: dict[str, float]) -> dict:
         bar_ts = df.index[-1]
         close_time = bar_ts + pd.Timedelta(TIMEFRAME_FREQ[r.timeframe])
         if r.last_decision_ts is not None and pd.Timestamp(_aware(r.last_decision_ts)) >= bar_ts:
@@ -292,10 +510,10 @@ class PaperTradingEngine:
             return d
         strat = ComposedStrategy(StrategySpec(**r.spec), **r.params)
         exposure = float(strat.target_exposure(df).iloc[-1])
-        if r.status != "ACTIVE" or mode is Mode.FLATTEN:
+        if r.status != "ACTIVE":
             exposure = 0.0
-        pstate = self.tracker.state({**{s: self.venue.last_price(s) or price for s in self.tracker.book()["positions"]},
-                                     r.symbol: price}, now)
+        px = {**prices, r.symbol: price}
+        pstate = self.tracker.state(px, now)
         mstate = MarketState(last_bar_close_time={r.symbol: close_time.to_pydatetime()})
         a = atr(df, int(self.cfg["sizing"]["protective_stop"]["atr_period"])).iloc[-1]
         stop = price - float(self.cfg["sizing"]["protective_stop"]["atr_mult"]) * float(a) if np.isfinite(a) else None
@@ -303,6 +521,7 @@ class PaperTradingEngine:
         desired = exposure * capital / price if price > 0 else 0.0
         if stop is not None and 0 < stop < price:
             desired = min(desired, self.risk.max_quantity_for_risk(price, stop, pstate.equity))
+            stop = self.svc.rules[r.symbol].round_price(stop)
         else:
             desired = 0.0 if desired > held else desired
         working = [o for o in self.svc.open_order_for(r.strategy_id, r.symbol)
@@ -325,14 +544,27 @@ class PaperTradingEngine:
         else:
             side = "buy" if delta > 0 else "sell"
             qty = delta if delta > 0 else min(held, -delta if desired > 0 else held)
-            if side == "sell":
-                for o in self.svc.open_order_for(r.strategy_id, r.symbol, OrderType.STOP_MARKET.value):
-                    self.svc.cancel(o.client_order_id, now, "free position for strategy sell")
-            coid = client_order_id(self.account, r.strategy_id, r.config_hash, r.symbol, bar_ts.isoformat(), side)
-            row = self.svc.submit(self._intent(r, side, qty, coid, stop if side == "buy" else None), pstate, mstate,
-                                  now, purpose="rebalance", decision_price=price)
-            d.update(action=side, qty=qty, client_order_id=coid, status=row.status, reason=row.reason)
-            if side == "buy" and row.status not in ("RISK_REJECTED", "PRECHECK_REJECTED", "REJECTED"):
-                self._set(r.strategy_id, stop_level=self.svc.rules[r.symbol].round_price(stop))
+            rules = self.svc.rules[r.symbol]
+            qty = rules.floor_qty(qty)   # the venue only accepts whole lot steps: size the stop resize to match
+            if side == "sell" and (qty < rules.min_qty or qty * price < rules.min_notional):
+                d.update(action="hold", reason="residual below the exchange minimum (dust): cannot be sold")
+                self._set(r.strategy_id, last_decision_ts=bar_ts.to_pydatetime(), weight=weight,
+                          last_decision=jsonable(d))
+                return d
+            dk = decision_key("rebalance", r.strategy_id, r.config_hash, r.symbol, bar_ts.isoformat(), side)
+            if side == "sell" and not self._resize_stops(r, max(held - qty, 0.0), now, "free units for strategy sell"):
+                d.update(action="deferred", reason="protective stop could not be reduced; position stays protected")
+                self.svc.log_event(now, "sell_deferred", "warning", strategy_id=r.strategy_id, qty=qty)
+                self._set(r.strategy_id, last_decision=jsonable(d))   # no last_decision_ts: retried next step
+                return d
+            row = self.svc.submit(self._intent(r, side, qty, stop if side == "buy" else None), px, mstate, now,
+                                  decision_key=dk, purpose="rebalance", decision_price=price,
+                                  market_event_ts=close_time.to_pydatetime(), data_available_at=now,
+                                  attached_stop_price=stop if side == "buy" else None, config_hash=r.config_hash,
+                                  authorize=self._authorizer(r) if side == "buy" else None)
+            d.update(action=side, qty=qty, client_order_id=row.client_order_id, generation=row.generation,
+                     status=row.status, reason=row.reason)
+            if side == "buy" and row.status in WORKING:
+                self._set(r.strategy_id, stop_level=stop)
         self._set(r.strategy_id, last_decision_ts=bar_ts.to_pydatetime(), weight=weight, last_decision=jsonable(d))
         return d

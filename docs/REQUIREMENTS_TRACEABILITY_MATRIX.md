@@ -1,8 +1,9 @@
 # Requirements Traceability Matrix — MASTER PROJECT SPECIFICATION
 
-_Audit of 2026-12-12 against branch `ai-research-engine` (PR #3), updated for Phase 4 paper trading and,
-at 22:00 UTC, after seven genuine Claude API research runs (`docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md`).
-This is an honest audit. A requirement is ✅
+_Audit of 2026-12-12 against branch `ai-research-engine` (PR #3), updated for Phase 4 paper trading, the seven genuine
+Claude API research runs (`docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md`), the Phase 4 execution audit
+(`docs/evidence/PHASE4_EXECUTION_AUDIT.md`) and, on 2026-12-13, the integration of PRs #7–#11
+(`docs/evidence/INTEGRATED_SYSTEM_ACCEPTANCE.md`). This is an honest audit. A requirement is ✅
 only when code exists **and** a test or a real run executed successfully._
 
 | Symbol | Status |
@@ -31,7 +32,7 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 | Separation of research / computation / validation / portfolio / risk / execution / monitoring / UI | 🟡 | Separate packages; `execution/`, `portfolio/` implemented in Phase 4 (paper); UI is Phase 5 |
 | AI agents have no account access or execution privileges | ✅ | `tool_gateway.py` allow-lists; `tests/security/test_prompt_injection.py`; `test_deterministic_core_never_imports_llm_code` |
 | Structured, validated signals / order intents | ✅ | `risk/engine.py` `OrderIntent` (pydantic) |
-| Deterministic risk engine approves every order | ✅ paper | `ExecutionService.submit` calls `RiskEngine.evaluate` before any venue call; rejected intents are stored, never sent (`test_risk_rejected_intent_is_recorded_and_never_sent`); real-data parity replay: every buy carried an approved risk decision (`docs/evidence/paper/`) |
+| Deterministic risk engine approves every order | ✅ paper | `ExecutionService.submit` authorises every generation of every order under an account DB lock with reservations of all working orders (`evaluate` for risk-increasing, `evaluate_reducing` for exits/stops); never retransmits without a fresh check (`test_p0_1_*`, `test_p1_4_*`, `test_pg_simultaneous_submissions_cannot_double_spend_headroom`); real-data replays (`docs/evidence/PHASE4_EXECUTION_AUDIT.md`) |
 | Research agents cannot change risk limits or activate live | ✅ | Lifecycle actor permissions (`registry/lifecycle.py`); `test_thresholds_and_risk_limits_unchanged` |
 | Isolated environments; fail closed | 🟡 | `Settings._fail_closed`, sandbox isolation ✅; paper stack refuses live env and non-simulated venues (`test_live_environment_and_real_venues_are_refused`); no live deployment exists |
 
@@ -55,8 +56,8 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 | 6.8 Market Intelligence (source + timestamp, point-in-time, LLM leakage caveat) | ❌ | Untrusted wrapper requires `published_at`; no news agent yet (Phase 3b) | — |
 | 6.9 Market Regime (interpretable first) | 🟡 | Causal SMA200 / volatility regimes in `memory.regime_sharpes` and grammar filters; HMM ❌ | `test_ai_engine.py` (regime in metrics) |
 | 6.10 Portfolio Management | 🟡 | `portfolio/allocator.py` inverse-vol weights with position / correlation-group / gross caps; `portfolio/tracker.py` event-sourced book | `test_inverse_vol_weights_respect_position_group_and_gross_caps`; no strategy has reached paper yet, so no real allocation |
-| 6.11 Risk Guardian (deterministic hard limits) | 🧪 | `risk/engine.py`, kill switch | `test_risk_engine.py` |
-| 6.12 Execution Service (idempotent ids, reconciliation, partial fills, …) | 🧪 / ✅ replay | `execution/service.py`, `paper_venue.py` (SIMULATED venue): deterministic client ids, write-ahead, bounded retries, lookup after lost responses, rate limits, precision/min-notional, partial fills, cancels, stale remainders, reconciliation → kill switch | `tests/unit/test_paper_venue.py`, `tests/integration/test_paper_engine.py`; real-data parity replay 729 steps, reconciliation OK every step |
+| 6.11 Risk Guardian (deterministic hard limits) | 🧪 | `risk/engine.py` (increasing vs reducing orders, aggregate planned risk ≤ daily loss limit), durable kill switch with emergency actions independent of new bars, protection policy (stop → exit → incident + HALT) | `test_risk_engine.py`, `test_paper_hardening.py`, `test_pg_durable_kill_switch_is_enforced_across_connections` |
+| 6.12 Execution Service (idempotent ids, reconciliation, partial fills, …) | 🧪 / ✅ replay | `execution/service.py`, `paper_venue.py` (SIMULATED venue): decision identity vs per-generation authorisation, NOT_SENT recovery (no blind retransmission), strictly causal fills, venue-attached protective stops, atomic reservations under DB locks, DB unique constraints, bounded retries, lookup after lost responses, rate limits, precision/min-notional, partial fills, amend/cancel, reconciliation on a consistent snapshot → kill switch, lifecycle timestamps | `tests/unit/test_paper_venue.py`, `tests/unit/test_execution_hardening.py`, `tests/integration/test_paper_engine.py`, `tests/integration/test_paper_hardening.py`, `tests/integration/test_postgres_execution.py` (PostgreSQL 16), `tests/integration/test_review_findings.py` (independent review, 9/10 fixed; open: exit hand-over gap within one bar → OCO, pool liveness); real-data replays: parity 729/729 and multi-strategy 2,183/2,183 steps reconciled, 0 unprotected positions, 0 fills before acceptance (`docs/evidence/PHASE4_EXECUTION_AUDIT.md`) |
 | 6.13 Performance Auditor (suspend on deterioration, no auto-promotion to live) | 🧪 | `monitoring/paper_auditor.py`: shortfall vs cost assumption, drawdown on allocation, forward validation → SUSPENDED; never LIVE_CANDIDATE | `test_auditor_suspends_but_never_promotes`, `test_monitor_rejects_validated_strategy_that_no_longer_passes` |
 | 6.14 System Guardian (health, freshness, budgets, alerts) | 🟡 | `system_health` task, connector health, LLM availability, dashboard; alerts/Telegram ❌ | `test_orchestrator.py`, `test_llm_gateway.py` |
 
@@ -97,7 +98,7 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 | Benchmark comparison | ✅ | Soft gate vs buy & hold |
 | Holdout ledger, no iterative optimisation on holdout, reuse ≠ untouched | ✅ | `holdout_access` (0 accesses); F1 in the audit |
 | Count of attempted strategies/configurations | ✅ | Ledger (`grid_dev` 1,212 configs, 121 validation looks at audit time) |
-| Prospective forward validation | 🧪 | `validation/forward.py` on bars after paper enrolment only (frozen config, never used for tuning); `test_forward_validation_only_uses_bars_after_forward_start`. Research splits unchanged; no strategy enrolled yet |
+| Prospective forward validation | 🧪 | `validation/forward.py` on bars after paper enrolment only; frozen config enforced by ORM guard + DB trigger + per-step hash check; missing bars → DATA_INCOMPLETE; paper execution metrics reported separately from the theoretical forward backtest; `test_forward_validation_only_uses_bars_after_forward_start`, `test_frozen_configuration_cannot_be_modified`, `test_pg_frozen_enrollment_trigger`, `test_forward_validation_reports_gaps_and_delay_and_never_passes_with_missing_bars`, `test_research_code_never_reads_paper_or_forward_results`. No strategy enrolled yet (no real forward data) |
 
 ## §11 Metrics
 | Req | Status | Evidence |
@@ -183,8 +184,10 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 
 ## §21 Acceptance criteria
 See `docs/TEST_REPORT.md`:
-- Partial fills, execution-side connectivity loss and emergency cancel/flatten are covered for the paper venue
-  (Phase 4, tests in `tests/unit/test_paper_venue.py`, `tests/integration/test_paper_engine.py`). Live orders don't exist.
+- Partial fills, execution-side connectivity loss, crash recovery without retransmission, protection failures and
+  emergency cancel/flatten without a new bar are covered for the paper venue (Phase 4 + execution audit, tests in
+  `tests/unit/test_execution_hardening.py`, `tests/integration/test_paper_hardening.py`,
+  `tests/integration/test_postgres_execution.py`). Live orders don't exist.
 - End-to-end research on real data with an independent verdict: ✅. The result was NO TRADE.
 - Paper trading support: 🧪 simulated venue on real data (Phase 4, `docs/PAPER_TRADING_GUIDE.md`).
 

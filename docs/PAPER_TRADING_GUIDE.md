@@ -33,8 +33,13 @@ registry (PAPER_TRADING, set by the Critic after the one-time holdout confirmati
 
 ## 3. Fill model (venue)
 Same assumptions as research (`config/research.yaml` costs): 10 bps fee, 2 bps half-spread, 3 bps slippage.
-- MARKET fills at the open of the first bar that opened at or after the order was accepted (5-minute grace for an
-  order sent right after the previous close), at open × (1 ± 5 bps).
+- **Strict causality (since config v2).** An order fills only on a bar that OPENED AT OR AFTER the order's acceptance
+  time. There is no grace period: an order accepted one second after a bar opened waits for the next bar. A fill can
+  never be earlier than its acceptance (asserted in the venue, tested, and checked in the real-data replays).
+- MARKET fills at the open of that bar × (1 ± 5 bps). Because the engine decides after a bar closed and the data
+  became available, a paper fill comes one bar later than in the idealised research backtester (which fills at the
+  open right after the signal bar). This difference is intentional: the backtester is an idealised historical
+  assumption, paper trading is prospective execution.
 - LIMIT fills if the bar trades through the limit; STOP_MARKET (protective sell) triggers on the bar low and fills at
   min(open, stop) × (1 − 5 bps), so gaps fill below the stop.
 - At most 1 % of a bar's quote volume per order per bar; the rest stays open (partial fill) until filled, cancelled
@@ -44,12 +49,22 @@ Same assumptions as research (`config/research.yaml` costs): 10 bps fee, 2 bps h
   from this network, see the file header).
 
 ## 4. Execution guarantees
-- **Risk first.** Every intent is checked by `RiskEngine.evaluate` (limits v1, unchanged). Rejections are stored with
-  reasons and never sent.
-- **Idempotency.** `client_order_id = hash(account, strategy, config_hash, symbol, decision bar, purpose)`, so a
-  retried or re-run step produces the same id. A known id is never sent twice; a venue duplicate is adopted.
-- **Write-ahead.** The order row is committed before the venue call. After a crash, `sync` looks the order up at the
-  venue; if absent it is sent only while fresh (15 min), otherwise it is EXPIRED, never sent late.
+- **Risk first, atomically.** Under a per-account database lock (`named_locks`, `SELECT … FOR UPDATE` on PostgreSQL)
+  the service recomputes the portfolio, adds every outstanding order as a reservation (cash, position, aggregate and
+  correlated exposure, planned risk), checks the current strategy authorisation, refreshes the durable kill switch and
+  runs the risk engine, then records the order. Two workers can never spend the same headroom.
+- **Risk-increasing vs risk-reducing.** Buys go through `RiskEngine.evaluate` (limits v1, unchanged). Sells of held
+  quantity (exits, protective stops, flatten) go through `RiskEngine.evaluate_reducing`: they are not blocked by stale
+  data, breakers, HALT_NEW_ORDERS or FLATTEN, only by CANCEL_AND_HALT, and can never exceed the free holding.
+- **Aggregate planned risk.** Planned loss of all positions to their stops (unprotected quantity at full value) plus
+  all working buys plus the new order may not exceed the daily loss limit (derived from limits v1, no new value).
+- **Decision identity vs authorisation.** A decision has a deterministic `decision_key` (strategy, config hash,
+  symbol, decision bar, side). Each transmission attempt is a numbered generation with its own client order id and its
+  own fresh authorisation. A decision that is working or finished is never sent again.
+- **No blind retransmission.** The order row is committed before the venue call. After a crash, `sync` looks it up
+  at the venue: present → adopted; absent → `NOT_SENT` (after `pending_recovery_seconds`, 120 s). A NOT_SENT order is
+  never sent; only a fresh decision (new generation, new kill-switch / authorisation / portfolio / freshness / risk
+  check) can try again. Transmission re-reads the kill switch immediately before the venue call.
 - **Retries.** Network errors and throttling are retried at most `max_submit_retries` (4) times with backoff. After a
   network error the order is looked up by client id first, because the request may have arrived.
 - **Unknown outcome.** If no confirmation arrives the order is `SUBMIT_UNKNOWN` (incident); the next sync resolves it.
@@ -61,13 +76,37 @@ Same assumptions as research (`config/research.yaml` costs): 10 bps fee, 2 bps h
 Target quantity = exposure × (weight × equity) / price, capped so that the planned loss to a 3×ATR(14) protective stop
 plus round-trip costs stays within `max_risk_per_trade_pct` (0.25 %). With crypto volatility this keeps paper positions
 small (a few % of equity per strategy); paper returns are therefore much smaller than unconstrained backtest returns.
-A protective STOP_MARKET always covers the held quantity (re-placed when it changes).
+**Protection.** Every buy carries `attached_stop_price`. The venue adds each entry fill to a child STOP_MARKET at
+the fill time and checks it against the rest of the same bar, so a position is protected from its first unit, across
+partial fills, catch-up bars and process crashes (the child exists at the venue before the engine even syncs).
+Every step, `ensure_protection` checks that each held unit not already being sold is covered:
+1. shortfall → top-up stop (also under HALT_NEW_ORDERS and with stale data, because stops are risk-reducing);
+2. stop cannot be placed → incident `protection_failed` → market exit of the unprotected quantity;
+3. exit cannot be sent either → incident `unprotected_position` → kill switch HALT_NEW_ORDERS; retried every step.
+Before a strategy sell, the stop is amended DOWN in place (no unprotected gap); if the amend fails the sell is
+deferred and the position stays protected. A rejected or unsent exit is re-protected in the same step.
+Under CANCEL_AND_HALT every order including stops is cancelled (owner policy); the engine logs `positions_unprotected`.
+
+**Emergency actions** run at the start of every step and need no new bar or signal: HALT_NEW_ORDERS and FLATTEN
+cancel every working buy; FLATTEN also amends stops down and sends a market exit for every position;
+CANCEL_AND_HALT cancels everything, including recorded-but-unsent orders (marked NOT_SENT).
 
 ## 6. Forward-only rule and data hygiene
 - `forward_start` is the first bar that opens after enrolment. No earlier bar is matched, evaluated or reported.
   Earlier bars are only indicator warm-up for today's decision.
-- Paper and forward results are never written to the research experiment ledger and never used for optimisation.
+- Paper and forward results are never written to the research experiment ledger and never used for optimisation
+  (`test_research_code_never_reads_paper_or_forward_results`).
   Changing a strategy creates a new configuration that has to go through research and validation again.
+- The frozen configuration can't be modified: an ORM guard and a database trigger (SQLite and PostgreSQL) reject any
+  update of config hash, spec, params, symbol, timeframe, version or forward start. Every step recomputes the config
+  hash; a mismatch suspends the enrolment with an incident. Every risk-increasing order re-checks enrolment ACTIVE,
+  registry state PAPER_TRADING and the config hash at submission time.
+- The auditor reports `paper_execution` (from the paper fill ledger and snapshots) and
+  `theoretical_forward_backtest` (idealised backtest of the frozen config on the same forward bars) separately.
+  Missing bars in the forward window are reported (`data.missing_bars`, `gaps`, `delay_seconds`); a window with
+  missing bars can't PASS (`DATA_INCOMPLETE`).
+- Order timestamps: market event (bar close), data availability, decision, submission, venue acceptance; fills carry
+  the simulated fill time.
 - Research splits (`config/research.yaml`) are unchanged.
 
 ## 7. Data feed and its limitation

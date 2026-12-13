@@ -1,0 +1,38 @@
+{
+  "code": "origin/main af358ab (pre-fix)",
+  "label": "SYNTHETIC prices, software reproduction only",
+  "P0-1": {
+    "kill_switch": "HALT_NEW_ORDERS",
+    "status_after_sync": "NEW",
+    "venue_open_orders": 1
+  },
+  "P0-2": {
+    "accepted_at": "2026-01-01 10:04:00+00:00",
+    "fill_ts": "2026-01-01 10:00:00+00:00",
+    "fill_price": 90.045,
+    "fill_before_acceptance": true
+  },
+  "P1-4": {
+    "first": "NEW",
+    "second": "NEW",
+    "pending_buy_notional_pct_of_equity": 80.0,
+    "max_position_pct": 50.0
+  },
+  "P0-3": {
+    "entry_fills": 3,
+    "seconds_from_entry_fill_to_stop_min": 3660.0,
+    "max": 3660.0
+  },
+  "P1-5": {
+    "position": {
+      "BTCUSDT": 52.73479
+    },
+    "flatten_sell_orders_without_new_bar": 0
+  },
+  "P1-7": {
+    "params_update_accepted": true,
+    "params_now": {
+      "e_n": 20
+    }
+  }
+}

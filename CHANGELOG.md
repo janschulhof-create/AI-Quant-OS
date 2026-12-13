@@ -8,6 +8,20 @@
   universe check; grammar designs no longer use the daily code budget; prompts describe the sandboxed-code path;
   unusable output from every model is `LLMOutputRejected`, not an outage; two descriptive length limits widened.
 - Tests are hermetic against a real key in the environment. New: `scripts/export_ai_evidence.py`.
+## 0.5.2 — 2026-12-12 (Phase 4 execution audit / hardening, PR #8)
+- Recovery: decision identity separated from per-generation authorisation; crashed or unconfirmed orders become
+  NOT_SENT and are never retransmitted; a new generation repeats kill switch, authorisation, portfolio, reservation,
+  freshness and risk checks; transmission re-reads the kill switch.
+- Strictly causal paper fills (grace period removed, `config/paper.yaml` v2) and per-order lifecycle timestamps.
+- Venue-attached protective stops (child stop per entry fill, same-bar check), `amend_quantity`, protection policy
+  (top-up → market exit → incident + HALT_NEW_ORDERS), risk-reducing order path `RiskEngine.evaluate_reducing`.
+- Atomic reservations of outstanding orders (cash, exposure, correlated exposure, aggregate planned risk ≤ daily loss
+  limit) under database row locks; DB unique constraints for client ids, decision generations and fills.
+- Emergency FLATTEN / CANCEL_AND_HALT / HALT_NEW_ORDERS actions at every step, independent of new bars.
+- Frozen paper configurations guarded by ORM + DB trigger + per-step hash check; auditor reports paper execution and
+  theoretical forward backtest separately; forward validation detects missing bars and feed delay.
+- PostgreSQL concurrency/crash tests; multi-strategy real-data replay; `docs/evidence/PHASE4_EXECUTION_AUDIT.md`.
+  Risk limit values and validation thresholds unchanged.
 
 ## 0.5.0 — 2026-12-12 (Phase 4: paper trading)
 - Simulated venue (`execution/paper_venue.py`) matched on real closed bars: next-open market fills with spread and

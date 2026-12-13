@@ -1,6 +1,6 @@
 # PROGRESS
 
-_Last updated: 2026-12-12 22:00 UTC (Phase 4 paper trading; real Claude API research runs)_
+_Last updated: 2026-12-13 (integration of PRs #7–#11)_
 
 ## Completed (verified by tests or runs)
 - [x] Phase 0 discovery and architecture docs
@@ -31,6 +31,12 @@ _Last updated: 2026-12-12 22:00 UTC (Phase 4 paper trading; real Claude API rese
       switch, portfolio tracker + allocator, forward-only paper engine, forward validation, paper performance auditor,
       scheduled tasks and CLI; 187 tests green; real-data parity replay and live daily-archive feed check
       (`docs/evidence/paper/PAPER_TRADING_EVIDENCE.md`)
+- [x] Phase 4 execution audit / hardening (corrective PR after an independent review): no blind retransmission
+      after crashes (NOT_SENT + fresh per-generation authorisation), strictly causal fills, venue-attached protective
+      stops + protection policy, atomic reservations under DB locks, emergency actions without a new bar, DB unique
+      constraints, PostgreSQL concurrency tests, frozen-config guards, paper vs theoretical metrics; all 7 findings
+      reproduced on the pre-fix code; 243 tests green on PostgreSQL 16; independent review: 9 of 10 findings fixed; multi-strategy real-data replay
+      (`docs/evidence/PHASE4_EXECUTION_AUDIT.md`)
 
 ## Outstanding
 - [ ] CI (GitHub Actions) running tests on every PR
@@ -48,6 +54,14 @@ _Last updated: 2026-12-12 22:00 UTC (Phase 4 paper trading; real Claude API rese
   currently explores the deterministic grammar only.
 - Validation window 2023–2024 is a single bull regime. No strategy beat buy-and-hold's Sharpe there.
 - No alembic migrations yet: the schema is created via SQLAlchemy metadata, and Postgres guards come from idempotent SQL.
+  The Phase 4 hardening changed the paper tables (`exec_orders`, `paper_venue_*`, `exec_fills`, `exec_cursor`,
+  `paper_enrollments` trigger): a database created before it must drop and recreate those tables (they held no
+  positions: no strategy has reached PAPER_TRADING).
+- Exit hand-over gap (simulation): a stop reduced for a market exit leaves the rest of the current bar uncovered
+  until the exit fills at the next open; planned fix: OCO link between exit and stop.
+- Connection-pool liveness under many threads per account (review R10): fails closed; one worker per account today.
+- Owner decisions pending from the execution audit: aggregate planned-risk cap (= daily loss limit), risk-reducing
+  orders exempt from stale-data/breaker checks, stops cancelled under CANCEL_AND_HALT (see the audit's open questions).
 - Development container can't reach exchange APIs (proxy allowlist). Only the S3 archive origin is reachable.
 - Datasets end 2026-11-30 (monthly archives only); daily archives are planned for Phase 3.
 - Operator jurisdiction / exchange accessibility not confirmed (assumption A8).

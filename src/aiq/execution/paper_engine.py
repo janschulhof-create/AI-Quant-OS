@@ -477,6 +477,8 @@ class PaperTradingEngine:
         for key in sorted({(r.symbol, r.timeframe) for r in rows}):
             try:
                 frames[key] = self._bars(*key, now)
+                if getattr(self.feed, "last_provider", None):
+                    report.setdefault("data_provider", {})[f"{key[0]}:{key[1]}"] = self.feed.last_provider
             except FeedUnavailable as exc:
                 self.svc.log_event(now, "feed_unavailable", "warning", symbol=key[0], timeframe=key[1], error=str(exc))
                 report["no_trade"][f"{key[0]}:{key[1]}"] = f"market data unavailable: {exc}"

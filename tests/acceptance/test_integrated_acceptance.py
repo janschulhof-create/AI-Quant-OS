@@ -114,7 +114,8 @@ def test_live_execution_is_impossible():
     auto = yaml.safe_load((REPO / "config" / "autonomy.yaml").read_text())
     assert auto["full_autonomy_mode"] == "disabled" and auto["live_venue_available"] is False
     assert auto["mandate"]["max_capital_usd"] == 0
-    assert yaml.safe_load((REPO / "config" / "owner_keys.yaml").read_text())["keys"] == []   # owner actions fail closed
+    # a registered owner PUBLIC key enables signed owner decisions only; no venue exists and the mandate is 0 USD
+    assert "PRIVATE KEY" not in (REPO / "config" / "owner_keys.yaml").read_text()
     with pytest.raises(ValueError):
         Settings(_env_file=None, environment="live")
     with pytest.raises(ValueError):

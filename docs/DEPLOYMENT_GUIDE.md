@@ -1,0 +1,175 @@
+# Deployment guide: AI Quant OS on a clean Linux VPS (paper trading and research only)
+
+Status: 2026-12-13.
+- This package is **prepared and tested on an isolated staging environment** (the GitHub Actions `docker` job, see "Staging verification").
+- It has **not been deployed to the owner's server**. Deployment requires the owner's authorisation.
+- Real-money trading is impossible in this configuration: there is no live venue, `AIQ_LIVE_TRADING_ENABLED=false`, Full Autonomy Mode is `disabled`, and the mandate is 0 USD.
+
+## 1. Server
+
+| Item | Recommendation |
+|---|---|
+| OS | **Ubuntu Server 24.04 LTS** (x86_64), fully patched. Debian 12 also works with the same steps. |
+| CPU / RAM | 4 vCPU / 8 GB RAM minimum. Use 8 vCPU / 16 GB for faster research cycles. The orchestrator is limited to 3 CPU / 6 GB by default. |
+| Disk | 80 GB SSD: data about 5 GB, PostgreSQL about 5–20 GB per year, plus reports, images and backups. |
+| Network | Outbound HTTPS to `s3-ap-northeast-1.amazonaws.com` (historical archives), `data-api.binance.vision` (public klines), `api.exchange.coinbase.com` (reference prices), `api.anthropic.com` (AI research), and `api.openalex.org`, `api.crossref.org`, `export.arxiv.org`, `api.github.com` (literature). Inbound: SSH only. |
+| Location | A jurisdiction where Binance public market data is reachable. `data-api.binance.vision` serves public data only; no account is needed. |
+
+## 2. Software prerequisites
+
+```bash
+sudo apt-get update && sudo apt-get -y upgrade
+sudo apt-get install -y ca-certificates curl git ufw unattended-upgrades postgresql-client
+# Docker Engine + Compose plugin from Docker's official repository (docs.docker.com/engine/install/ubuntu/)
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo $VERSION_CODENAME) stable" | sudo tee /etc/apt/sources.list.d/docker.list
+sudo apt-get update && sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+docker --version && docker compose version     # Docker >= 27, Compose >= 2.29 (needs `--wait`)
+```
+
+Create an unprivileged service user:
+
+```bash
+sudo adduser --disabled-password aiq
+sudo usermod -aG docker aiq
+```
+
+Membership in the `docker` group equals root on the host, so only operators get shell access as `aiq`.
+
+## 3. Firewall and SSH
+
+```bash
+sudo ufw default deny incoming && sudo ufw default allow outgoing
+sudo ufw allow OpenSSH && sudo ufw enable
+```
+
+- SSH: allow key authentication only (`PasswordAuthentication no`, `PermitRootLogin no` in `/etc/ssh/sshd_config`).
+- PostgreSQL (5432) and the dashboard (8765) are published on `127.0.0.1` only (`docker-compose.yml`), so they are never exposed.
+- Docker-published ports bypass ufw. That is why the compose file binds to 127.0.0.1. Never change it to `0.0.0.0`.
+
+## 4. Install (reproducible)
+
+```bash
+sudo -iu aiq
+git clone https://github.com/janschulhof-create/AI-Quant-OS.git app && cd app
+git checkout <tested release commit>          # the exact commit listed in docs/evidence/FINAL_INTEGRATION_ACCEPTANCE.md
+mkdir -p data reports backups secrets && chmod 700 backups secrets
+sudo chown -R 10001:10001 data reports        # container user uid 10001
+```
+
+### Environment (`.env`, never committed)
+
+```bash
+umask 077
+cat > .env <<EOF
+AIQ_POSTGRES_PASSWORD=$(openssl rand -base64 32 | tr -d '/+=')
+AIQ_DASHBOARD_TOKEN=$(openssl rand -hex 32)
+AIQ_LLM_ENABLED=true
+AIQ_IMAGE_TAG=$(git rev-parse --short HEAD)
+EOF
+```
+
+**Anthropic key: as a Docker secret file, never in `.env` or the shell history.**
+1. Paste the key into the file with an editor: `nano secrets/anthropic_api_key`, then `chmod 600 secrets/anthropic_api_key`.
+2. In `docker-compose.yml`, enable `ANTHROPIC_API_KEY_FILE` and `secrets: [anthropic_api_key]` for the orchestrator.
+
+Budget caps (2 USD/day, 30 USD/month) are enforced by the platform (`config/agents/llm.yaml`). Also disable automatic credit purchase in the Anthropic console.
+
+Exchange credentials are **not** used. Leave `EXCHANGE_API_KEY` / `EXCHANGE_API_SECRET` unset. Public market data needs none.
+
+### Owner public key
+
+`config/owner_keys.yaml` contains only public keys and is mounted read-only. The private key never comes to the server (`docs/OWNER_KEY_SECURITY_GUIDE.md`).
+
+## 5. Build, database, migrations, data
+
+```bash
+docker compose build                                           # image aiq:<tag>
+docker compose up -d postgres && docker compose up migrate     # additive Alembic migrations, then exits 0
+docker compose run --rm migrate /app/.venv/bin/aiq db current  # must print the head revision
+docker compose run --rm orchestrator /app/.venv/bin/aiq data-build      # historical Binance archives, SHA-256 verified
+docker compose run --rm orchestrator /app/.venv/bin/aiq market-data-check --require-fresh   # public real-time data
+```
+
+- PostgreSQL is initialised by the official image on first start (volume `pgdata`).
+- The runtime never creates or drops tables on PostgreSQL. Only the `migrate` one-shot does, and only additively.
+- Optional: apply the least-privilege role `infrastructure/postgres/roles.sql` and point the runtime at `aiq_runtime` (`docs/BACKUP_AND_RECOVERY.md`).
+
+## 6. Start and verify
+
+```bash
+docker compose up -d --wait            # postgres, migrate, orchestrator, dashboard; waits for health checks
+docker compose ps                      # all "healthy"; migrate "exited (0)"
+docker compose exec orchestrator /app/.venv/bin/aiq health --orchestrator
+docker compose exec orchestrator /app/.venv/bin/aiq status
+```
+
+| Concern | Implementation |
+|---|---|
+| Restart policy | `restart: unless-stopped` for postgres, orchestrator, dashboard |
+| Health checks | postgres `pg_isready`; orchestrator `aiq health --orchestrator` (DB, schema at head, heartbeat younger than 180 s); dashboard `GET /healthz` |
+| Resource limits | orchestrator `AIQ_ORCHESTRATOR_CPUS` / `AIQ_ORCHESTRATOR_MEMORY` (default 3 CPU / 6 GB), dashboard 1 CPU / 1 GB, postgres 1 GB |
+| Persistent storage | `pgdata` volume (database), `./data` (market data, models), `./reports` |
+| Logs | json-file driver, 20 MB × 5 files per container (`x-logging`) |
+| Hardening | read-only root filesystem, tmpfs `/tmp`, `cap_drop: ALL`, `no-new-privileges`, non-root uid 10001 |
+| Live trading | `AIQ_LIVE_TRADING_ENABLED=false` fixed in compose; the paper stack refuses the live environment |
+
+## 7. Secure dashboard access
+
+The dashboard listens on `127.0.0.1:8765` only. Reach it through an SSH tunnel from your own computer:
+
+```bash
+ssh -N -L 8765:127.0.0.1:8765 aiq@<server>
+```
+
+Then open `http://127.0.0.1:8765` and send the header `Authorization: Bearer <AIQ_DASHBOARD_TOKEN>`. Tokens are never accepted in the URL. Do not publish the dashboard through a reverse proxy without TLS and authentication.
+
+## 8. Backups and restore
+
+- Daily, as user `aiq`, via `crontab -e`:
+  ```
+  15 3 * * * cd ~/app && docker compose exec -T postgres pg_dump -U aiq -Fc aiq > backups/aiq_$(date -u +\%Y\%m\%dT\%H\%M\%SZ).dump && find backups -name '*.dump' -mtime +14 -delete
+  ```
+- Copy `backups/` off the host, encrypted. Examples: `restic` or `borg` to object storage you control. A backup on the same disk is not disaster recovery.
+- Also back up `.env`, `secrets/` (encrypted) and `data/models`. Market data can be rebuilt with `aiq data-build`.
+- Test a restore every month. The full procedure is in `docs/BACKUP_AND_RECOVERY.md` (restore into a new database, `aiq verify-ledger`, `aiq paper reconcile`, owner-signed kill-switch release).
+
+## 9. Update and rollback
+
+```bash
+cd ~/app && docker compose exec -T postgres pg_dump -U aiq -Fc aiq > backups/pre_update.dump   # always first
+docker compose exec orchestrator /app/.venv/bin/aiq kill-switch engage --mode HALT_NEW_ORDERS
+git fetch && git checkout <new tested commit> && sed -i "s/^AIQ_IMAGE_TAG=.*/AIQ_IMAGE_TAG=$(git rev-parse --short HEAD)/" .env
+docker compose build && docker compose up migrate && docker compose up -d --wait
+docker compose exec orchestrator /app/.venv/bin/aiq health --orchestrator
+```
+
+Releasing the kill switch needs an owner-signed `kill_switch.release` token.
+
+**Rollback:**
+- Code only (no new migration): `git checkout <previous commit>`, restore the previous `AIQ_IMAGE_TAG`, then `docker compose up -d --wait`. Images are tagged per commit, so the previous image is still present.
+- After a migration: migrations are additive and older code keeps working with newer columns. If not, restore `backups/pre_update.dump` into a new database (`docs/BACKUP_AND_RECOVERY.md`). Downgrade migrations are deliberately not supported.
+
+## 10. Emergency shutdown
+
+| Situation | Action |
+|---|---|
+| Stop new paper orders, keep protective stops | `docker compose exec orchestrator /app/.venv/bin/aiq kill-switch engage --mode HALT_NEW_ORDERS` |
+| Cancel working orders (stops kept) | `... kill-switch engage --mode CANCEL_AND_HALT` |
+| Stop AI spending immediately | set `AIQ_LLM_ENABLED=false` in `.env`, then `docker compose up -d orchestrator` |
+| Stop everything | `docker compose stop` (orchestrator finishes in-flight tasks within 2 min; state is durable) |
+| Suspected compromise | `docker compose down` (volumes kept), revoke the Anthropic key in the console, rotate `.env` secrets, revoke the owner key if exposed (`OWNER_KEY_SECURITY_GUIDE.md` §6.2), then restore from a known-good backup |
+
+Protective stops reduce risk but **do not guarantee a maximum loss** (gaps, outages, simulation limits).
+
+## 11. Staging verification
+
+The `docker` job in `.github/workflows/ci.yml` runs on every PR on an isolated GitHub-hosted runner, which serves as a disposable staging environment. It:
+1. builds the image;
+2. writes a `.env` with a random password;
+3. runs `docker compose up -d --no-build --wait` for postgres, migrate, orchestrator and dashboard;
+4. checks `aiq db current`, `aiq health --orchestrator`, `/healthz` and that the live environment is refused;
+5. tears everything down.
+
+Results per commit are in `docs/evidence/FINAL_INTEGRATION_ACCEPTANCE.md`. The `market-data` job checks the public providers from the same kind of runner (informational).

@@ -95,6 +95,10 @@ def main(argv: list[str] | None = None) -> int:
                                        "heartbeat fresh (exit 0 healthy, 1 unhealthy)")
     hc.add_argument("--orchestrator", action="store_true", help="also require a fresh orchestrator heartbeat")
     hc.add_argument("--max-age", type=float, default=180.0, help="heartbeat max age in seconds")
+    md = sub.add_parser("market-data-check", help="per-provider availability, freshness and integrity of public market "
+                                                  "data for every configured symbol/timeframe (JSON)")
+    md.add_argument("--provider", action="append", default=None)
+    md.add_argument("--require-fresh", action="store_true", help="exit 1 unless the first provider is fresh+valid")
     db = sub.add_parser("db", help="versioned PostgreSQL schema: current / upgrade / backup (see BACKUP_AND_RECOVERY)")
     db.add_argument("action", choices=["current", "upgrade", "backup"])
     db.add_argument("--out", default=None, help="backup directory (default data/backups)")
@@ -122,6 +126,14 @@ def main(argv: list[str] | None = None) -> int:
         for row in out["results"]:
             print(f"{row['strategy_id']:45s} {row['verdict']:20s} "
                   f"OOS SR={row.get('oos_sharpe', float('nan')):6.2f} fails={row.get('failed_hard', '')}")
+    elif a.cmd == "market-data-check":
+        from .market_data.connectivity import market_data_check
+        out = market_data_check(s, a.provider)
+        print(json.dumps(out, indent=2, default=str))
+        if a.require_fresh:
+            first = [r for r in out["results"] if r["provider"] == out["results"][0]["provider"]] if out["results"] else []
+            return 0 if first and all(r["tradable"] for r in first) else 1
+        return 0
     elif a.cmd == "health":
         from .monitoring.health import check_health
         res = check_health(s.database_url, orchestrator=a.orchestrator, max_age=a.max_age,

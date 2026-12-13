@@ -130,3 +130,24 @@ jobs:
       - name: Tear down
         if: always()
         run: docker compose down -v
+
+  market-data:
+    # Informational (NOT a required check): verifies the public, credential-free market-data providers from a
+    # GitHub-hosted runner, where those hosts are reachable. Result is uploaded as evidence; a provider outage or a
+    # geo-block must not block merges, but it is visible here and on the dashboard.
+    name: market-data (public providers, informational)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: "${{ env.PYTHON_VERSION }}"}
+      - run: pip install "uv==${UV_VERSION}"
+      - run: uv sync --frozen
+      - name: Primary provider (Binance public REST) freshness and integrity, Coinbase reference cross-check
+        run: uv run aiq market-data-check --provider binance_public_rest --require-fresh | tee market_data_check.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: market-data-check, path: market_data_check.json, retention-days: 30}

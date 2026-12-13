@@ -60,7 +60,7 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       # ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
     # secrets: [anthropic_api_key]
-    volumes: ["./data:/app/data", "./reports:/app/reports"]
+    volumes: ["./data:/app/data", "./reports:/app/reports", "./config:/app/config:ro"]
     healthcheck:
       test: ["CMD", "/app/.venv/bin/aiq", "health", "--orchestrator", "--max-age", "180"]
       interval: 60s
@@ -80,7 +80,7 @@ services:
     environment:
       <<: *env
       AIQ_DASHBOARD_TOKEN: ${AIQ_DASHBOARD_TOKEN:-}
-    volumes: ["./data:/app/data:ro", "./reports:/app/reports:ro"]
+    volumes: ["./data:/app/data:ro", "./reports:/app/reports:ro", "./config:/app/config:ro"]
     ports: ["127.0.0.1:8765:8765"]
     healthcheck:
       test: ["CMD", "/app/.venv/bin/python", "-c",

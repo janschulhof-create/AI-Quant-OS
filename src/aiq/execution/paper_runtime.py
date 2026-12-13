@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import yaml
+
 from ..backtesting.costs import CostModel
 from ..config import Environment, Settings, load_yaml
 from ..market_data.live_feed import ArchiveBarFeed, BarFeed
@@ -40,6 +42,24 @@ def venue_session_factory(sf):
     return sessionmaker(create_engine(url.render_as_string(hide_password=False), future=True), expire_on_commit=False)
 
 
+def build_feed(settings: Settings) -> BarFeed:
+    """Provider failover + integrity gate from config/markets/data_feeds.yaml (archive-only if the file is absent)."""
+    from ..market_data.integrity import IntegrityPolicy
+    from ..market_data.rest_feed import BinancePublicRestFeed, CoinbaseReference, FailoverFeed
+    p = settings.config_dir / "markets" / "data_feeds.yaml"
+    cfg = yaml.safe_load(p.read_text()) if p.exists() else {}
+    timeout = float(cfg.get("request_timeout_seconds", 10))
+    known = {"binance_public_rest": lambda: BinancePublicRestFeed(timeout=timeout),
+             "binance_public_archive_daily": lambda: ArchiveBarFeed(settings.data_dir)}
+    names = cfg.get("providers") or ["binance_public_archive_daily"]
+    unknown = [n for n in names if n not in known]
+    if unknown:
+        raise ValueError(f"unknown market-data providers {unknown}")
+    ref = CoinbaseReference(timeout=timeout) if cfg.get("reference") == "coinbase_public" else None
+    return FailoverFeed([known[n]() for n in names], IntegrityPolicy.from_config(cfg.get("integrity")), ref,
+                        cooldown_seconds=float(cfg.get("cooldown_seconds", 300)))
+
+
 def build_paper(settings: Settings, sf, registry: Registry, *, feed: BarFeed | None = None,
                 faults: FaultPlan | None = None, sleeper=None, venue_clock=None, limiter=None) -> dict:
     if settings.environment is Environment.LIVE or settings.live_trading_enabled:
@@ -67,7 +87,7 @@ def build_paper(settings: Settings, sf, registry: Registry, *, feed: BarFeed | N
                            pending_recovery_seconds=float(ex.get("pending_recovery_seconds", 120)),
                            qty_tolerance=ex["reconcile_qty_tolerance"], cash_tolerance=ex["reconcile_cash_tolerance"],
                            limiter=limiter, **kw)
-    engine = PaperTradingEngine(sf, registry, svc, feed or ArchiveBarFeed(settings.data_dir), cfg)
+    engine = PaperTradingEngine(sf, registry, svc, feed or build_feed(settings), cfg)
     from ..monitoring.paper_auditor import PaperAuditor
     auditor = PaperAuditor(engine, cfg, CostModel(fee_bps=fm["fee_bps"], half_spread_bps=fm["half_spread_bps"],
                                                   slippage_bps=fm["slippage_bps"]))

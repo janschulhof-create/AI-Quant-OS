@@ -23,11 +23,11 @@ All three tables are append-only (ORM listeners + PostgreSQL triggers, migration
 
 ## Provenance (every item)
 
-`source_id`, `source_url`, `title`, `summary`, `published_at` (as claimed by the publisher), `ingested_at`,
-`available_at` (= earliest time this system held the item), `instruments` (keyword mapping; market-wide categories
+`source`, `source_kind`, `category`, `url`, `title`, `summary`, `published_at` (as claimed by the publisher), `ingested_at`,
+`available_at` (= earliest time this system held the item), `event_at` (scheduled events), `instruments` (keyword mapping; market-wide categories
 map to BTC and ETH), `reliability` (source tier), `context` (category, source tier, regimes at ingestion, request
-metadata), `content_fingerprint` (SHA-256 of normalised title + canonical URL), `duplicate_status`
-(`original` / `near_duplicate` with `duplicate_of`; exact duplicates are counted, not stored), `pit_status`,
+metadata), `fingerprint` (SHA-256 of normalised title + canonical URL), `content_hash`, `duplicate_status`
+(`unique` / `near_duplicate` with `duplicate_of`; exact duplicates are counted, not stored), `pit_status`,
 `injection_flags`.
 
 ## Point-in-time integrity
@@ -84,7 +84,8 @@ Scheduled tasks (`config/schedules/default.yaml`): `intel_collect` hourly, `inte
 - `aiq intel conditions` was run on the real local BTC/ETH archive data (data ends 2026-11-30, so a freshness warning
   is raised).
 - Real collection from the configured sources has **not** been run from the development container (hosts blocked by
-  its network policy). The CI job `intelligence` runs it on GitHub runners; its result is recorded in
-  `docs/TEST_REPORT.md`. A real LLM assessment has not been run yet.
+  its network policy). The CI job `intelligence` runs it on GitHub runners: first real run 11 of 12 sources OK,
+  250 items, GDELT rate-limited (HTTP 429); details in `docs/TEST_REPORT.md`. A real LLM assessment has not been
+  run yet.
 - No strategy consumes intelligence yet; adding one requires prospective forward validation, since no point-in-time
   history exists before collection started.

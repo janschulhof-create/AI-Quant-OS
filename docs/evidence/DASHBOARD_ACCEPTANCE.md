@@ -66,4 +66,10 @@ the proxy). Never published unauthenticated.
 - The browser check ran in headless Chromium against the local real database; other browsers were not tested.
 
 ## 7. Verification record
-Filled in at merge time below.
+- Owner decision 2026-12-13 21:15 UTC: do not merge that night; prepare one merge (dashboard acceptance + Market
+  Intelligence) for a joint review.
+- Tested commit `c01ec3d` (security fixes `f4e69e6` + Market Intelligence): local `uv run pytest` on PostgreSQL 16 with
+  real data 431 passed, 2 skipped; ruff, bandit (-ll), secret-scan clean. GitHub Actions on `c01ec3d`: lint, tests,
+  security, docker, frontend (all required) success; market-data and intelligence (informational) success.
+- The PR head after this commit only adds documentation and the informational CI summary step; its CI result and
+  the merged commit are recorded after the owner's merge.

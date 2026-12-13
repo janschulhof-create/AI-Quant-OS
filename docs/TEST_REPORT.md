@@ -8,7 +8,11 @@
   skip/failure handling, `/api/intelligence` separation of observed vs AI + 401 without session).
   Real `aiq intel conditions` on the local real archive: ran, freshness warning (data ends 2026-11-30).
   Real source collection: not reachable from the development container (proxy); CI job `intelligence` (informational)
-  runs it on GitHub runners, result below once available.
+  runs it on GitHub runners. First real run (commit `c01ec3d`, GitHub Actions job 151251010968): 11 of 12 sources
+  OK (coindesk 25, cointelegraph 30, decrypt 37, federal_reserve 20, ecb 15, sec 25, cftc 10, bls_calendar 7,
+  fear_greed 2, coinbase_status 40, kraken_status 40 items), gdelt_crypto HTTP 429 (rate limit, then cool-down);
+  250 new items, 1 exact duplicate, 5 near-duplicates; a second collection immediately after stored 0 new and
+  counted 251 duplicates. Sampled items published weeks before ingestion were correctly marked `prospective_only`.
 
 ## Run before that
 - Date: 2026-12-13 (PR #13 security acceptance), branch `claude/project-thread-em1245`, PostgreSQL 16, real data.

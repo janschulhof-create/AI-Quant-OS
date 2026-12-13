@@ -197,6 +197,18 @@ jobs:
           cat intel_collect_1.json intel_collect_2.json
       - name: Stored items, provenance and source health
         run: uv run aiq intel status > intel_status.json && head -c 20000 intel_status.json
+      - name: Summary (items per source, point-in-time status, duplicates, injection flags)
+        run: |
+          uv run python - <<'PY' | tee intel_summary.json
+          import json, sqlite3
+          c = sqlite3.connect("intel_ci.sqlite3")
+          q = lambda s: [list(r) for r in c.execute(s)]
+          print(json.dumps({
+              "by_source_pit_dup": q("select source, pit_status, duplicate_status, count(*) from intel_items group by 1,2,3"),
+              "flagged_injection": q("select source, count(*) from intel_items where injection_flags != '[]' group by 1"),
+              "published_span": q("select min(published_at), max(published_at), min(available_at) from intel_items"),
+          }, indent=1))
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: intelligence-check, path: "intel_*.json", retention-days: 30}

@@ -1,8 +1,10 @@
 # PROGRESS
 
-_Last updated: 2026-12-13 (final integration acceptance of PR #12)_
+_Last updated: 2026-12-13 (PR #12 merged; dashboard FastAPI + Next.js with RBAC)_
 
 ## Completed (verified by tests or runs)
+- [x] PR #12 merged (owner, 2026-12-13); branch protection on main (lint/tests/security/docker required, up to date, no force push/deletion); post-merge suite 396 passed
+- [x] Professional dashboard: FastAPI backend + Next.js frontend, 8 modules + administration, users/roles/sessions/lockout/audit (`docs/DASHBOARD_GUIDE.md`)
 - [x] Phase 0 discovery and architecture docs
 - [x] Repository skeleton, pinned dependencies, CLAUDE.md, development subagents
 - [x] Market data pipeline on real Binance data (6 datasets, checksums verified)

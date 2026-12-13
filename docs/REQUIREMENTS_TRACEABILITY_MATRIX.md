@@ -134,7 +134,7 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 | Python, Postgres, DuckDB/Parquet, pytest, Docker Compose | ✅ |
 | Anthropic API for runtime agents | ✅ real calls (`docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md`) |
 | Paper execution | 🧪 Own engine instead of Freqtrade (decision in `docs/PAPER_TRADING_GUIDE.md`) |
-| FastAPI + Next.js + charts | ❌ Phase 5 (interim: read-only stdlib dashboard `aiq dashboard`) |
+| FastAPI + Next.js + charts | 🧪 FastAPI backend `src/aiq/api/`, Next.js 16 static export `frontend/`, lightweight-charts; `tests/unit/test_api_dashboard.py`, browser check on real DB, guide `docs/DASHBOARD_GUIDE.md` |
 | Telegram | ❌ Phase 5 |
 | Pinned dependencies | ✅ `pyproject.toml` + `uv.lock` |
 
@@ -162,16 +162,16 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 | Prompt-injection protection | ✅ | `untrusted.py`, schema-only outputs; `test_prompt_injection.py` |
 | Generated code in a restricted environment without secrets | ✅ | Sandbox (nobody, no network, rlimits, empty env); `test_sandbox.py`, `docs/evidence/ai_engine/sandbox_isolation.txt` |
 | Least privilege, separate keys, trade-only/no-withdrawal, IP restriction | 🟡 | Policy in `SECURITY.md`; PostgreSQL runtime role without UPDATE/DELETE on audit tables (`infrastructure/postgres/roles.sql`, `test_postgres_database_role_cannot_rewrite_append_only_logs`); runtime container user cannot edit config; exchange keys not used yet |
-| Authentication, RBAC, audit logging | 🟡 | Owner actions need Ed25519-signed, scoped, expiring, single-use tokens ✅; owner key `owner-1` registered (owner-confirmed 2026-12-13); key-set pinning against unauthorised key replacement, signed rotation, immediate revocation, 72 h recovery, passphrase-encrypted keys (`security/owner_auth.py`, migration 0004, `tests/security/test_owner_key_security.py`, guide `docs/OWNER_KEY_SECURITY_GUIDE.md`) 🧪; tool-call audit + ledgers with recomputed hash chains ✅; dashboard token only, no multi-user RBAC ❌ |
+| Authentication, RBAC, audit logging | 🟡 | Owner actions need Ed25519-signed, scoped, expiring, single-use tokens ✅; owner key `owner-1` registered (owner-confirmed 2026-12-13); key-set pinning against unauthorised key replacement, signed rotation, immediate revocation, 72 h recovery, passphrase-encrypted keys (`security/owner_auth.py`, migration 0004, `tests/security/test_owner_key_security.py`, guide `docs/OWNER_KEY_SECURITY_GUIDE.md`) 🧪; tool-call audit + ledgers with recomputed hash chains ✅; dashboard users with roles viewer/operator/admin, scrypt passwords, expiring revocable sessions, lockout, hash-chained append-only `api_audit` (migration 0005), owner-only actions still need an owner signature (`src/aiq/api/auth.py`, `tests/unit/test_api_dashboard.py`) 🧪 |
 | Dependency scanning, backups | 🟡 | CI (`.github/workflows/ci.yml`, job `security`): pip-audit on the locked export + secret scan, bandit in `lint` ✅ (green on GitHub runners); `aiq db backup` (pg_dump, 0600) + restore docs (`docs/BACKUP_AND_RECOVERY.md`, `test_backup_and_restore_round_trip`), cron + off-host procedure in `docs/DEPLOYMENT_GUIDE.md` §8; restore drills on the VPS: operator, not yet done |
 | Authorization before paid services / real money | ✅ | Owner approved Claude API with caps; live disabled |
 
 ## §17 Dashboard
 | Module | Status |
 |---|---|
-| Agent Control Center (tokens, costs, errors) | 🟡 interim `aiq dashboard` (costs per agent, AI status, runs) |
-| Strategy Factory, Operations & Logs | 🟡 partial in the interim dashboard (AI strategies, cycles, connectors) |
-| Command Center, Research Lab, Portfolio, Live/Paper, Risk Center | ❌ Phase 5 (Next.js) |
+| Agent Control Center (tokens, costs, errors) | 🧪 `/agents/` (roster, tools, status, tokens/cost/latency per agent and model, queue, errors) |
+| Strategy Factory, Operations & Logs | 🧪 `/strategies/` (+ detail with ledger, versions, critic, dev/validation backtest re-run matching the ledger), `/operations/` (health, freshness, connectors, tasks, failures, ledger + audit verification) |
+| Command Center, Research Lab, Portfolio, Live/Paper, Risk Center | 🧪 `/`, `/portfolio/`, `/paper/` (simulated), `/live/` (always disabled), `/risk/` (capacity, kill switch engage = operator, release = admin + owner signature); evidence `docs/DASHBOARD_GUIDE.md` |
 
 ## §18 Autonomous operation
 | Req | Status | Evidence |
@@ -265,8 +265,8 @@ real; Docker build + Compose start verified on GitHub-hosted CI; fresh public ma
 | 2 | Real-time market data on the deployment (§15, §27.2) | ⏳ verified from CI | `aiq market-data-check --require-fresh` on the VPS |
 | 3 | Prospective forward validation (§10, §26) | 🟡 engine exists; needs fresh data + a paper strategy | runs automatically once 2 holds and a strategy reaches paper |
 | 4 | Operational monitoring + Telegram notifications (§6.14, §17, §18, §27.2) | 🟡 health checks, reports; ❌ Telegram | owner creates a bot token (free) → delivery of incidents/reports |
-| 5 | Professional FastAPI + Next.js dashboard (§13, §17) | ❌ (interim stdlib dashboard) | Phase 5 |
-| 6 | Authentication + role-based access control (§16, §17) | 🟡 owner Ed25519 ✅; ❌ user roles | with the FastAPI dashboard |
+| 5 | Professional FastAPI + Next.js dashboard (§13, §17) | 🧪 implemented and tested (`docs/DASHBOARD_GUIDE.md`); deployment with the VPS step | — |
+| 6 | Authentication + role-based access control (§16, §17) | 🧪 owner Ed25519 ✅; dashboard users, roles, sessions, lockout, audit (`src/aiq/api/auth.py`) | — |
 | 7 | Market Intelligence Agent (§6.8) | ❌ | point-in-time news/sentiment from allowed public sources |
 | 8 | Champion–Challenger lifecycle with forward testing (§26) | 🟡 | forward-test gate for challengers (needs 2–3) |
 | 9 | Autonomous paper promotion and replacement (§26) | 🟡 | after 3/8 |

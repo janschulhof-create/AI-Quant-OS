@@ -6,6 +6,7 @@ environment does not exist (`live_venue_available: false`) and is reported as di
 """
 from __future__ import annotations
 
+import json
 import math
 from datetime import UTC, datetime, timedelta
 
@@ -270,7 +271,9 @@ class DashboardData:
             exp = s.scalar(select(ExperimentRow).where(ExperimentRow.strategy_id == c.strategy_id,
                                                        ExperimentRow.kind == "oos_validation")
                            .order_by(ExperimentRow.seq.desc()).limit(1))
-        params = dict((exp.payload or {}).get("params") or {}) if exp else {}
+        payload = (json.loads(exp.payload) if isinstance(exp.payload, str) else exp.payload) if exp else {}
+        params = dict((payload or {}).get("params") or {})
+        ledger_metrics = (payload or {}).get("metrics") if split == "validation" else None
         df, ds_id = load_dataset(self.settings.data_dir, spec.symbol, spec.timeframe)
         hist, w = ResearchSplits(rcfg).history_until(df, split)
         strat = ComposedStrategy(spec, **params)
@@ -284,7 +287,7 @@ class DashboardData:
         return {"fingerprint": fingerprint, "strategy_id": c.strategy_id, "spec": c.spec, "params": params,
                 "split": split, "dataset_id": ds_id, "window": [str(w.start), str(w.end)],
                 "label": "deterministic re-run for display; not a new trial; holdout never shown",
-                "metrics": _jsonable(m),
+                "metrics": _jsonable(m), "ledger_metrics": _jsonable(ledger_metrics),
                 "equity": [[t.isoformat(), float(v)] for t, v in eq.iloc[::step].items()],
                 "drawdown": [[t.isoformat(), float(v)] for t, v in dd.iloc[::step].items()],
                 "trades": _jsonable([{"entry": str(r.entry), "exit": str(r.exit) if r.exit is not None else None,

@@ -70,6 +70,22 @@ services:
     stop_grace_period: 2m                       # SIGTERM: finish in-flight tasks, claim nothing new
     deploy: {resources: {limits: {cpus: "${AIQ_ORCHESTRATOR_CPUS:-3}", memory: "${AIQ_ORCHESTRATOR_MEMORY:-6g}"}}}
 
+  web:                                          # professional dashboard (FastAPI + Next.js), login + RBAC; localhost only
+    <<: *app
+    restart: unless-stopped
+    depends_on:
+      postgres: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+    command: ["/app/.venv/bin/aiq", "api", "--host", "0.0.0.0", "--port", "8000"]
+    volumes: ["./data:/app/data:ro", "./reports:/app/reports:ro", "./config:/app/config:ro"]
+    ports: ["127.0.0.1:8000:8000"]                # expose only through an SSH tunnel or a TLS reverse proxy
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-c",
+             "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=5).status == 200 else 1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
   dashboard:                                    # read-only status dashboard, localhost only (use an SSH tunnel)
     <<: *app
     restart: unless-stopped

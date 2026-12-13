@@ -11,7 +11,10 @@ Security model
 - OpenAPI docs are off unless AIQ_API_DOCS=1 (local development).
 """
 
+import base64
+import hashlib
 import os
+import re
 from pathlib import Path
 from typing import Annotated
 
@@ -29,6 +32,36 @@ _CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'
         "connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
         "form-action 'self'")
 ENGAGE_MODES = ("HALT_NEW_ORDERS", "CANCEL_AND_HALT", "FLATTEN")
+
+
+_INLINE_SCRIPT = re.compile(rb"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", re.S | re.I)
+
+
+def html_csp(html: bytes) -> str:
+    """CSP for one exported HTML page: the framework's inline bootstrap scripts are allowed by their SHA-256 hash only
+    (no 'unsafe-inline' for scripts), so injected markup cannot run script."""
+    hashes = sorted({"'sha256-" + base64.b64encode(hashlib.sha256(m).digest()).decode() + "'"
+                     for m in _INLINE_SCRIPT.findall(html)})
+    return _CSP.replace("script-src 'self'", "script-src 'self' " + " ".join(hashes) if hashes else "script-src 'self'")
+
+
+class FrontendFiles(StaticFiles):
+    """Serves the static Next.js export. HTML pages (also 304 revalidations) get a per-page hash-based CSP, cached per
+    file, and are never stored by the browser so a stale page cannot meet a newer policy."""
+
+    _cache: dict[str, tuple[float, str]] = {}
+
+    def file_response(self, full_path, stat_result, scope, status_code=200):
+        resp = super().file_response(full_path, stat_result, scope, status_code)
+        fp = str(full_path)
+        if fp.endswith(".html"):
+            hit = self._cache.get(fp)
+            if hit is None or hit[0] != stat_result.st_mtime:
+                hit = (stat_result.st_mtime, html_csp(Path(fp).read_bytes()))
+                self._cache[fp] = hit
+            resp.headers["Content-Security-Policy"] = hit[1]
+            resp.headers["Cache-Control"] = "no-store"
+        return resp
 
 
 class LoginBody(BaseModel):
@@ -72,7 +105,7 @@ def create_app(settings: Settings | None = None, sf=None, *, static_dir: Path | 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
         resp = await call_next(request)
-        resp.headers["Content-Security-Policy"] = _CSP
+        resp.headers.setdefault("Content-Security-Policy", _CSP)
         resp.headers["X-Frame-Options"] = "DENY"
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["Referrer-Policy"] = "no-referrer"
@@ -244,7 +277,7 @@ def create_app(settings: Settings | None = None, sf=None, *, static_dir: Path | 
         return {"intact": ok, "records": n, "events": auth.audit_log(max(1, min(limit, 5000)))}
 
     if static_dir is not None and static_dir.is_dir():
-        app.mount("/", StaticFiles(directory=static_dir, html=True), name="frontend")
+        app.mount("/", FrontendFiles(directory=static_dir, html=True), name="frontend")
     return app
 
 

@@ -1,6 +1,17 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-13 (dashboard FastAPI + Next.js with RBAC), branch `claude/project-thread-em1245`, Python 3.13,
+  PostgreSQL 16, real Binance archive data. Command: `uv run pytest`. Result: **408 passed, 2 skipped** (the 2 opt-in
+  real Claude API tests), 360 s. Ruff and bandit (-ll) clean.
+- New: `tests/unit/test_api_dashboard.py` (12: auth, lockout + expiry, session expiry, disable revokes, RBAC with
+  audited denials, kill-switch release needs an owner signature, audit tamper evidence, empty and seeded modules,
+  security headers, live settings refused). Frontend: `tsc --noEmit` clean, `next build` (13 static pages),
+  `npm audit --omit=dev` 0 vulnerabilities; headless-Chromium check of all pages on the real local database: no
+  console/CSP errors; validation backtest re-run reproduced the ledgered metrics exactly.
+- Post-merge check of main (`8590968` + docs commit): **396 passed, 2 skipped**.
+
+## Run before that
 - Date: 2026-12-13 (final integration acceptance), commit `c6c9131` on `claude/project-thread-em1245`, Python 3.13,
   PostgreSQL 16 (`AIQ_TEST_DATABASE_URL`), real Binance archive data, pytest 9.2.0.
 - Command: `uv run pytest -ra`. Result: **396 passed, 2 skipped** (the 2 opt-in real Claude API tests), 333 s.

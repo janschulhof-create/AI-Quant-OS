@@ -39,6 +39,21 @@ jobs:
       - name: Bandit (security static analysis, medium+)
         run: uvx bandit==1.8.6 -q -r src -ll
 
+  frontend:
+    name: frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults: {run: {working-directory: frontend}}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: "22"}
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit
+      - run: npm audit --omit=dev --audit-level=high
+      - run: NEXT_TELEMETRY_DISABLED=1 npm run build
+
   tests:
     name: tests
     runs-on: ubuntu-24.04
@@ -115,11 +130,15 @@ jobs:
           umask 077
           printf 'AIQ_POSTGRES_PASSWORD=%s\nAIQ_LLM_ENABLED=false\nAIQ_IMAGE_TAG=ci\n' "$(openssl rand -hex 24)" > .env
           mkdir -p data reports && sudo chown 10001 data reports
-          docker compose up -d --no-build --wait --wait-timeout 300 postgres dashboard orchestrator
+          docker compose up -d --no-build --wait --wait-timeout 300 postgres dashboard web orchestrator
           docker compose ps
           docker compose run --rm --no-deps orchestrator /app/.venv/bin/aiq db current
           docker compose exec -T orchestrator /app/.venv/bin/aiq health --orchestrator
           curl -fsS http://127.0.0.1:8765/healthz
+          curl -fsS http://127.0.0.1:8000/healthz
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/command-center)" = 401
+          curl -fsS http://127.0.0.1:8000/login/ | grep -q "AI Quant OS"
+          curl -fsSI http://127.0.0.1:8000/ | grep -qi "content-security-policy: default-src 'self'; script-src 'self' 'sha256-"
       - name: Live trading refused inside the container
         run: |
           docker compose run --rm --no-deps -e AIQ_LIVE_TRADING_ENABLED=true orchestrator /app/.venv/bin/aiq status && exit 1 || echo "refused as expected"

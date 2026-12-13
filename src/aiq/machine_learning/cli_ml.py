@@ -10,9 +10,9 @@ from ..config import Settings
 
 
 def ml_cli(s: Settings, a: Namespace) -> int:
-    from .registry import ModelRegistry
+    from .registry import open_registry
     root = s.data_dir / "models"
-    reg = ModelRegistry(root)
+    reg = open_registry(s)
     if a.action == "study":
         from .pipeline import run_ml_study
         split = lambda v: v.split(",") if v else None
@@ -34,7 +34,10 @@ def ml_cli(s: Settings, a: Namespace) -> int:
     if a.action == "activate":
         if not a.version:
             raise SystemExit("--version is required")
-        reg.activate(a.model_key, a.version, a.actor, a.reason or "manual activation")
+        from pathlib import Path
+        tok = Path(a.token_file).read_text() if getattr(a, "token_file", None) else None
+        reg.activate(a.model_key, a.version, a.actor, a.reason or "manual activation",
+                     scope=getattr(a, "scope", "research"), owner_token=tok)
     elif a.action == "rollback":
         print(json.dumps({"active_after_rollback": reg.rollback(a.model_key, a.actor, a.reason or "manual rollback")}))
     elif a.action == "drift":
@@ -46,8 +49,8 @@ def ml_cli(s: Settings, a: Namespace) -> int:
 
 def drift_check_all(s: Settings, auto_rollback: bool = True) -> dict:
     """Scheduled task body: drift check of every ACTIVE model; rollback on a PSI alert (automated rollback)."""
-    from .registry import ModelRegistry
-    reg = ModelRegistry(s.data_dir / "models")
+    from .registry import open_registry
+    reg = open_registry(s)
     return {k: drift_check(s, reg, k, auto_rollback) for k in reg.keys() if reg.active(k)}
 
 

@@ -57,6 +57,22 @@ def _dataset(df: pd.DataFrame, horizon: int, threshold: float, end) -> tuple[pd.
     return X[ok], lab.y[ok].astype(int), lab.t1[ok]
 
 
+def _select_config(fam, cfgs, X, y, t1, ml_cfg, emb, seed) -> dict:
+    """Purged-CV selection of one configuration on the given (training) rows only."""
+    best = None
+    for cfg in cfgs:
+        ll = []
+        for tr, te in purged_kfold(t1, ml_cfg["cv"]["n_splits"], emb):
+            if len(tr) < 50 or y.iloc[tr].nunique() < 2:
+                continue
+            mdl = make_model(fam, cfg, seed).fit(X.iloc[tr], y.iloc[tr])
+            ll.append(classification_metrics(y.iloc[te].to_numpy(), _proba(mdl, X.iloc[te]))["log_loss"])
+        score = float(np.mean(ll)) if ll else float("inf")
+        if best is None or score < best[0]:
+            best = (score, cfg)
+    return best[1]
+
+
 def study_one(symbol: str, timeframe: str, data_dir: str, research_cfg: dict, ml_cfg: dict, gates: dict,
               model_root: str) -> dict:
     df, ds_id = load_dataset(Path(data_dir), symbol, timeframe)
@@ -106,12 +122,19 @@ def study_one(symbol: str, timeframe: str, data_dir: str, research_cfg: dict, ml
         scored.sort(key=lambda s: s[0])
         best_ll, best_cfg, best_auc = scored[0]
 
-        # walk-forward OOS on development (expanding, purged)
+        # walk-forward OOS on development (expanding, purged). NESTED selection (protocol v2): the configuration
+        # used for each test block is chosen by purged CV on that block's training rows only, so no test block
+        # influenced the hyper-parameters that are scored on it (v1 reused best_cfg selected on all of dev).
         p_oof = pd.Series(np.nan, index=X.index)
         last = None
+        nested = ml_cfg["walk_forward"].get("nested_selection", False)
+        wf_cfgs = []
         for tr, te in purged_walk_forward(t1, ml_cfg["walk_forward"]["n_splits"],
                                           ml_cfg["walk_forward"]["min_train_frac"], emb):
-            mdl = make_model(fam, best_cfg, seed).fit(X.iloc[tr], y.iloc[tr])
+            fold_cfg = _select_config(fam, cfgs, X.iloc[tr], y.iloc[tr], t1.iloc[tr], ml_cfg, emb, seed) \
+                if nested else best_cfg
+            wf_cfgs.append(fold_cfg)
+            mdl = make_model(fam, fold_cfg, seed).fit(X.iloc[tr], y.iloc[tr])
             p_oof.iloc[te] = _proba(mdl, X.iloc[te])
             last = (mdl, te)
         mask = p_oof.notna()
@@ -127,7 +150,9 @@ def study_one(symbol: str, timeframe: str, data_dir: str, research_cfg: dict, ml
         strat = MLSignalStrategy(model_version="", family=fam, entry=entry, exit=exit_).bind(model, FEATURES)
         families[fam] = {"best_params": best_cfg, "cv_log_loss": best_ll, "cv_auc": best_auc,
                          "n_configs": len(cfgs), "walk_forward": {"classification": wf_cls, "calibration": wf_cal,
-                                                                  "trading": wf_trade, "start": str(wf_start)},
+                                                                  "trading": wf_trade, "start": str(wf_start),
+                                                                  "nested_selection": nested,
+                                                                  "fold_configs": wf_cfgs},
                          "importance_native": importances(model, FEATURES), "importance_permutation": perm,
                          "_model": model, "_strategy": strat}
 
@@ -183,26 +208,43 @@ def study_one(symbol: str, timeframe: str, data_dir: str, research_cfg: dict, ml
             "drift_reference": ref_profile, "feature_version": FEATURE_VERSION}
 
 
-def promotion_decision(fam: str, r: dict, all_fams: dict, bench: dict, gates: dict, ml_cfg: dict, dsr: float) -> dict:
+def promotion_inputs(fam: str, r: dict, all_fams: dict, bench: dict, dsr: float) -> dict:
+    """Everything the promotion decision needs, stored with the evaluation so the decision can be RECOMPUTED at
+    activation time against the then-current thresholds (registry.decide_promotion)."""
     v = r["validation"]
-    hard = gates["hard"]
-    margin = ml_cfg["promotion"]["min_sharpe_margin_vs_simpler"]
-    checks = {
-        "lookahead_free": r["lookahead"]["passed"],
-        "min_oos_sharpe": v["sharpe"] >= hard["min_oos_sharpe"],
-        "min_oos_profit_factor": v["profit_factor"] >= hard["min_oos_profit_factor"],
-        "min_oos_net_return": v["net_return"] >= hard["min_oos_net_return"],
-        "min_net_return_at_2x_costs": v["net_return_2x_costs"] >= hard["min_net_return_at_2x_costs"],
-        "min_deflated_sharpe": dsr >= hard["min_deflated_sharpe"],
-        "beats_buy_and_hold": v["sharpe"] >= bench["buy_and_hold"]["sharpe"] + margin,
-        "beats_sma_200": v["sharpe"] >= bench["sma_200"]["sharpe"] + margin,
-        "beats_exposure_matched": v["sharpe"] >= v["exposure_matched_sharpe"] + margin,
-    }
-    for s in SIMPLER.get(fam, []):
-        checks[f"beats_{s}"] = v["sharpe"] >= all_fams[s]["validation"]["sharpe"] + margin
-    failed = [k for k, ok in checks.items() if not ok]
-    return {"eligible": not failed, "checks": checks, "reasons": failed, "deflated_sharpe": dsr,
-            "note": "eligible means: may be proposed to the Critic / paper pipeline; never auto-activated"}
+    return {"lookahead_passed": bool(r["lookahead"]["passed"]), "sharpe": v["sharpe"],
+            "profit_factor": v["profit_factor"], "net_return": v["net_return"],
+            "net_return_2x_costs": v["net_return_2x_costs"], "dsr": dsr,
+            "bh_sharpe": bench["buy_and_hold"]["sharpe"], "sma_sharpe": bench["sma_200"]["sharpe"],
+            "exposure_matched_sharpe": v["exposure_matched_sharpe"],
+            "simpler": {s: all_fams[s]["validation"]["sharpe"] for s in SIMPLER.get(fam, [])}}
+
+
+def promotion_decision(fam: str, r: dict, all_fams: dict, bench: dict, gates: dict, ml_cfg: dict, dsr: float) -> dict:
+    from .registry import decide_promotion
+    return decide_promotion(promotion_inputs(fam, r, all_fams, bench, dsr), gates, ml_cfg)
+
+
+def prior_ml_context(reg) -> tuple[int, dict[str, int]]:
+    """Cross-run multiple-testing context from the experiment ledger: number of DISTINCT ML configurations ever
+    cross-validated, and prior validation looks per market (symbol, timeframe)."""
+    from sqlalchemy import select
+
+    from ..registry.db import ExperimentRow
+    cfgs, looks = set(), {}
+    with reg.sf() as s:
+        for sid, kind, payload in s.execute(select(ExperimentRow.strategy_id, ExperimentRow.kind,
+                                                   ExperimentRow.payload)
+                                            .where(ExperimentRow.kind.in_(("ml_cv", "oos_validation")))):
+            if not sid.startswith("ml:"):
+                continue
+            p = json.loads(payload)
+            if kind == "ml_cv":
+                cfgs.add(f"{sid}|{json.dumps(p.get('params'), sort_keys=True)}")
+            else:
+                mk = f"{p.get('symbol')}:{p.get('timeframe')}"
+                looks[mk] = looks.get(mk, 0) + 1
+    return len(cfgs), looks
 
 
 def run_ml_study(data_dir: Path, config_dir: Path, database_url: str | None, reports_dir: Path, model_root: Path,
@@ -211,7 +253,25 @@ def run_ml_study(data_dir: Path, config_dir: Path, database_url: str | None, rep
     rcfg = load_yaml(config_dir / "research.yaml")
     gates = load_yaml(config_dir / "validation.yaml")
     ml_cfg = ml_cfg or load_yaml(config_dir / "ml.yaml")
-    jobs = [(s, t) for s in (symbols or ml_cfg["symbols"]) for t in (timeframes or ml_cfg["timeframes"])]
+    if not database_url:
+        raise ValueError("the ML study needs the experiment ledger database (every validation look is ledgered)")
+    from ..orchestration.research_pipeline import validation_selection_context
+    from ..registry.db import Registry, make_session_factory
+    from .registry import ModelRegistry
+    sf = make_session_factory(database_url)
+    reg = Registry(sf)
+    val_ctx = validation_selection_context(reg)
+    prior_cfgs, prior_looks = prior_ml_context(reg)
+    budget = int((ml_cfg.get("validation_reuse") or {}).get("max_prior_looks_per_market", 0))
+    jobs, refused = [], []
+    for sym in symbols or ml_cfg["symbols"]:
+        for tf in timeframes or ml_cfg["timeframes"]:
+            if budget and prior_looks.get(f"{sym}:{tf}", 0) >= budget:
+                refused.append({"symbol": sym, "timeframe": tf, "prior_looks": prior_looks[f"{sym}:{tf}"],
+                                "reason": "validation split already inspected the maximum number of times; "
+                                          "a new look needs fresh validation data (owner decision)"})
+            else:
+                jobs.append((sym, tf))
     started = datetime.now(UTC)
     args = [(s, t, str(data_dir), rcfg, ml_cfg, gates, str(model_root)) for s, t in jobs]
     if workers > 1 and len(jobs) > 1:
@@ -219,16 +279,7 @@ def run_ml_study(data_dir: Path, config_dir: Path, database_url: str | None, rep
             results = list(ex.map(study_one, *zip(*args, strict=True)))
     else:
         results = [study_one(*a) for a in args]
-
-    reg = None
-    val_ctx = (0, 0.0)
-    if database_url:
-        from ..orchestration.research_pipeline import validation_selection_context
-        from ..registry.db import Registry, make_session_factory
-        reg = Registry(make_session_factory(database_url))
-        val_ctx = validation_selection_context(reg)
-    from .registry import ModelRegistry
-    mreg = ModelRegistry(model_root)
+    mreg = ModelRegistry(model_root, sf, config_dir)
 
     n_cfg = sum(f["n_configs"] for r in results for f in r["families"].values())
     wf_sr = np.array([f["walk_forward"]["trading"]["sharpe"] for r in results for f in r["families"].values()])
@@ -241,7 +292,7 @@ def run_ml_study(data_dir: Path, config_dir: Path, database_url: str | None, rep
         for fam, f in r["families"].items():
             v = f["validation"]
             sid = f"ml:{fam}:{r['symbol']}:{r['timeframe']}"
-            ctxs = {"ml_configs": (max(n_cfg, 2), wf_var_ann / ppy),
+            ctxs = {"ml_configs": (max(n_cfg + prior_cfgs, 2), wf_var_ann / ppy),
                     "validation_looks": (val_ctx[0] + n_val_looks,
                                          float(np.var(np.r_[val_sr], ddof=1)) / ppy if len(val_sr) > 1 else 0.0)}
             dsr_by = {k: deflated_sharpe(v["sharpe_per_period"], v["bars"], v["skew"], v["kurtosis"], n, var)
@@ -258,23 +309,33 @@ def run_ml_study(data_dir: Path, config_dir: Path, database_url: str | None, rep
                                                                    "threshold": r["label_threshold"]},
                         "seed": ml_cfg["seed"], "ml_config_version": ml_cfg["version"],
                         "drift_reference": r["drift_reference"] if fam != "hmm" else None}
+            key = f"{fam}_{r['symbol']}_{r['timeframe']}"
+            version = mreg.register(key, f["_model"], manifest)
+            f["model_version"] = version
+            hashes = []
+            for t in r["trials"]:
+                if t.get("family") == fam:
+                    hashes.append(reg.record_experiment(sid, version, r["dataset_id"], "development", t["kind"], t))
+            hashes.append(reg.record_experiment(sid, version, r["dataset_id"], "development", "ml_walk_forward",
+                                                {"family": fam, **f["walk_forward"]["trading"]}))
+            hashes.append(reg.record_experiment(sid, version, r["dataset_id"], "validation", "oos_validation",
+                                                {"family": fam, "symbol": r["symbol"], "timeframe": r["timeframe"],
+                                                 "metrics": {k: v[k] for k in ("sharpe", "net_return", "profit_factor",
+                                                                               "max_drawdown", "n_trades")}}))
+            hashes.append(reg.record_experiment(sid, version, r["dataset_id"], "validation", "ml_promotion_decision",
+                                                dec))
+            from sqlalchemy import select
+
+            from ..registry.db import ExperimentRow
+            with sf() as ss:
+                seqs = list(ss.scalars(select(ExperimentRow.seq).where(ExperimentRow.record_hash.in_(hashes))))
             evaluation = {"evaluated_at": datetime.now(UTC).isoformat(), "split": "validation",
+                          "dataset_id": r["dataset_id"],
                           "validation": {k: v[k] for k in ("sharpe", "net_return", "max_drawdown", "profit_factor",
                                                            "n_trades")},
+                          "promotion_inputs": promotion_inputs(fam, f, r["families"], r["benchmarks_validation"], dsr),
                           "promotion": dec}
-            version = mreg.register(f"{fam}_{r['symbol']}_{r['timeframe']}", f["_model"], manifest, evaluation)
-            f["model_version"] = version
-            if reg is not None:
-                for t in r["trials"]:
-                    if t.get("family") == fam:
-                        reg.record_experiment(sid, version, r["dataset_id"], "development", t["kind"], t)
-                reg.record_experiment(sid, version, r["dataset_id"], "development", "ml_walk_forward",
-                                      {"family": fam, **f["walk_forward"]["trading"]})
-                reg.record_experiment(sid, version, r["dataset_id"], "validation", "oos_validation",
-                                      {"family": fam, "symbol": r["symbol"], "timeframe": r["timeframe"],
-                                       "metrics": {k: v[k] for k in ("sharpe", "net_return", "profit_factor",
-                                                                     "max_drawdown", "n_trades")}})
-                reg.record_experiment(sid, version, r["dataset_id"], "validation", "ml_promotion_decision", dec)
+            mreg.record_evaluation(key, version, evaluation, ledger_seqs=seqs)
             summary.append({"model": sid, "version": version, "eligible": dec["eligible"], "failed": dec["reasons"],
                             "val_sharpe": v["sharpe"], "val_net_return": v["net_return"],
                             "val_pf": v["profit_factor"], "val_trades": v["n_trades"], "dsr": dsr,
@@ -284,7 +345,8 @@ def run_ml_study(data_dir: Path, config_dir: Path, database_url: str | None, rep
     out = {"run_started": started.isoformat(), "run_finished": datetime.now(UTC).isoformat(),
            "ml_config_version": ml_cfg["version"], "gates_version": gates["version"],
            "n_ml_configs": n_cfg, "n_validation_looks_this_run": n_val_looks,
-           "prior_validation_looks": val_ctx[0], "holdout_accessed": False,
+           "prior_validation_looks": val_ctx[0], "prior_ml_configs": prior_cfgs,
+           "validation_budget_refused": refused, "holdout_accessed": False,
            "system_output": "ML_CANDIDATES_FOR_CRITIC" if any(s["eligible"] for s in summary) else "NO TRADE (ML)",
            "summary": summary,
            "results": [{k: v for k, v in r.items() if k not in ("drift_reference",)}

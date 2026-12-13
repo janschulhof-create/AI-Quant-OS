@@ -150,44 +150,191 @@ def test_drift_detects_a_shifted_distribution():
     json.dumps(prof)                                          # storable in the model manifest
 
 
-def test_model_registry_versioning_promotion_gate_rollback_and_integrity(tmp_path):
+GOOD_INPUTS = {"lookahead_passed": True, "sharpe": 2.0, "profit_factor": 2.0, "net_return": 0.5,
+               "net_return_2x_costs": 0.3, "dsr": 0.99, "bh_sharpe": 0.5, "sma_sharpe": 0.5,
+               "exposure_matched_sharpe": 0.4, "simpler": {}}
+
+
+def _mreg(tmp_path, **kw):
+    from aiq.registry.db import make_session_factory
+    from tests.conftest import REPO
+    sf = make_session_factory(f"sqlite:///{tmp_path / 'ml.db'}")
+    return ModelRegistry(tmp_path / "models", sf, REPO / "config", **kw), sf
+
+
+def _evaluate(reg, sf, key, version, inputs=None, dataset="ds1", kinds=("oos_validation", "ml_promotion_decision")):
+    """SYNTHETIC evaluation backed by real ledger records (as the ML study writes them)."""
+    from sqlalchemy import select
+
+    from aiq.registry.db import ExperimentRow, Registry
+    r = Registry(sf)
+    hs = [r.record_experiment(f"ml:{key}", version, dataset, "validation", k, {"t": k}) for k in kinds]
+    with sf() as s:
+        seqs = list(s.scalars(select(ExperimentRow.seq).where(ExperimentRow.record_hash.in_(hs))))
+    return reg.record_evaluation(key, version, {"dataset_id": dataset,
+                                                "promotion_inputs": inputs or GOOD_INPUTS}, ledger_seqs=seqs)
+
+
+MAN = {"dataset_id": "ds1", "feature_version": 1, "ml_config_version": 2}
+
+
+def test_registry_activation_is_bound_to_recomputed_current_evidence(tmp_path):
     _, X, y, _ = _xy()
-    reg = ModelRegistry(tmp_path)
+    reg, sf = _mreg(tmp_path)
     m1 = make_model("logistic", {"alpha": 1.0}).fit(X, y)
-    m2 = make_model("logistic", {"alpha": 10.0}).fit(X, y)
-    bad = {"promotion": {"eligible": False, "reasons": ["min_oos_sharpe"]}}
-    v_bad = reg.register("lr_X_1d", m1, {"tag": 0}, bad)
-    assert reg.register("lr_X_1d", m1, {"tag": 0}) == v_bad          # id = model + training spec only
-    with pytest.raises(PromotionRefused):
-        reg.activate("lr_X_1d", v_bad, "owner", "try")
-    reg.record_evaluation("lr_X_1d", v_bad, {"promotion": {"eligible": True}})
-    reg.activate("lr_X_1d", v_bad, "owner", "re-evaluated")           # the LATEST evaluation governs
-    reg.record_evaluation("lr_X_1d", v_bad, bad)
-    reg.rollback("lr_X_1d", "owner", "undo")
-    with pytest.raises(PromotionRefused):
-        reg.activate("lr_X_1d", v_bad, "owner", "stale")
-    ok = {"promotion": {"eligible": True}}
-    v1 = reg.register("lr_X_1d", m1, {"tag": 1}, ok)
-    v2 = reg.register("lr_X_1d", m2, {"tag": 2}, ok)
-    reg.activate("lr_X_1d", v1, "critic", "first")
-    reg.activate("lr_X_1d", v2, "critic", "challenger won")
-    assert reg.active("lr_X_1d") == v2
-    assert reg.rollback("lr_X_1d", "guardian", "drift alert") == v1
-    assert reg.active("lr_X_1d") == v1
-    assert reg.rollback("lr_X_1d", "guardian", "again") is None and reg.active("lr_X_1d") is None   # fail closed
-    np.testing.assert_allclose(reg.load("lr_X_1d", v1).predict_proba(X)[:, 1], m1.predict_proba(X)[:, 1])
-    assert reg.verify("lr_X_1d") == (True, len(reg.events("lr_X_1d")))
-    # tampering with the artifact or the event log is detected
-    (tmp_path / "lr_X_1d" / v2 / "model.joblib").write_bytes(b"not a model")
-    with pytest.raises(IntegrityError):
-        reg.load("lr_X_1d", v2)
-    p = tmp_path / "lr_X_1d" / "events.jsonl"
-    lines = p.read_text().splitlines()
-    ev = json.loads(lines[3])
-    ev["actor"] = "someone else"
-    lines[3] = json.dumps(ev)
-    p.write_text("\n".join(lines) + "\n")
-    assert reg.verify("lr_X_1d")[0] is False
+    v = reg.register("lr_X_1d", m1, {**MAN, "tag": 0})
+    assert reg.register("lr_X_1d", m1, {**MAN, "tag": 0}) == v           # id = model + training spec only
+    with pytest.raises(PromotionRefused, match="no evaluation"):
+        reg.activate("lr_X_1d", v, "critic", "try")
+    _evaluate(reg, sf, "lr_X_1d", v, {**GOOD_INPUTS, "sharpe": 0.5})      # fails min_oos_sharpe
+    with pytest.raises(PromotionRefused, match="CURRENT promotion gates"):
+        reg.activate("lr_X_1d", v, "critic", "try")
+    _evaluate(reg, sf, "lr_X_1d", v)                                     # the LATEST evaluation governs
+    ev = reg.activate("lr_X_1d", v, "critic", "passed")
+    for k in ("artifact_sha256", "dataset_id", "feature_version", "protocol_version", "thresholds_sha256",
+              "evaluation_id", "ledger_seqs", "gates_version"):
+        assert ev[k] not in (None, "", []), k
+    assert reg.active("lr_X_1d") == v
+    np.testing.assert_allclose(reg.load("lr_X_1d", v).predict_proba(X)[:, 1], m1.predict_proba(X)[:, 1])
+
+
+def test_editable_eligible_flag_is_never_trusted(tmp_path):
+    _, X, y, _ = _xy()
+    reg, sf = _mreg(tmp_path)
+    v = reg.register("k", make_model("logistic", {"alpha": 1.0}).fit(X, y), MAN)
+    from aiq.registry.db import Registry
+    h = Registry(sf).record_experiment("ml:k", v, "ds1", "validation", "ml_promotion_decision", {})
+    from sqlalchemy import select
+
+    from aiq.registry.db import ExperimentRow
+    with sf() as s:
+        seq = s.scalar(select(ExperimentRow.seq).where(ExperimentRow.record_hash == h))
+    reg.record_evaluation("k", v, {"dataset_id": "ds1", "promotion": {"eligible": True}}, ledger_seqs=[seq])
+    with pytest.raises(PromotionRefused, match="inputs"):
+        reg.activate("k", v, "critic", "flag only")
+    # a manifest.json edited on disk changes nothing: the database record is authoritative
+    d = tmp_path / "models" / "k" / v / "manifest.json"
+    d.write_text(json.dumps({"artifact_sha256": "0" * 64, "eligible": True}))
+    assert reg.manifest("k", v)["artifact_sha256"] != "0" * 64
+
+
+@pytest.mark.parametrize("mutate,err", [
+    ("artifact", IntegrityError), ("stale", PromotionRefused), ("no_ledger", PromotionRefused),
+    ("other_dataset", PromotionRefused), ("feature_version", PromotionRefused),
+    ("ml_config_version", PromotionRefused), ("ledger_tamper", IntegrityError), ("symlink", IntegrityError)])
+def test_activation_fails_closed_on_missing_invalid_stale_or_inconsistent_evidence(tmp_path, mutate, err):
+    from sqlalchemy import text
+    _, X, y, _ = _xy()
+    reg, sf = _mreg(tmp_path, max_evaluation_age_days=0 if mutate == "stale" else None)
+    man = dict(MAN)
+    if mutate == "feature_version":
+        man["feature_version"] = 99
+    if mutate == "ml_config_version":
+        man["ml_config_version"] = 1
+    v = reg.register("k", make_model("logistic", {"alpha": 1.0}).fit(X, y), man)
+    if mutate == "no_ledger":
+        reg.record_evaluation("k", v, {"dataset_id": "ds1", "promotion_inputs": GOOD_INPUTS}, ledger_seqs=[])
+    else:
+        _evaluate(reg, sf, "k", v, dataset="other" if mutate == "other_dataset" else "ds1")
+    p = tmp_path / "models" / "k" / v / "model.joblib"
+    if mutate == "artifact":
+        p.write_bytes(b"cos\nsystem\n(S'echo pwned'\ntR.")             # a malicious pickle never gets loaded
+    if mutate == "ledger_tamper":
+        with sf.begin() as s:
+            s.execute(text("UPDATE experiments SET payload='{}' WHERE seq=1"))
+    if mutate == "symlink":
+        real = tmp_path / "elsewhere.joblib"
+        real.write_bytes(p.read_bytes())
+        p.unlink()
+        p.symlink_to(real)
+    with pytest.raises(err):
+        reg.activate("k", v, "critic", "x")
+    assert reg.active("k") is None
+
+
+def test_production_activation_requires_a_signed_owner_token(tmp_path, owner):
+    _, X, y, _ = _xy()
+    reg, sf = _mreg(tmp_path)
+    reg.verifier = owner.verifier(sf)
+    v = reg.register("k", make_model("logistic", {"alpha": 1.0}).fit(X, y), MAN)
+    _evaluate(reg, sf, "k", v)
+    with pytest.raises(PromotionRefused, match="owner"):
+        reg.activate("k", v, "critic", "x", scope="production")
+    art = reg.manifest("k", v)["artifact_sha256"]
+    tok = owner.token("ml.activate_production", {"model_key": "k", "version": v, "artifact_sha256": art})
+    reg.activate("k", v, "owner", "approved", scope="production", owner_token=tok)
+    assert reg.active("k") == v
+
+
+def test_rollback_revalidates_targets_and_suspends_without_an_eligible_one(tmp_path):
+    _, X, y, _ = _xy()
+    reg, sf = _mreg(tmp_path)
+    vs = []
+    for i, a in enumerate((1.0, 10.0, 100.0)):
+        v = reg.register("k", make_model("logistic", {"alpha": a}).fit(X, y), {**MAN, "tag": i})
+        _evaluate(reg, sf, "k", v)
+        reg.activate("k", v, "critic", f"v{i}")
+        vs.append(v)
+    assert reg.active("k") == vs[2]
+    _evaluate(reg, sf, "k", vs[1], {**GOOD_INPUTS, "dsr": 0.1})           # v1 now REJECTED by its latest evaluation
+    assert reg.rollback("k", "guardian", "drift") == vs[0]                # skips the rejected v1
+    assert reg.active("k") == vs[0]
+    last = reg.events("k")[-1]
+    assert last["event"] == "rollback" and vs[1] in last["evidence"]["skip_reasons"]
+    (tmp_path / "models" / "k" / vs[0] / "model.joblib").write_bytes(b"corrupt")
+    v3 = reg.register("k", make_model("logistic", {"alpha": 3.0}).fit(X, y), {**MAN, "tag": 9})
+    _evaluate(reg, sf, "k", v3)
+    reg.activate("k", v3, "critic", "new")
+    assert reg.rollback("k", "guardian", "again") is None                 # only target is corrupted -> suspend
+    assert reg.active("k") is None and reg.events("k")[-1]["event"] == "suspend"
+
+
+def test_event_chain_recomputes_content_and_tampering_fails_closed(tmp_path):
+    from sqlalchemy import text
+    _, X, y, _ = _xy()
+    reg, sf = _mreg(tmp_path)
+    v = reg.register("k", make_model("logistic", {"alpha": 1.0}).fit(X, y), MAN)
+    _evaluate(reg, sf, "k", v)
+    reg.activate("k", v, "critic", "x")
+    assert reg.verify("k") == (True, 3)
+    with sf.begin() as s:
+        s.execute(text("UPDATE ml_events SET actor='owner' WHERE event='activate'"))
+    assert reg.verify("k")[0] is False
+    assert reg.active("k") is None                                       # broken chain -> no ML signal
+
+
+def test_concurrent_registry_writes_keep_one_valid_chain(tmp_path):
+    import threading
+
+    from aiq.registry.db import make_session_factory
+    from tests.conftest import REPO
+    _, X, y, _ = _xy()
+    sf = make_session_factory(f"sqlite:///{tmp_path / 'c.db'}?timeout=30")
+    reg = ModelRegistry(tmp_path / "models", sf, REPO / "config")
+    models = [make_model("logistic", {"alpha": a}).fit(X, y) for a in (1.0, 2.0, 3.0, 4.0)]
+    errs = []
+
+    def work(i):
+        try:
+            v = reg.register("k", models[i], {**MAN, "tag": i})
+            _evaluate(reg, sf, "k", v)
+            reg.activate("k", v, "critic", "c")
+        except Exception as exc:  # noqa: BLE001
+            errs.append(exc)
+    ts = [threading.Thread(target=work, args=(i,)) for i in range(4)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert not errs and reg.verify("k")[0] and len(reg.versions("k")) == 4
+
+
+def test_artifacts_are_written_atomically_with_restrictive_permissions(tmp_path):
+    import os
+    _, X, y, _ = _xy()
+    reg, _ = _mreg(tmp_path)
+    v = reg.register("k", make_model("logistic", {"alpha": 1.0}).fit(X, y), MAN)
+    p = tmp_path / "models" / "k" / v / "model.joblib"
+    assert oct(os.stat(p).st_mode & 0o777) == "0o600"
+    assert not [f for f in p.parent.iterdir() if f.name.startswith(".tmp-")]
 
 
 def test_scheduled_drift_check_rolls_back_an_active_model_on_alert(tmp_path):
@@ -213,13 +360,15 @@ def test_scheduled_drift_check_rolls_back_an_active_model_on_alert(tmp_path):
     path.with_suffix(".manifest.json").write_text(json.dumps({"dataset_id": dataset_hash(df)}))
 
     X, y, _ = _dataset(df.iloc[:n_old], 3, 0.003, df.index[n_old - 1])
-    reg = ModelRegistry(tmp_path / "models")
+    from aiq.machine_learning.registry import open_registry
+    st = Settings(data_dir=tmp_path, database_url=f"sqlite:///{tmp_path / 'ml.db'}")
+    reg = open_registry(st)
     model = make_model("logistic", {"alpha": 1.0}).fit(X, y)
-    v = reg.register("logistic_SYNUSDT_1d", model, {"symbol": "SYNUSDT", "timeframe": "1d", "features": FEATURES,
-                                                     "drift_reference": reference_profile(X)},
-                     {"promotion": {"eligible": True}})
-    reg.activate("logistic_SYNUSDT_1d", v, "owner", "test")
-    out = drift_check_all(Settings(data_dir=tmp_path), auto_rollback=True)["logistic_SYNUSDT_1d"]
+    v = reg.register("logistic_SYNUSDT_1d", model, {**MAN, "symbol": "SYNUSDT", "timeframe": "1d",
+                                                     "features": FEATURES, "drift_reference": reference_profile(X)})
+    _evaluate(reg, reg.sf, "logistic_SYNUSDT_1d", v)
+    reg.activate("logistic_SYNUSDT_1d", v, "critic", "test")
+    out = drift_check_all(st, auto_rollback=True)["logistic_SYNUSDT_1d"]
     assert out["status"] == "drift" and out["rolled_back_to"] is None
     assert reg.active("logistic_SYNUSDT_1d") is None
-    assert drift_check_all(Settings(data_dir=tmp_path)) == {}      # nothing active any more -> nothing to check
+    assert drift_check_all(st) == {}      # nothing active any more -> nothing to check

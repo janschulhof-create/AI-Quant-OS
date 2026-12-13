@@ -71,7 +71,10 @@ def main(argv: list[str] | None = None) -> int:
     ml.add_argument("--workers", type=int, default=4)
     ml.add_argument("--model-key", default=None, help="e.g. lightgbm_BTCUSDT_1d")
     ml.add_argument("--version", default=None)
-    ml.add_argument("--actor", default="owner")
+    ml.add_argument("--actor", default="critic")
+    ml.add_argument("--scope", choices=["research", "production"], default="research",
+                    help="production needs --token-file (owner-signed ml.activate_production)")
+    ml.add_argument("--token-file", default=None)
     ml.add_argument("--reason", default="")
     ml.add_argument("--auto-rollback", action="store_true", help="drift: roll back automatically on PSI alert")
     a = ap.parse_args(argv)

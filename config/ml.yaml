@@ -1,5 +1,5 @@
 # §9 machine-learning baseline study v1. Fixed BEFORE looking at any result; changing values creates a new version.
-version: 1
+version: 2                    # v2 (2026-12-13): nested walk-forward selection, validation-reuse budget, evidence-bound activation
 symbols: [BTCUSDT, ETHUSDT]
 timeframes: [4h, 1d]          # 1h deferred: ~4x the compute for the same calendar span (documented in ML_BASELINES.md)
 families: [logistic, random_forest, lightgbm, xgboost]
@@ -13,6 +13,11 @@ cv:
 walk_forward:
   n_splits: 5
   min_train_frac: 0.4
+  nested_selection: true                 # per-fold purged-CV selection on the fold's training rows only
+validation_reuse:
+  max_prior_looks_per_market: 10         # ledgered validation looks per (symbol, timeframe) across ALL runs; then refused
+activation:
+  max_evaluation_age_days: 30            # older evaluations are stale -> activation / rollback target refused
 search:
   budget_per_family: 8                   # hard cap on hyperparameter configs per family per (symbol, timeframe)
   spaces:

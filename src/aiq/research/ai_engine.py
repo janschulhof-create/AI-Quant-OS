@@ -197,6 +197,13 @@ class AIResearchEngine:
                 q = q.where(getattr(AIStrategyRow, k) == v)
             return [_row_dict(r) for r in s.scalars(q)]
 
+    def code_strategies_today(self, now: datetime) -> int:
+        """Budget of CODE strategies per rolling day. Grammar / reject designs cost no sandbox work and do not count
+        (real run 2026-12-12: four grammar designs exhausted the code budget and blocked AI run 6)."""
+        return len([a for a in self.ai_strategies() if (a["created_at"].replace(tzinfo=UTC)
+                    if a["created_at"].tzinfo is None else a["created_at"]) > now - timedelta(days=1)
+                    and (a.get("design") or {}).get("approach") == "code"])
+
     def refresh_memory(self) -> dict:
         from .loop import COMPONENTS
         from .spec import all_structures
@@ -319,8 +326,7 @@ class AIResearchEngine:
             run = self._run(n)
 
         # 5. designs (one per new hypothesis, bounded per run and per day)
-        made_today = len([a for a in self.ai_strategies() if (a["created_at"].replace(tzinfo=UTC)
-                          if a["created_at"].tzinfo is None else a["created_at"]) > now - timedelta(days=1)])
+        made_today = self.code_strategies_today(now)
         designs = []
         for i, entry in enumerate((run.hypotheses or {}).get("hypotheses", [])[: self.cfg.max_hypotheses_per_run]):
             res, h = entry["result"], entry["hypothesis"]

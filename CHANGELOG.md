@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.1 — 2026-12-12 (real Claude API acceptance run)
+- Seven genuine AI research runs with the owner's key; evidence in `docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md`
+  and `docs/evidence/real_llm/` (logs, DB export, AI-generated code).
+- Fixes found by the real runs: JSON-safe dates in run sources; billed usage and request ids kept for schema-invalid
+  replies (provider parses itself); probe maps 401/403 to auth errors; pair spelling normalised before the unchanged
+  universe check; grammar designs no longer use the daily code budget; prompts describe the sandboxed-code path;
+  unusable output from every model is `LLMOutputRejected`, not an outage; two descriptive length limits widened.
+- Tests are hermetic against a real key in the environment. New: `scripts/export_ai_evidence.py`.
+
 ## 0.5.0 — 2026-12-12 (Phase 4: paper trading)
 - Simulated venue (`execution/paper_venue.py`) matched on real closed bars: next-open market fills with spread and
   slippage, limit and protective stop orders (gaps fill through the stop), volume-capped partial fills, fees, symbol

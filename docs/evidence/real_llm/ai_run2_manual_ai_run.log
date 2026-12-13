@@ -1,0 +1,12 @@
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+INFO:aiq.orchestrator:task 4097b1d0 kind=ai_research_cycle started (attempt 1)
+INFO:httpx:HTTP Request: GET https://api.github.com/search/repositories?q=volatility+targeting+position+sizing&sort=stars&per_page=4 "HTTP/1.1 200 OK"
+INFO:httpx:HTTP Request: GET https://api.github.com/search/repositories?q=risk+parity+crypto+daily+returns&sort=stars&per_page=4 "HTTP/1.1 200 OK"
+INFO:httpx:HTTP Request: GET https://api.github.com/search/repositories?q=trend+filter+volatility+regime+crypto&sort=stars&per_page=4 "HTTP/1.1 200 OK"
+INFO:httpx:HTTP Request: GET https://api.github.com/search/repositories?q=time+series+momentum+cryptocurrency&sort=stars&per_page=4 "HTTP/1.1 200 OK"
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:aiq.ai_engine:AI run 2: {'directions': 3, 'sources': 8, 'source_errors': 14, 'hypotheses': 3, 'designs': [{'id': 'ai:2:0', 'approach': 'grammar'}, {'id': 'ai:2:1', 'approach': 'grammar'}]}
+INFO:aiq.orchestrator:task 4097b1d0 kind=ai_research_cycle -> SUCCEEDED 

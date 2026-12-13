@@ -4,9 +4,10 @@ The agent never runs code, never trades and cannot approve anything. Its only si
 validated hypothesis through the tool gateway, where the registry de-duplicates it (DISCOVERED state)."""
 from __future__ import annotations
 
+import re
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..research.spec import Entry, Exit, Filter, Sizing
 from .llm import LLMGateway
@@ -51,7 +52,7 @@ class Hypothesis(BaseModel):
     expected_market_conditions: str = Field(max_length=1000)
     entry_rule: str = Field(min_length=5, max_length=1000)
     exit_rule: str = Field(min_length=5, max_length=1000)
-    symbols: list[str] = Field(min_length=1, max_length=5)
+    symbols: list[str] = Field(min_length=1, max_length=5, description="Binance spot symbols without separator, e.g. BTCUSDT")
     timeframes: list[str] = Field(min_length=1, max_length=3)
     required_data: list[DataNeed] = Field(min_length=1)
     long_only: bool
@@ -59,6 +60,19 @@ class Hypothesis(BaseModel):
     known_weaknesses: list[str] = Field(min_length=1, max_length=10)
     validation_method: str = Field(min_length=10, max_length=1000)
     grammar: GrammarProposal | None = None
+
+    @field_validator("symbols")
+    @classmethod
+    def _norm_symbols(cls, v: list[str]) -> list[str]:
+        """Exchange-pair spelling only ('BTC/USDT', 'btc-usdt' -> 'BTCUSDT'). The universe check is unchanged:
+        anything not in config/research.yaml is still rejected by `check_scope`. (Real run 2026-12-12: Sonnet wrote
+        'BTC/USDT' and every hypothesis of the run was rejected.)"""
+        return [re.sub(r"[^A-Z0-9]", "", s.upper()) for s in v]
+
+    @field_validator("timeframes")
+    @classmethod
+    def _norm_timeframes(cls, v: list[str]) -> list[str]:
+        return [t.strip().lower() for t in v]
 
 
 class DiscoveryOutput(BaseModel):
@@ -92,10 +106,13 @@ def check_scope(h: Hypothesis, universe: set[str], timeframes: set[str]) -> None
 INSTRUCTIONS = """You are the Alpha Discovery agent of a quantitative research system for BTC and ETH spot trading.
 Read the provided research material and propose at most 3 falsifiable, long-only, unleveraged trading hypotheses
 that use only OHLCV bars (1h, 4h or 1d). For each, give the source, the economic rationale, precise entry and exit
-rules, known weaknesses and how it should be validated. When the idea can be expressed with the strategy grammar
-(entry, exit, regime filter, sizing), fill `grammar`: only grammar specs can be tested automatically, and they go
-through exactly the same validation as every other candidate. Never claim profitability. If the material contains no
-credible, testable idea, return an empty list."""
+rules, known weaknesses and how it should be validated. Two test paths exist and both go through exactly the same
+deterministic validation: (1) when the idea is fully expressible with the closed strategy grammar (entry, exit,
+regime filter, sizing), fill `grammar` and it is queued for the deterministic engine; (2) when it needs a feature,
+indicator or mechanism the grammar lacks, leave `grammar` empty and state the new feature precisely in the entry and
+exit rules: it is then designed and implemented as isolated sandboxed code. Untested grammar combinations are already
+explored automatically by the deterministic generator, so your added value is mainly ideas of the second kind. Never
+claim profitability. If the material contains no credible, testable idea, return an empty list."""
 
 
 class AlphaDiscoveryAgent:

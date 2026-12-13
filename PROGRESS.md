@@ -1,6 +1,6 @@
 # PROGRESS
 
-_Last updated: 2026-12-12 (Phase 4 paper trading)_
+_Last updated: 2026-12-12 22:00 UTC (Phase 4 paper trading; real Claude API research runs)_
 
 ## Completed (verified by tests or runs)
 - [x] Phase 0 discovery and architecture docs
@@ -19,8 +19,12 @@ _Last updated: 2026-12-12 (Phase 4 paper trading)_
       with kill -9/restart documented in `docs/evidence/AUTONOMY_EVIDENCE.md`
 - [x] AI research engine (PR #3): 6 runtime agents, sandbox (real isolation), 5 literature connectors (4 verified
       real), research memory, secure Claude API config, auto pause/resume, atomic budget reservations, per-agent costs,
-      dashboard, grammar extension registry, validation-reuse DSR; 155 tests green. Real-API runs: in progress
-      (separate session with the owner's key). Requirements audit: `docs/REQUIREMENTS_TRACEABILITY_MATRIX.md`
+      dashboard, grammar extension registry, validation-reuse DSR; 155 tests green. Requirements audit:
+      `docs/REQUIREMENTS_TRACEABILITY_MATRIX.md`
+- [x] Real Claude API acceptance run (2026-12-12): 7 genuine AI research runs (6 started by the scheduler), 17
+      hypotheses with real citations, 2 new-mechanism strategies coded by Claude, sandboxed, optimised, validated
+      and criticised (both REJECTED → NO TRADE), 1 grammar extension proposed, 0.70 USD. 8 defects found by the real
+      runs fixed with regression tests; 162 tests green. Evidence: `docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md`
 
 - [x] Phase 4 paper trading (SIMULATED venue, real market data): execution service (idempotent client ids,
       write-ahead, bounded retries, rate limits, precision, partial fills, cancels, reconciliation), durable kill

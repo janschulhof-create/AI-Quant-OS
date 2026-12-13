@@ -1,6 +1,17 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-12 22:00 UTC (real Claude API acceptance run), Python 3.13, PostgreSQL 16 (local), pytest 9.2.0
+- Command: `AIQ_TEST_DATABASE_URL=postgresql+psycopg://aiq:***@localhost:5432/aiq_test uv run pytest -o addopts=""`
+- Result: **162 passed, 2 skipped** on the run branch; **195 passed, 2 skipped** after merging Phase 4 from `main` (the skips are the opt-in real tests). `AIQ_RUN_REAL_LLM_TESTS=1 uv run pytest -o addopts=""
+  tests/real` → **2 passed** against the real API. `ruff check src tests scripts`: all checks passed.
+  `aiq secret-scan`: 0 hits.
+- New regression tests for the 8 defects found by the real runs: `test_clean_makes_datetimes_json_safe_*`,
+  `test_schema_violating_output_is_billed_with_request_id`, `test_probe_maps_401_to_auth_error`,
+  `test_invalid_output_on_every_model_does_not_pause_ai_research`, `test_pair_spelling_is_normalised_*`,
+  `test_grammar_designs_do_not_consume_the_daily_code_budget`; credential isolation fixture in `tests/conftest.py`.
+
+## Previous run (Phase 4 paper trading)
 - Date: 2026-12-12 (Phase 4 paper trading), Python 3.13, SQLite, pytest 9.2.0
 - Command: `uv run pytest`. Result: **187 passed, 4 skipped** (2 PostgreSQL tests: `AIQ_TEST_DATABASE_URL` not set in
   this container; 2 opt-in real Claude API tests). `ruff check src tests scripts`: 1 pre-existing E501 in
@@ -13,7 +24,7 @@
 - Real data: parity replay of the paper engine against the backtester on BTCUSDT 1d 2021–2022 (development split),
   and a feed check / step against the live daily archives (`docs/evidence/paper/PAPER_TRADING_EVIDENCE.md`).
 
-## Previous run
+## Earlier run (AI research engine)
 - Date: 2026-12-12 (AI research engine, PR #3), Python 3.13, PostgreSQL 16 (local), pytest 9.2.0
 - Result: **155 passed, 2 skipped** (the opt-in REAL Claude API tests, `tests/real/`, which need
   `AIQ_RUN_REAL_LLM_TESTS=1` and a key). `ruff check src tests`: all checks passed. `aiq secret-scan`: 0 hits.

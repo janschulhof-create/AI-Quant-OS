@@ -56,3 +56,4 @@ def _no_real_llm_or_network(request, monkeypatch):
         def offline(*a, **k):
             raise src.SourceError("network disabled in tests (mark with @pytest.mark.network)")
         monkeypatch.setattr(src, "_get", offline)
+

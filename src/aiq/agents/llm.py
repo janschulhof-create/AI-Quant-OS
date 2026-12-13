@@ -59,6 +59,11 @@ class LLMUnavailable(LLMError):
     """All models failed. Callers must degrade safely (research pauses; trading is unaffected)."""
 
 
+class LLMOutputRejected(LLMUnavailable):
+    """Every model answered (and was billed) but no answer was usable (schema violation, refusal, truncation).
+    Not an outage: it does not pause AI research. Callers retry like LLMUnavailable."""
+
+
 class LLMDisabled(LLMError):
     pass
 
@@ -70,8 +75,8 @@ class UsageRow(Base):
     ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     agent: Mapped[str] = mapped_column(String(64), index=True)
     model: Mapped[str] = mapped_column(String(64))
-    # status: reserved | ok | cached | transient_error | fatal_error | auth_error | unavailable | released |
-    #         budget_refused | probe_ok
+    # status: reserved | ok | cached | transient_error | fatal_error | auth_error | unavailable | output_rejected
+    #         | released | budget_refused | probe_ok
     status: Mapped[str] = mapped_column(String(32))
     request_id: Mapped[str | None] = mapped_column(String(160), nullable=True)  # "msg_... | req_..." from the API
     input_tokens: Mapped[int] = mapped_column(Integer, default=0)
@@ -138,15 +143,23 @@ class AnthropicProvider:
                 anthropic.InternalServerError) as exc:
             raise TransientProviderError(f"{type(exc).__name__}") from exc
         except anthropic.APIStatusError as exc:
+            if exc.status_code in (401, 403):  # an invalid key must keep the state PAUSED_AUTH, not PAUSED_PROVIDER
+                raise AuthError(f"HTTP {exc.status_code}: authentication/permission failed") from exc
             raise FatalProviderError(f"HTTP {exc.status_code}") from exc
 
     def complete(self, *, model, system, user, schema, max_tokens, effort):
+        """One billed call with a JSON-schema output format. Parsing is done here, not inside the SDK, so a reply
+        that violates a constraint the API does not enforce (e.g. maxLength) still reports its billed usage and
+        request id (real run 2026-12-12: the SDK's parse() raised before usage could be read)."""
         import anthropic
+        from anthropic.lib._parse._transform import transformed_json_schema
+        from pydantic import TypeAdapter
+        fmt = {"type": "json_schema", "schema": transformed_json_schema(TypeAdapter(schema))}
         try:
-            resp = self.client.messages.parse(
+            resp = self.client.messages.create(
                 model=model, max_tokens=max_tokens, system=system,
                 messages=[{"role": "user", "content": user}],
-                output_format=schema, output_config={"effort": effort},
+                output_config={"effort": effort, "format": fmt},
             )
         except (anthropic.RateLimitError, anthropic.APIConnectionError, anthropic.APITimeoutError,
                 anthropic.InternalServerError) as exc:
@@ -162,9 +175,14 @@ class AnthropicProvider:
         billed = (usage.input_tokens, usage.output_tokens, resp.model, rid)
         if resp.stop_reason == "refusal":
             raise FatalProviderError(f"refusal: {getattr(resp.stop_details, 'category', None)}", billed)
-        if resp.stop_reason == "max_tokens" or resp.parsed_output is None:
-            raise FatalProviderError(f"no valid structured output (stop_reason={resp.stop_reason})", billed)
-        return ProviderResponse(resp.parsed_output, usage.input_tokens, usage.output_tokens, resp.model, rid)
+        if resp.stop_reason == "max_tokens":
+            raise FatalProviderError("no valid structured output (stop_reason=max_tokens)", billed)
+        text = "".join(getattr(b, "text", "") for b in resp.content if getattr(b, "type", None) == "text")
+        try:
+            parsed = schema.model_validate_json(text)
+        except ValidationError as exc:
+            raise FatalProviderError(f"structured output failed schema validation: {str(exc)[:400]}", billed) from exc
+        return ProviderResponse(parsed, usage.input_tokens, usage.output_tokens, resp.model, rid)
 
 
 # ------------------------------------------------------------------ gateway
@@ -361,7 +379,7 @@ class LLMGateway:
         models = self.p.tiers.get(tier)
         if not models:
             raise FatalProviderError(f"unknown tier {tier!r}")
-        errors = []
+        errors, transient_seen = [], False
         for model in models:
             h = hashlib.sha256("\x1f".join([model, system, user, schema_json, str(max_tokens), effort]).encode()).hexdigest()
             if use_cache and (hit := self._cache_get(h, schema)) is not None:
@@ -382,6 +400,7 @@ class LLMGateway:
                                                       max_tokens=max_tokens, effort=effort)
                         parsed = schema.model_validate(resp.parsed.model_dump())  # re-validate independently
                     except TransientProviderError as exc:
+                        transient_seen = True
                         self._record(agent=agent, model=model, status="transient_error", request_hash=h,
                                      latency_ms=int((time.monotonic() - t0) * 1000), detail=str(exc)[:500])
                         errors.append(f"{model}: {exc}")
@@ -413,6 +432,12 @@ class LLMGateway:
             finally:
                 if not settled:  # transient failures only (not billed) or an unexpected crash: release it
                     self._settle(rid, status="released", detail="reservation released: " + "; ".join(errors)[-400:])
+        if not transient_seen and errors:
+            # real run 2026-12-12: schema-invalid replies from every tier model were recorded as an outage and paused
+            # all AI research for the provider cooldown. They are output problems, not availability problems.
+            self._record(agent=agent, model=models[0], status="output_rejected", request_hash="-",
+                         detail="; ".join(errors)[:500])
+            raise LLMOutputRejected("; ".join(errors))
         self._record(agent=agent, model=models[0], status="unavailable", request_hash="-",
                      detail="; ".join(errors)[:500])
         raise LLMUnavailable("; ".join(errors) or "no model available")

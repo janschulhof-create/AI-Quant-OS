@@ -1,0 +1,73 @@
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+INFO:aiq.orchestrator:orchestrator orchestrator-real-4 started: concurrency=2 lease=300s poll=5.0s
+INFO:aiq.orchestrator:task 24b5196b kind=ai_research_cycle started (attempt 1)
+INFO:aiq.llm:AI research ACTIVE: API reachable, credential present, budget available
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:httpx:HTTP Request: GET https://api.github.com/search/repositories?q=volatility+squeeze+breakout+crypto&sort=stars&per_page=4 "HTTP/1.1 200 OK"
+INFO:httpx:HTTP Request: GET https://api.openalex.org/works?search=volatility+squeeze+breakout+crypto&per-page=4&select=id%2Cdoi%2Ctitle%2Cpublication_date%2Cabstract_inverted_index%2Ccited_by_count "HTTP/1.1 200 OK"
+INFO:httpx:HTTP Request: GET https://api.github.com/search/repositories?q=Bollinger+bandwidth+contraction+breakout+returns&sort=stars&per_page=4 "HTTP/1.1 200 OK"
+INFO:httpx:HTTP Request: GET https://api.openalex.org/works?search=Bollinger+bandwidth+contraction+breakout+returns&per-page=4&select=id%2Cdoi%2Ctitle%2Cpublication_date%2Cabstract_inverted_index%2Ccited_by_count "HTTP/1.1 200 OK"
+INFO:httpx:HTTP Request: GET https://api.openalex.org/works?search=ATR+trailing+stop+trend+following+bitcoin&per-page=4&select=id%2Cdoi%2Ctitle%2Cpublication_date%2Cabstract_inverted_index%2Ccited_by_count "HTTP/1.1 200 OK"
+INFO:httpx:HTTP Request: GET https://api.crossref.org/works?query=RSI+oversold+mean+reversion+bitcoin+long+only&rows=4&select=DOI%2Ctitle%2Cabstract%2Cpublished%2Cissued "HTTP/1.1 200 OK"
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:aiq.ai_engine:AI run 8: {'directions': 3, 'sources': 8, 'source_errors': 1, 'hypotheses': 3, 'designs': [{'id': 'ai:8:0', 'approach': 'code'}, {'id': 'ai:8:1', 'approach': 'grammar'}]}
+INFO:aiq.orchestrator:task 24b5196b kind=ai_research_cycle -> SUCCEEDED 
+INFO:aiq.orchestrator:task 400ed89f kind=ai_develop started (attempt 1)
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:aiq.ai_engine:AI strategy ai:8:0 attempt 1: passed sandbox + look-ahead
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:aiq.orchestrator:task 400ed89f kind=ai_develop -> SUCCEEDED 
+INFO:aiq.orchestrator:task 4a537870 kind=ai_evaluate started (attempt 1)
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:aiq.ai_engine:AI strategy ai:8:0 -> REJECTED (OOS SR 1.34, DSR 0.022, failed deflated_sharpe,trade_concentration, critic veto True)
+INFO:aiq.orchestrator:task 4a537870 kind=ai_evaluate -> SUCCEEDED 
+INFO:aiq.orchestrator:task 650d9f3c kind=ai_develop started (attempt 1)
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:aiq.ai_engine:AI strategy ai:7:0 attempt 1: passed sandbox + look-ahead
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:aiq.orchestrator:task 650d9f3c kind=ai_develop -> SUCCEEDED 
+INFO:aiq.orchestrator:task b9f6c1de kind=ai_evaluate started (attempt 1)
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:aiq.ai_engine:grammar extension ext:f1460b8349861ba6 proposed from ai:7:0 (pass 0.78)
+INFO:aiq.ai_engine:AI strategy ai:7:0 -> REJECTED (OOS SR 1.17, DSR 0.012, failed deflated_sharpe,trade_concentration, critic veto False)
+INFO:aiq.orchestrator:task b9f6c1de kind=ai_evaluate -> SUCCEEDED 
+INFO:aiq.orchestrator:task 8d08b0fa kind=research_cycle started (attempt 1)
+INFO:aiq.orchestrator:task ec7772e1 kind=system_health started (attempt 1)
+INFO:aiq.orchestrator:task 8d08b0fa kind=research_cycle -> SUCCEEDED 
+INFO:aiq.orchestrator:task ec7772e1 kind=system_health -> SUCCEEDED 
+INFO:aiq.orchestrator:task 70964039 kind=ai_research_cycle started (attempt 1)
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:httpx:HTTP Request: GET https://api.github.com/search/repositories?q=time+series+momentum+holding+period&sort=stars&per_page=4 "HTTP/1.1 200 OK"
+INFO:httpx:HTTP Request: GET https://api.openalex.org/works?search=time+series+momentum+holding+period&per-page=4&select=id%2Cdoi%2Ctitle%2Cpublication_date%2Cabstract_inverted_index%2Ccited_by_count "HTTP/1.1 200 OK"
+INFO:httpx:HTTP Request: GET https://api.openalex.org/works?search=overlapping+portfolios+trend+following&per-page=4&select=id%2Cdoi%2Ctitle%2Cpublication_date%2Cabstract_inverted_index%2Ccited_by_count "HTTP/1.1 200 OK"
+INFO:httpx:HTTP Request: GET https://api.crossref.org/works?query=volatility+targeting+trend+following&rows=4&select=DOI%2Ctitle%2Cabstract%2Cpublished%2Cissued "HTTP/1.1 429 Too Many Requests"
+INFO:httpx:HTTP Request: GET https://export.arxiv.org/api/query?search_query=all%3Avolatility+AND+all%3Atargeting+AND+all%3Atrend+AND+all%3Afollowing&start=0&max_results=4&sortBy=relevance&sortOrder=descending "HTTP/1.1 200 OK"
+INFO:httpx:HTTP Request: GET https://export.arxiv.org/api/query?search_query=all%3Atime+AND+all%3Aseries+AND+all%3Amomentum+AND+all%3Avolatility+AND+all%3Ascaling&start=0&max_results=4&sortBy=relevance&sortOrder=descending "HTTP/1.1 200 OK"
+INFO:httpx:HTTP Request: GET https://api.github.com/search/repositories?q=time+series+momentum+volatility+scaling&sort=stars&per_page=4 "HTTP/1.1 200 OK"
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:aiq.ai_engine:AI run 9: {'directions': 3, 'sources': 8, 'source_errors': 2, 'hypotheses': 3, 'designs': [{'id': 'ai:9:0', 'approach': 'code'}, {'id': 'ai:9:1', 'approach': 'code'}]}
+INFO:aiq.orchestrator:task 70964039 kind=ai_research_cycle -> SUCCEEDED 
+INFO:aiq.orchestrator:task fa882959 kind=ai_develop started (attempt 1)
+INFO:aiq.orchestrator:task d427b66a kind=ai_develop started (attempt 1)
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:aiq.ai_engine:AI strategy ai:9:1 attempt 1: passed sandbox + look-ahead
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:aiq.ai_engine:AI strategy ai:9:0 attempt 1: passed sandbox + look-ahead
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:aiq.orchestrator:task d427b66a kind=ai_develop -> SUCCEEDED 
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:aiq.orchestrator:task fa882959 kind=ai_develop -> SUCCEEDED 
+INFO:aiq.orchestrator:task 9cbbd6f0 kind=ai_evaluate started (attempt 1)
+INFO:aiq.orchestrator:task 8ee1c0a5 kind=ai_evaluate started (attempt 1)
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:aiq.ai_engine:grammar extension ext:84986f8260ef801b proposed from ai:9:1 (pass 0.78)
+INFO:aiq.ai_engine:AI strategy ai:9:1 -> REJECTED (OOS SR 1.90, DSR 0.167, failed deflated_sharpe,trade_concentration, critic veto False)
+INFO:aiq.orchestrator:task 9cbbd6f0 kind=ai_evaluate -> SUCCEEDED 
+INFO:httpx2:HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 200 OK"
+INFO:aiq.ai_engine:grammar extension ext:2874d845037ceef1 proposed from ai:9:0 (pass 0.78)
+INFO:aiq.ai_engine:AI strategy ai:9:0 -> REJECTED (OOS SR 1.47, DSR 0.060, failed deflated_sharpe,trade_concentration, critic veto False)
+INFO:aiq.orchestrator:task 8ee1c0a5 kind=ai_evaluate -> SUCCEEDED 

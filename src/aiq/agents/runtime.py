@@ -247,6 +247,16 @@ def build_runtime(settings: Settings | None = None, provider: Provider | None = 
                                              for k, v in rep["strategies"].items()}})
     handlers.update(paper_step=paper_step, paper_reconcile=paper_reconcile, paper_audit=paper_audit)
 
+    def champion_challenger(task: TaskRow) -> HandlerResult:
+        """§26 forward contests: decided once, at their scheduled date, on bars from the paper data feed."""
+        p = _paper()
+        cc = loop.champion_challenger
+        cc.bars = lambda symbol, tf, now, lookback: p["engine"].feed.closed_bars(symbol, tf, now, lookback)
+        cc.costs = p["auditor"].costs
+        cc.kill_switch_mode = loop.promotion_gate.kill_switch_mode
+        return HandlerResult(cc.evaluate_due())
+    handlers["champion_challenger"] = champion_challenger
+
     def periodic_reports(task: TaskRow) -> HandlerResult:
         from ..monitoring.reports import builder_for, generate_due
         written = generate_due(builder_for(settings, sf.kw["bind"]), settings.reports_dir / "periodic")

@@ -1,8 +1,9 @@
 # PROGRESS
 
-_Last updated: 2026-12-14 (Telegram notifications; next: autonomous paper promotion)_
+_Last updated: 2026-12-14 (Champion–Challenger; next: portfolio optimisation)_
 
 ## Completed (verified by tests or runs)
+- [x] Champion–Challenger forward contests (§26): challengers paper-trade next to the champion, decided once at a frozen date by a paired HAC test; adversarial review (4 high, 6 medium fixed); staged capital allocation still open (`docs/evidence/CHAMPION_CHALLENGER_ACCEPTANCE.md`)
 - [x] Autonomous paper promotion through a deterministic, ledgered promotion gate; adversarial review (1 high, 4 medium fixed) (`docs/evidence/AUTONOMOUS_PAPER_PROMOTION.md`)
 - [x] First real deployment: owner's Windows laptop, Docker Desktop, commit `2cb4132`; postgres/orchestrator/web/dashboard healthy, migrations at 0009, BTC/ETH 1h/4h/1d datasets built; LLM disabled (no key on that host). Found and fixed a download race (atomic, locked CHECKSUM writes; `tests/unit/test_binance_download.py`)
 - [x] PR #18 squash-merged with owner approval (`ddaf641`). Notification-only Telegram (outbound only, test adapter, mocked API; security review fixed); real delivery waits for the owner's bot token on the server (`docs/evidence/TELEGRAM_ACCEPTANCE.md`)

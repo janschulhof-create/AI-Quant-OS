@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.2 — 2026-12-14 (key rotation)
+- PR #20 squash `a8d2c74`: deployment scripts, download race fix, `aiq user passwd|role`.
+- LLM gateway: an auth failure pauses only the credential it was seen with (non-secret fingerprint marker); a
+  replaced API key is probed immediately instead of waiting out the 1 h cool-down. Found in the laptop deployment.
+
 ## 0.11.1 — 2026-12-14 (deployment)
 - PR #19 squash `2cb4132`: notification-only Telegram.
 - Scripted VPS deployment (`infrastructure/vps/bootstrap.sh`, `deploy.sh`), shellcheck in CI, guide §7/§12 updated.

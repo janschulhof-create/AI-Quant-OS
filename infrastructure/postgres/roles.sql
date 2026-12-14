@@ -29,6 +29,7 @@ REVOKE UPDATE, DELETE, TRUNCATE ON
     intel_items,
     intel_analyses,
     intel_conditions,
+    information_exposures,
     forward_evidence,
     ml_models,
     ml_evaluations,

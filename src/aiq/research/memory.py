@@ -24,6 +24,13 @@ from ..registry.db import Base, _clean, utcnow
 KINDS = ("direction", "hypothesis", "failure", "weakness", "observation", "regime", "source", "opportunity")
 
 
+LLM_TEXT_KINDS = ("observation", "opportunity")
+
+
+def _utc(d: datetime) -> datetime:
+    return d if d.tzinfo else d.replace(tzinfo=UTC)
+
+
 class ResearchMemoryRow(Base):
     __tablename__ = "research_memory"
     __table_args__ = (UniqueConstraint("kind", "key", name="uq_memory_kind_key"),)
@@ -168,12 +175,22 @@ class ResearchMemory:
             n += exists is None
         return n
 
-    def context(self, max_chars: int = 6000) -> str:
-        """Compact memory summary for agent prompts (our own data, not untrusted text)."""
+    def context(self, max_chars: int = 6000, *, llm_text_not_before: datetime | None = None) -> str:
+        """Compact memory summary for agent prompts (our own data, not untrusted text).
+
+        `llm_text_not_before` (data contamination policy): observations and opportunities can be free LLM text
+        (critic lessons, follow-up ideas); those created before the policy took effect may derive from unscreened
+        post-holdout literature, so they are left out of prompts (kept in the table, never deleted)."""
         parts = ["Research memory (system-generated summary):"]
+        cutoff = llm_text_not_before
+        if cutoff is not None and cutoff.tzinfo is None:
+            cutoff = cutoff.replace(tzinfo=UTC)
         for kind, lim in (("failure", 6), ("weakness", 12), ("regime", 8), ("observation", 5), ("hypothesis", 0),
                           ("opportunity", 8)):
-            rows = self.items(kind, limit=lim) if lim else []
+            if cutoff is not None and kind in LLM_TEXT_KINDS and lim:
+                rows = [r for r in self.items(kind) if _utc(r["created_at"]) >= cutoff][:lim]
+            else:
+                rows = self.items(kind, limit=lim) if lim else []
             if kind == "hypothesis":
                 with self.sf() as s:
                     n = len(list(s.scalars(select(ResearchMemoryRow.id).where(ResearchMemoryRow.kind == "hypothesis"))))

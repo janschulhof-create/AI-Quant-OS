@@ -99,13 +99,13 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 | Cost stress | ✅ | 1.5×/2× costs gate |
 | Dependence-aware bootstrap | ✅ | Block bootstrap CI of OOS Sharpe |
 | Look-ahead detection | ✅ | `check_lookahead` (prefix invariance), also for AI code |
-| Data leakage detection | 🟡 | Look-ahead + holdout sealing + sandbox gets no holdout; leakage via LLM knowledge documented, not measurable |
+| Data leakage detection | 🟡 | Look-ahead + holdout sealing + sandbox gets no holdout. Data contamination policy v1 (`docs/DATA_CONTAMINATION_POLICY.md`): six information classes, literature screened by publication date before memory/prompts, MI purpose-gated, append-only exposure ledger (migration 0007), lineage labels (`tests/unit/test_information_policy.py`, `docs/evidence/STATISTICAL_INTEGRITY_ACCEPTANCE.md`). LLM latent knowledge recorded, not measurable or removable (stays 🟡) |
 | Survivorship bias | ✅ (n/a) | BTC/ETH only; documented in RESEARCH_METHODOLOGY |
 | Regime analysis | 🟡 | Regime Sharpe for AI strategies (dev data) |
 | Concentration analysis | ✅ | `trade_concentration` gate (top-5 trade P&L share) |
 | Multiple-testing correction, DSR | ✅ | Cross-run DSR + validation-reuse context (`STATISTICAL_INTEGRITY_AUDIT.md`) |
 | Benchmark comparison | ✅ | Soft gate vs buy & hold |
-| Holdout ledger, no iterative optimisation on holdout, reuse ≠ untouched | ✅ | `holdout_access` (0 accesses); F1 in the audit |
+| Holdout ledger, no iterative optimisation on holdout, reuse ≠ untouched | ✅ | `holdout_access` (0 accesses); F1 in the audit. Holdout results are labelled `supplementary_robustness_only` (direct or indirect LLM exposure), never definitive independent evidence (policy v1) |
 | Count of attempted strategies/configurations | ✅ | Ledger (`grid_dev` 1,212 configs, 121 validation looks at audit time) |
 | Prospective forward validation | 🧪 | `validation/forward.py` on bars after paper enrolment only; frozen config enforced by ORM guard + DB trigger + per-step hash check; missing bars → DATA_INCOMPLETE; paper execution metrics reported separately from the theoretical forward backtest; `test_forward_validation_only_uses_bars_after_forward_start`, `test_frozen_configuration_cannot_be_modified`, `test_pg_frozen_enrollment_trigger`, `test_forward_validation_reports_gaps_and_delay_and_never_passes_with_missing_bars`, `test_research_code_never_reads_paper_or_forward_results`. No strategy enrolled yet (no real forward data) |
 

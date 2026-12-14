@@ -1,6 +1,15 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-14. Contamination policy v1 (branch `claude/information-isolation`, on main `f599ccc`):
+  `uv run pytest` on PostgreSQL 16 + real data **485 passed, 2 skipped**, exit 0; ruff clean. New:
+  `tests/unit/test_information_policy.py` (22: holdout boundary, literature screening, invalid dates fail closed,
+  provider spellings, arXiv latest revision, MI purpose gate, prospective start, strict defaults, loop scan,
+  exposure ledger append-only, queued-task re-screening, pre-policy memory not prompted),
+  `test_holdout_label_follows_the_exposure_ledger_as_well_as_the_origin`; champion–challenger test asserts the
+  supplementary holdout label (`docs/evidence/STATISTICAL_INTEGRITY_ACCEPTANCE.md`).
+
+## Run before that
 - Date: 2026-12-14. PR #14 merged by the owner (`468a9b5`, tree = tested `ec40092`, 462 passed locally).
   Follow-up PR #15 (address pinning, relay replay protection, claim-support check): `uv run pytest` on
   PostgreSQL 16 + real data **464 passed, 2 skipped**, exit 0; ruff clean; frontend build OK

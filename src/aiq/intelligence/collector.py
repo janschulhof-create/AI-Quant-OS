@@ -135,10 +135,18 @@ class IntelCollector:
         return new
 
 
-def items_available_at(sf: sessionmaker[Session], t: datetime, *, since: datetime | None = None,
-                       point_in_time_only: bool = True, limit: int = 200) -> list[IntelItemRow]:
+def items_available_at(sf: sessionmaker[Session], t: datetime, *, purpose: str, policy=None,
+                       since: datetime | None = None, point_in_time_only: bool = True,
+                       limit: int = 200) -> list[IntelItemRow]:
     """The ONLY point-in-time accessor for research: items this system held at time `t` (available_at <= t),
-    excluding duplicates, and by default excluding prospective-only items."""
+    excluding duplicates, and by default excluding prospective-only items. `purpose` must be one the information
+    policy allows for Market Intelligence (operational monitoring or prospective research), never historical
+    strategy development (config/information_policy.yaml)."""
+    if policy is None:
+        from ..config import REPO_ROOT
+        from ..research.information_policy import InformationPolicy
+        policy = InformationPolicy.load(REPO_ROOT / "config")
+    policy.require_intel_purpose(purpose)
     q = select(IntelItemRow).where(IntelItemRow.available_at <= t, IntelItemRow.duplicate_status != "duplicate")
     if since is not None:
         q = q.where(IntelItemRow.available_at >= since)

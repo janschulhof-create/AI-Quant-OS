@@ -41,3 +41,11 @@ proxy refuses every source host; the relay tool writes only to separate acceptan
 | Full Autonomy Mode | disabled, `live_venue_available: false`, `max_capital_usd: 0` |
 | Live trading | impossible |
 | Main CI after merge | lint, tests, security, docker, frontend success; intelligence, market-data (informational) success |
+
+## PR #15 merge (follow-up corrections)
+
+- Owner approved the squash merge on 2026-12-14 07:43 UTC (decision card). Tested head `a409885` (464 passed,
+  2 skipped locally; all required checks green, mergeable clean) squash-merged as **`f599ccc`** at 07:44 UTC.
+- Main CI on `f599ccc`: lint, tests, security, docker, frontend success; intelligence and market-data
+  (informational) success. No migration in PR #15; thresholds, risk limits, API caps, Full Autonomy, live venue and
+  live capital unchanged.

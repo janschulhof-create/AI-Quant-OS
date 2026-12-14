@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0 — 2026-12-14 (statistical integrity)
+- PR #15 (squash `f599ccc`): Market Intelligence connection pinning, relay replay protection, claim-support check.
+- Data contamination and research provenance policy v1 (`docs/DATA_CONTAMINATION_POLICY.md`): information classes,
+  literature screening before memory/prompts, MI purpose gate, append-only exposure ledger (migration 0007),
+  holdout results labelled supplementary robustness evidence only.
+
 ## 0.8.0 — 2026-12-14 (dashboard, Market Intelligence)
 - PR #13 (merged `8a45dc1`): FastAPI + Next.js dashboard, users/roles/sessions/audit, HttpOnly cookie + CSRF,
   adversarial security review (11 findings fixed), Market Intelligence (§6.8) with provenance and point-in-time status.

@@ -277,7 +277,14 @@ def queue_candidate(sf: sessionmaker[Session], spec: StrategySpec, origin: str, 
             return False
         s.add(CandidateRow(fingerprint=spec.fingerprint(), strategy_id=spec.strategy_id(), cycle=None,
                            origin=origin, reason=reason[:2000], spec=spec.structure(), status="QUEUED"))
-        return True
+    from ..config import REPO_ROOT
+    from .information_policy import InformationPolicy
+    from .provenance import ExposureLedger
+    pol = InformationPolicy.load(REPO_ROOT / "config")
+    if pol.lineage(origin) != "historical":                  # proposed by an LLM: direct model-knowledge exposure
+        ExposureLedger(sf, pol.version).record("candidate", spec.strategy_id(), "llm_model_knowledge",
+                                               "potentially_contaminated", origin=origin, reason=reason[:300])
+    return True
 
 
 def _signature_dup(sig: list[float], others: list[tuple[str, list[float]]], thr: float) -> tuple[str, float] | None:
@@ -305,6 +312,8 @@ class ResearchLoop:
         Base.metadata.create_all(self.sf.kw["bind"])  # loop tables (idempotent)
         self.rcfg = load_yaml(settings.config_dir / "research.yaml")
         self.gates = load_yaml(settings.config_dir / "validation.yaml")
+        from .information_policy import InformationPolicy
+        self.info_policy = InformationPolicy.load(settings.config_dir)
         self.cfg = LoopConfig(**load_yaml(settings.config_dir / "research_loop.yaml"))
         self.symbols = self.cfg.symbols or self.rcfg["universe"]["symbols"]
         self.timeframes = self.cfg.timeframes or self.rcfg["universe"]["timeframes"]
@@ -582,11 +591,22 @@ class ResearchLoop:
                            self.rcfg["initial_cash"], w.start, w.end)
         m = compute_metrics(res, BARS_PER_YEAR[spec.timeframe])
         hm = {k: m[k] for k in ("sharpe", "net_return", "max_drawdown", "n_trades")}
+        lineage = self.info_policy.lineage(c.get("origin"))
+        hm["lineage"] = lineage
+        from .provenance import DIRECT, ExposureLedger
+        ledger_status = ExposureLedger(self.sf, self.info_policy.version).holdout_evidence_status(sid)
+        # origin OR ledger: candidates created before the ledger have no rows, and a ledger row outranks the origin
+        hm["direct_llm_exposure"] = self.info_policy.direct_llm_exposure(c.get("origin")) or ledger_status == DIRECT
+        hm["holdout_evidence"] = DIRECT if hm["direct_llm_exposure"] else ledger_status
         self.reg.record_experiment(sid, cfg_hash, ds_id, "holdout", "holdout_confirmation", hm)
         if not (m["sharpe"] >= self.cfg.holdout_min_sharpe and m["net_return"] > 0):
             self.reg.transition(sid, State.REJECTED, Actor.CRITIC, "failed one-time holdout confirmation", hm)
             return self._event(slot, "holdout_failed", sid, hm)
-        self.reg.transition(sid, State.PAPER_TRADING, Actor.CRITIC, "passed holdout confirmation; paper only", hm)
+        note = ("passed holdout check (supplementary robustness evidence, not definitive independent evidence); "
+                "paper only, prospective validation required" if not hm["direct_llm_exposure"] else
+                "passed holdout check, which is NOT an unbiased test for an LLM-assisted candidate (model knowledge "
+                "may cover the holdout period); paper only, prospective validation required")
+        self.reg.transition(sid, State.PAPER_TRADING, Actor.CRITIC, note, hm)
         if champ is not None:
             self.reg.transition(champ.strategy_id, State.RETIRED, Actor.AUDITOR, f"replaced by challenger {sid}")
         with self.sf.begin() as s:
@@ -679,13 +699,16 @@ class ResearchLoop:
             except Exception as exc:  # noqa: BLE001 - a source outage must never stop the loop
                 errors.append(f"{q}: {type(exc).__name__}: {str(exc)[:200]}")
                 continue
+            admitted, excluded = self.info_policy.screen_literature(items)   # sealed holdout: no later literature
             with self.sf.begin() as s:
-                for it in items:
+                for it in admitted + excluded:
                     if s.get(ResearchMaterialRow, it["url"]) is None:
                         s.add(ResearchMaterialRow(url=it["url"], source=it["source"], query=q, title=it["title"],
                                                   summary=it["summary"], published_at=it.get("published_at"),
-                                                  cycle=n, status="NEW"))
-                        new.append(it)
+                                                  cycle=n, status="EXCLUDED_HORIZON" if "excluded_reason" in it
+                                                  else "NEW"))
+                        if "excluded_reason" not in it:
+                            new.append(it)
         llm_on = bool(self.llm is not None and self.llm.enabled)
         if new and llm_on:
             material = [{"source": it["url"], "published_at": it.get("published_at"),

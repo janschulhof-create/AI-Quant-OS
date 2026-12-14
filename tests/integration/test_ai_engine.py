@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import subprocess
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import select
@@ -18,6 +18,7 @@ from aiq.agents.runtime import build_runtime
 from aiq.config import Settings
 from aiq.registry.db import ExperimentRow, HoldoutAccessRow
 from aiq.research.ai_engine import AIRunRow, AIStrategyRow
+from aiq.research.loop import CandidateRow
 from aiq.research.memory import ResearchMemoryRow
 from aiq.research.sources import MultiSourceSearch, SourceCallRow
 from tests.conftest import REPO
@@ -96,7 +97,7 @@ class SimulatedProvider:
 def fixture_search(sf):
     def openalex(q, n, client):   # TEST FIXTURE fetcher (no network)
         return [{"url": FIXTURE_URL, "title": "Fixture: short-term reversal in crypto", "summary": "fixture abstract",
-                 "published_at": None}]
+                 "published_at": datetime(2021, 1, 15, tzinfo=UTC)}]  # pre-holdout (information policy)
     return MultiSourceSearch(sf, ["openalex"], fetchers={"openalex": openalex}, sleep=lambda s: None)
 
 
@@ -152,6 +153,13 @@ def test_ai_pipeline_end_to_end_simulated(env):  # noqa: F811
     assert rt["registry"].verify_ledger()[0]
     [run] = _rows(rt, AIRunRow)
     assert run.status == "DONE"
+    # data contamination policy: the run's information exposure is recorded (LLM knowledge never "clean")
+    ex = {e["channel"]: e for e in rt["ai"].exposures.exposures(f"ai_run:{run.n}")}
+    assert ex["llm_model_knowledge"]["class"] == "potentially_contaminated"
+    assert ex["research_publications"]["class"] == "development" and ex["research_publications"]["horizon"]
+    assert {"agent_memory", "strategy_generation_prompts", "cached_llm_outputs"} <= set(ex)
+    cands = [c.strategy_id for c in _rows(rt, CandidateRow)]
+    assert all(rt["ai"].exposures.holdout_evidence_status(c).endswith("direct_llm_exposure") for c in cands)
 
 
 def test_ai_paused_while_api_unavailable_and_resumes_automatically(env):  # noqa: F811

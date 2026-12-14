@@ -160,6 +160,10 @@ class AIResearchEngine:
         Base.metadata.create_all(self.sf.kw["bind"])
         self.rcfg = load_yaml(settings.config_dir / "research.yaml")
         self.gates = load_yaml(settings.config_dir / "validation.yaml")
+        from .information_policy import InformationPolicy
+        from .provenance import ExposureLedger
+        self.info_policy = InformationPolicy.load(settings.config_dir)
+        self.exposures = ExposureLedger(self.sf, self.info_policy.version)
         lcfg = load_yaml(settings.config_dir / "research_loop.yaml")
         self.cfg = AIEngineConfig(**lcfg.get("ai_engine", {}))
         self.symbols = lcfg.get("symbols") or self.rcfg["universe"]["symbols"]
@@ -224,6 +228,26 @@ class AIResearchEngine:
         return {"analysis": analysis, "memory_counts": counts}
 
     # ---- stage 1-5 ------------------------------------------------------------------------------------
+    def _memory_context(self, max_chars: int = 6000) -> str:
+        return self.memory.context(max_chars, llm_text_not_before=self.info_policy.effective_from)
+
+    def _record_exposures(self, n: int, material: list, ctx: str) -> None:
+        """Information exposure of AI run n (data contamination policy): what reached the LLM prompts."""
+        from .provenance import digest
+        aid, pol = f"ai_run:{n}", self.info_policy
+        pubs = [{"published_at": m.published_at} for m in material]
+        horizon = pol.information_horizon(pubs)
+        self.exposures.record("ai_run", aid, "llm_model_knowledge", "potentially_contaminated",
+                              note="LLM training data may cover the holdout period; not detectable or removable")
+        self.exposures.record("ai_run", aid, "research_publications", pol.information_class(horizon), horizon,
+                              items=len(material), screened=True)
+        self.exposures.record("ai_run", aid, "agent_memory", "validation", None, context_digest=digest(ctx),
+                              note="prompt memory: development/validation outcomes and LLM text written under this policy only")
+        self.exposures.record("ai_run", aid, "strategy_generation_prompts", pol.information_class(horizon), horizon,
+                              prompt_context_digest=digest(ctx), material=[m.source for m in material][:50])
+        self.exposures.record("ai_run", aid, "cached_llm_outputs", pol.information_class(horizon), horizon,
+                              note="cache keys hash the full screened prompt; no cross-prompt reuse")
+
     def ai_research_cycle(self, task: TaskRow) -> HandlerResult:
         now = self.clock()
         if not self.cfg.enabled:
@@ -269,7 +293,7 @@ class AIResearchEngine:
             a = mem["analysis"]
             brief = json.dumps({k: a[k] for k in ("n_verdicts", "n_rejected", "n_approved", "dominant_causes",
                                                   "lost_to_buy_and_hold_share", "near_misses")}, default=str)
-            dirs = self.agents.orchestrate(self.memory.context(), brief)
+            dirs = self.agents.orchestrate(self._memory_context(), brief)
             self._set_run(n, directions=dirs.model_dump(mode="json"))
             run = self._run(n)
             for d in dirs.directions:
@@ -299,15 +323,19 @@ class AIResearchEngine:
                 if it["url"] not in seen:
                     seen.add(it["url"])
                     uniq.append(it)
+            # information isolation: only literature published before the sealed holdout may reach research
+            uniq, excluded = self.info_policy.screen_literature(uniq)
             self.memory.add_sources(uniq, n)
             with self.sf.begin() as s:
-                for it in uniq:
+                for it, status in [(i, "SENT_TO_LLM") for i in uniq] + [(i, "EXCLUDED_HORIZON") for i in excluded]:
                     if s.get(ResearchMaterialRow, it["url"][:500]) is None:
                         s.add(ResearchMaterialRow(url=it["url"][:500], source=it["provider"], query=it["query"][:300],
                                                   title=it["title"], summary=it["summary"],
-                                                  published_at=it.get("published_at"), cycle=-n, status="SENT_TO_LLM"))
+                                                  published_at=it.get("published_at"), cycle=-n, status=status))
             self._set_run(n, sources=[{k: it.get(k) for k in ("provider", "query", "url", "title", "retrieved_at",
                                                               "published_at")} for it in uniq] +
+                          [{"excluded": it["url"], "reason": it["excluded_reason"]} for it in excluded] +
+                          [{"information_horizon": self.info_policy.information_horizon(uniq)}] +
                           [{"error": e} for e in errors])
             run = self._run(n)
         material_items = [s for s in run.sources if "url" in s][: self.cfg.max_material_items]
@@ -318,13 +346,18 @@ class AIResearchEngine:
             from ..agents.untrusted import UntrustedContent
             with self.sf() as s:
                 rows = {r.url: r for r in s.scalars(select(ResearchMaterialRow).where(
-                    ResearchMaterialRow.url.in_([m["url"][:500] for m in material_items])))}
+                    ResearchMaterialRow.url.in_([m["url"][:500] for m in material_items]),
+                    ResearchMaterialRow.status != "EXCLUDED_HORIZON"))}
+            admitted, _ = self.info_policy.screen_literature(
+                [{"provider": r.source, "published_at": r.published_at, "url": u} for u, r in rows.items()])
+            rows = {a["url"]: rows[a["url"]] for a in admitted}   # re-checked: older rows predate this policy
             material = [UntrustedContent(source=u, published_at=r.published_at, retrieved_at=r.retrieved_at,
                                          text=f"{r.title}\n\n{r.summary}") for u, r in rows.items()]
             if not material:
                 self._set_run(n, hypotheses={"submitted": [], "note": "no literature retrieved"})
             else:
-                ctx = json.dumps(run.directions, default=str) + "\n" + self.memory.context(3000)
+                ctx = json.dumps(run.directions, default=str) + "\n" + self._memory_context(3000)
+                self._record_exposures(n, material, ctx)
                 agent = AlphaDiscoveryAgent(self.llm, self.tools, set(self.rcfg["universe"]["symbols"]),
                                             set(self.rcfg["universe"]["timeframes"]))
                 self._set_run(n, hypotheses=agent.run(material, context=ctx))
@@ -333,7 +366,12 @@ class AIResearchEngine:
         # 5. designs (one per new hypothesis, bounded per run and per day)
         made_today = self.code_strategies_today(now)
         designs = []
-        for i, entry in enumerate((run.hypotheses or {}).get("hypotheses", [])[: self.cfg.max_hypotheses_per_run]):
+        screened_run = any("information_horizon" in src for src in (run.sources or []))
+        hyps = (run.hypotheses or {}).get("hypotheses", [])
+        if hyps and not screened_run:      # run started before the contamination policy: literature was unscreened
+            designs.append({"skipped": "hypotheses from unscreened literature (pre-policy run) are not developed"})
+            hyps = []
+        for i, entry in enumerate(hyps[: self.cfg.max_hypotheses_per_run]):
             res, h = entry["result"], entry["hypothesis"]
             sid = f"ai:{n}:{i}"
             if self._strat(sid) is not None:
@@ -345,7 +383,7 @@ class AIResearchEngine:
             if made_today >= self.cfg.max_code_strategies_per_day:
                 designs.append({"id": sid, "skipped": "daily AI strategy budget reached"})
                 continue
-            d = self.agents.design(h, self.memory.context(3000))
+            d = self.agents.design(h, self._memory_context(3000))
             used = [m for m in material_items if m["url"] in (h.get("source_citation") or "")]
             with self.sf.begin() as s:
                 s.add(AIStrategyRow(id=sid, run=n, hypothesis_id=res["strategy_id"], family=h["family"],
@@ -630,6 +668,11 @@ class AIResearchEngine:
 
     def _candidate(self, fp, reg_id, row, spec_view, status, *, sig=None, verdict=None, pf=None, failed=None,
                    metrics=None) -> None:
+        with self.sf() as s:
+            new_candidate = s.get(CandidateRow, fp) is None
+        if new_candidate:                                    # lineage: inherits the run's exposure, LLM-written code
+            self.exposures.record("candidate", reg_id, "llm_model_knowledge", "potentially_contaminated",
+                                  origin="ai", run=row.run)
         with self.sf.begin() as s:
             if s.get(CandidateRow, fp) is None:
                 s.add(CandidateRow(fingerprint=fp, strategy_id=reg_id, cycle=None, origin="ai",

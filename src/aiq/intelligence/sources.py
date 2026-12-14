@@ -1,13 +1,17 @@
 """Parsers and fetchers for the Market Intelligence source register (config/intelligence/sources.yaml).
 
 Every fetcher returns plain dicts (title, url, summary, published_at, event_at, values); everything is UNTRUSTED
-text: HTML is stripped, length is capped, XML is parsed with defusedxml, responses over the byte cap are refused,
-redirects are not followed. No credentials are used or accepted.
+text: HTML is stripped, length is capped, XML is parsed with defusedxml, responses are streamed and abandoned as soon
+as they exceed the byte cap, redirects are refused, and only https URLs to public hosts are requested (literal
+private / loopback / link-local / reserved addresses, localhost and internal names are refused, and a host whose
+DNS answer contains such an address is refused). No credentials are used or accepted.
 """
 from __future__ import annotations
 
 import email.utils
+import ipaddress
 import re
+import socket
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -117,6 +121,63 @@ def parse_ical(text: str, now: datetime, horizon_days: int = 45) -> list[dict]:
     return out
 
 
+_INTERNAL_SUFFIXES = (".local", ".internal", ".localhost", ".lan", ".home", ".corp", ".intranet")
+
+
+def _non_public(ip: str) -> bool:
+    a = ipaddress.ip_address(ip)
+    if isinstance(a, ipaddress.IPv6Address) and a.ipv4_mapped:
+        a = a.ipv4_mapped
+    return not a.is_global or a.is_multicast
+
+
+def check_public_url(url: str, resolve=socket.getaddrinfo) -> None:
+    """Refuse anything but https to a public host (SSRF guard). When the name does not resolve locally (an egress
+    proxy resolves it, as in the development container), the proxy's own policy applies; literal addresses and
+    internal names are refused regardless. Residual risk: DNS rebinding between this check and the request."""
+    u = httpx.URL(url)
+    host = (u.host or "").lower().rstrip(".")
+    if u.scheme != "https" or not host:
+        raise SourceError("refused: only https URLs with a host are fetched")
+    if u.userinfo:
+        raise SourceError("refused: credentials in URL")
+    if host == "localhost" or host.endswith(_INTERNAL_SUFFIXES) or "." not in host:
+        raise SourceError("refused: internal host name")
+    try:
+        if _non_public(host):
+            raise SourceError("refused: non-public address")
+        return                                              # public literal address
+    except ValueError:
+        pass                                                # a name, not an address
+    try:
+        infos = resolve(host, u.port or 443, proto=socket.IPPROTO_TCP)
+    except OSError:
+        return                                              # unresolvable here: the egress proxy decides
+    if any(_non_public(i[4][0].split("%")[0]) for i in infos):
+        raise SourceError("refused: host resolves to a non-public address")
+
+
+def _read_capped(client: httpx.Client, url: str, params, max_bytes: int) -> httpx.Response:
+    try:
+        with client.stream("GET", url, params=params, headers={"User-Agent": UA, "Accept": "*/*"}) as r:
+            if r.is_redirect:
+                raise SourceError(f"refused: redirect (HTTP {r.status_code}) is not followed")
+            if r.status_code != 200:
+                raise SourceError(f"HTTP {r.status_code}")
+            declared = r.headers.get("content-length")
+            if declared and declared.isdigit() and int(declared) > max_bytes:
+                raise SourceError(f"response larger than {max_bytes} bytes")
+            buf = bytearray()
+            for chunk in r.iter_bytes():
+                buf += chunk
+                if len(buf) > max_bytes:
+                    raise SourceError(f"response larger than {max_bytes} bytes")
+            keep = {k: v for k, v in r.headers.items() if k.lower() == "content-type"}  # body is already decoded
+            return httpx.Response(200, content=bytes(buf), headers=keep, request=r.request)
+    except httpx.HTTPError as exc:
+        raise SourceError(f"network error: {type(exc).__name__}") from None
+
+
 def fetch(source: dict, client: httpx.Client, now: datetime, max_bytes: int) -> list[dict]:
     params = None
     if source["kind"] == "gdelt":
@@ -124,14 +185,8 @@ def fetch(source: dict, client: httpx.Client, now: datetime, max_bytes: int) -> 
                   "sort": "datedesc", "timespan": "24h"}
     elif source["kind"] == "fear_greed":
         params = {"limit": "2"}
-    try:
-        r = client.get(source["url"], params=params, headers={"User-Agent": UA, "Accept": "*/*"})
-    except httpx.HTTPError as exc:
-        raise SourceError(f"network error: {type(exc).__name__}") from None
-    if r.status_code != 200:
-        raise SourceError(f"HTTP {r.status_code}")
-    if len(r.content) > max_bytes:
-        raise SourceError(f"response larger than {max_bytes} bytes")
+    check_public_url(source["url"])
+    r = _read_capped(client, source["url"], params, max_bytes)
     try:
         if source["kind"] == "rss":
             return parse_rss(r.text)

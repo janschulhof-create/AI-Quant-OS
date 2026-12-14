@@ -197,6 +197,10 @@ jobs:
           cat intel_collect_1.json intel_collect_2.json
       - name: Stored items, provenance and source health
         run: uv run aiq intel status > intel_status.json && head -c 20000 intel_status.json
+      - name: Export stored items with full provenance (JSON lines, between markers)
+        run: |
+          uv run aiq intel export > intel_export.jsonl
+          echo "=== INTEL EXPORT BEGIN ==="; cat intel_export.jsonl; echo "=== INTEL EXPORT END ==="
       - name: Summary (items per source, point-in-time status, duplicates, injection flags)
         run: |
           uv run python - <<'PY' | tee intel_summary.json
@@ -213,4 +217,4 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: intelligence-check, path: "intel_*.json", retention-days: 30}
+        with: {name: intelligence-check, path: "intel_*.json*", retention-days: 30}

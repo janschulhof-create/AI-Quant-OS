@@ -110,7 +110,7 @@ item, an unsupported number in the summary).
 | Point | Implementation | Evidence |
 |---|---|---|
 | SSRF | https on port 443 to public hosts only; literal private, loopback, link-local, CGNAT, metadata, multicast, reserved; internal names; URL credentials refused | 22 parametrised targets |
-| DNS rebinding, resolution-to-connection consistency | without a proxy the name is resolved once, every answer must be public, and the TCP connection is **pinned** to the verified address (Host header and TLS SNI / certificate check keep the name) | `test_connection_is_pinned_to_the_verified_address`; real runs on GitHub runners use this path |
+| DNS rebinding, resolution-to-connection consistency | without a proxy the name is resolved once, every answer must be public, and the TCP connection is **pinned** to the verified address (Host header and TLS SNI / certificate check keep the name) | `test_connection_is_pinned_to_the_verified_address`; real run on a GitHub runner (job 151469498663, commit `32dc9ea`): **12 of 12 sources OK** with connections pinned (log: e.g. `GET https://66.33.60.34/arc/outboundfeeds/rss/ 200` for coindesk), TLS certificates verified against the host names via SNI |
 | IPv4 / IPv6 handling | IPv4-mapped, IPv4-compatible, 6to4, Teredo, NAT64 and legacy numeric IPv4 forms (hex, octal, integer, short) refused | parametrised targets |
 | Proxy boundary | with an HTTPS egress proxy (development container) the proxy resolves and connects; its allow-list is the boundary (it refuses every source host here); literal and internal targets are refused before the proxy | `test_unresolvable_names_need_an_egress_proxy` |
 | Redirects | never followed (`follow_redirects=False`), refused with the status | `test_redirects_are_refused` |

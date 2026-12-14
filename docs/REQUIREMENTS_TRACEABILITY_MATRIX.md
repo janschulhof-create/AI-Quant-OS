@@ -226,7 +226,7 @@ See `docs/TEST_REPORT.md`:
 | Autonomous discovery, development, backtesting, optimisation, validation | ✅ | Research loop (real) and AI engine (real: 7 runs, 2 code strategies evaluated, `docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md`) |
 | Continuous research and improvement; NO TRADE doesn't stop research | ✅ | `test_no_trade_does_not_stop_research_*`, real 14-cycle run |
 | Automatic operational recovery | ✅ | Leases, watchdogs, restart recovery (real) |
-| Champion–Challenger with independent forward testing | 🟡 | Champion–challenger + one-time ledgered holdout confirmation (`test_champion_challenger_*`); champions auto-enrol in paper + forward validation 🧪 (`test_registry_paper_strategies_are_enrolled_automatically`) |
+| Champion–Challenger with independent forward testing | 🟡 | 🧪 Challengers paper-trade next to the champion; frozen 90-day forward contest decided once by a paired HAC test + drawdown + prospective + kill-switch conditions; only paper roles change (`src/aiq/portfolio/champion_challenger.py`, `config/champion_challenger.yaml`, migration 0010, `tests/integration/test_champion_challenger.py`, SYNTHETIC data; `docs/evidence/CHAMPION_CHALLENGER_ACCEPTANCE.md`). Open: staged capital allocation, contest on paper-ledger fills; no real contest yet |
 | Autonomous paper trading, promotion, reallocation, execution, suspension/retirement, staged capital | 🟡 | Paper: scheduled `paper_step`/`paper_reconcile`/`paper_audit`, auto-enrolment, reallocation, suspension 🧪; autonomous VALIDATED → PAPER_TRADING promotion through the deterministic, ledgered promotion gate (`registry/promotion.py`, `config/promotion.yaml`, `aiq promotion`; `tests/integration/test_paper_promotion.py` 18, `docs/evidence/AUTONOMOUS_PAPER_PROMOTION.md`) 🧪, no real candidate promoted yet (all real runs NO TRADE). Promotion to live and staged capital ❌ (owner only, Phase 7) |
 | Never expand capital, limits, leverage or permissions without approval | ✅ | No code path can; config changes need owner (CLAUDE.md, tests) |
 | AI code never touches production infrastructure / bypasses pipeline | ✅ | Sandbox, no deployment tools for agents |
@@ -268,8 +268,8 @@ real; Docker build + Compose start verified on GitHub-hosted CI; fresh public ma
 | 5 | Professional FastAPI + Next.js dashboard (§13, §17) | 🧪 implemented and tested (`docs/DASHBOARD_GUIDE.md`); deployment with the VPS step | — |
 | 6 | Authentication + role-based access control (§16, §17) | 🧪 owner Ed25519 ✅; dashboard users, roles, sessions, lockout, audit (`src/aiq/api/auth.py`) | — |
 | 7 | Market Intelligence Agent (§6.8) | ✅ merged (PR #13) and accepted with real sources + real API (`docs/evidence/MARKET_INTELLIGENCE_ACCEPTANCE.md`) | — |
-| 8 | Champion–Challenger lifecycle with forward testing (§26) | 🟡 | forward-test gate for challengers (needs 2–3) |
-| 9 | Autonomous paper promotion and replacement (§26) | 🟡 promotion gate 🧪; replacement via champion slot | after 3/8 |
+| 8 | Champion–Challenger lifecycle with forward testing (§26) | 🧪 forward contests implemented and tested (SYNTHETIC); staged capital allocation open | real contest needs 2 paper strategies on one symbol + fresh data |
+| 9 | Autonomous paper promotion and replacement (§26) | 🧪 promotion gate; replacement only by a decided forward contest | real evidence after 2/3 |
 | 10 | Portfolio optimisation (§6.10) | 🟡 inverse-vol + caps | correlation/risk-budget optimiser when ≥2 strategies |
 | 11 | Full Autonomy Mode integration (§26) | 🟡 switch + mandate binding, **disabled** | stays disabled; only with owner-signed authorisation |
 | 12 | ML in the strategy lifecycle (§9) | ❌ none eligible | re-run study protocol v2 |

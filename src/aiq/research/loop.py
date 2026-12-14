@@ -39,7 +39,7 @@ from ..market_data.store import load_dataset
 from ..orchestration.orchestrator import Defer, HandlerResult, PermanentError
 from ..orchestration.research_pipeline import evaluate_strategy, judge_and_record, validation_selection_context
 from ..orchestration.task_store import TaskRow, TaskStore
-from ..registry.db import Base, ExperimentRow, HoldoutAccessRow, Registry, _clean, utcnow
+from ..registry.db import Base, ExperimentRow, HoldoutAccessRow, Registry, StrategyRow, _clean, utcnow
 from ..registry.lifecycle import Actor, State
 from ..registry.promotion import gates_digest
 from ..validation.critic import evaluate_gates
@@ -584,7 +584,10 @@ class ResearchLoop:
 
     def _champion_challenger(self, c: dict) -> dict:
         """APPROVED_FOR_PAPER challenger vs the symbol's paper champion. A challenger must beat the champion's OOS
-        Sharpe by a margin, then pass a ONE-TIME, ledgered holdout confirmation (Critic) before PAPER_TRADING."""
+        Sharpe by a margin, pass the promotion gate and a ONE-TIME, ledgered holdout confirmation (Critic) before
+        PAPER_TRADING. With no champion it becomes the champion. Otherwise it trades on paper NEXT TO the champion
+        and a forward contest decides the slot (portfolio/champion_challenger.py); historical evidence alone
+        never replaces a champion."""
         spec = StrategySpec(**c["spec"])
         sid, slot, sr = c["strategy_id"], spec.symbol, c["metrics"]["oos_sharpe"]
         with self.sf() as s:
@@ -594,6 +597,29 @@ class ResearchLoop:
             return self._event(slot, "challenger_not_better", sid, {"champion": champ.strategy_id, "oos_sharpe": sr})
         if used is not None:
             return self._event(slot, "holdout_already_used", sid, {})
+        champ_cfg = None
+        # contest preconditions are checked BEFORE the one-time holdout access, so a challenger that cannot be
+        # put into a contest never consumes it
+        try:
+            cc = self.champion_challenger
+            cc.protocol()
+            running = cc.open_contest(slot)
+        except Exception as exc:  # noqa: BLE001 - unreadable contest protocol / tables: block, keep finalizing
+            log.error("champion-challenger unavailable: %s", exc)
+            return self._event(slot, "contest_unavailable", sid, {"error": f"{type(exc).__name__}: {exc}"[:300]})
+        if running is not None:   # one contest per slot at a time (also while the slot is briefly empty)
+            return self._event(slot, "contest_in_progress", sid, {"contest": running.id,
+                                                                  "champion": champ and champ.strategy_id})
+        if champ is not None:
+            with self.sf() as s:
+                row = s.get(StrategyRow, champ.strategy_id)
+                champ_state = row.state if row else None
+            if champ_state != State.PAPER_TRADING.value:
+                return self._event(slot, "champion_not_in_paper", sid, {"champion": champ.strategy_id,
+                                                                       "state": champ_state})
+            champ_cfg = self._frozen_config(champ.strategy_id)
+            if champ_cfg is None:
+                return self._event(slot, "champion_config_missing", sid, {"champion": champ.strategy_id})
         # deterministic promotion gate BEFORE the one-time holdout access: a blocked candidate never consumes it
         try:
             gate = self.promotion_gate
@@ -601,7 +627,7 @@ class ResearchLoop:
             log.error("paper promotion gate unavailable: %s", exc)
             return self._event(slot, "promotion_blocked", sid, {"failed": ["gate_unavailable"],
                                                                "error": f"{type(exc).__name__}: {exc}"[:300]})
-        decision = gate.evaluate(c, replacing=champ.strategy_id if champ else None)
+        decision = gate.evaluate(c)
         gate.record(decision, c["metrics"].get("config_hash", ""))
         if not decision.eligible:
             return self._event(slot, "promotion_blocked", sid, {"failed": decision.failed})
@@ -632,19 +658,50 @@ class ResearchLoop:
                 "passed holdout check, which is NOT an unbiased test for an LLM-assisted candidate (model knowledge "
                 "may cover the holdout period); paper only, prospective validation required")
         # re-check right before the transition: the kill switch, capacity or state may have changed meanwhile
-        decision = gate.evaluate(c, replacing=champ.strategy_id if champ else None)
+        decision = gate.evaluate(c)
         gate.record(decision, c["metrics"].get("config_hash", ""))
         if not decision.eligible:
             return self._event(slot, "promotion_blocked", sid, {"failed": decision.failed, "after_holdout": True, **hm})
         self.reg.transition(sid, State.PAPER_TRADING, Actor.CRITIC, note,
                             {**hm, "promotion_gate": decision.as_dict()})
-        if champ is not None:
-            self.reg.transition(champ.strategy_id, State.RETIRED, Actor.AUDITOR, f"replaced by challenger {sid}")
+        if champ is not None:     # forward contest; the champion keeps the slot until the contest decides
+            try:
+                contest = self.champion_challenger.open(
+                    slot, {"strategy_id": champ.strategy_id, "oos_sharpe": champ.oos_sharpe, **champ_cfg},
+                    {"strategy_id": sid, "spec": c["spec"], "params": c["metrics"]["params"],
+                     "config_hash": c["metrics"].get("config_hash", ""), "oos_sharpe": sr})
+            except Exception as exc:  # noqa: BLE001 - never leave a paper challenger outside a contest
+                err = f"{type(exc).__name__}: {exc}"[:300]
+                self.reg.transition(sid, State.RETIRED, Actor.AUDITOR, f"contest could not be opened: {err}", hm)
+                return self._event(slot, "contest_open_failed", sid, {"champion": champ.strategy_id, "error": err})
+            return self._event(slot, "challenger_in_contest", sid, {
+                "contest": contest.id, "champion": champ.strategy_id, "scheduled_end": str(contest.scheduled_end),
+                **hm})
         with self.sf.begin() as s:
-            row = s.get(ChampionRow, slot) or ChampionRow(slot=slot, strategy_id=sid, oos_sharpe=sr)
-            row.strategy_id, row.oos_sharpe, row.since = sid, sr, self.clock()
-            s.add(row)
-        return self._event(slot, "promoted_to_paper", sid, {"replaced": champ.strategy_id if champ else None, **hm})
+            s.add(ChampionRow(slot=slot, strategy_id=sid, oos_sharpe=sr, since=self.clock()))
+        return self._event(slot, "promoted_to_paper", sid, {"replaced": None, **hm})
+
+    def _frozen_config(self, sid: str) -> dict | None:
+        """The champion's configuration as the paper engine froze it at enrolment (read by the contest module; research
+        code never reads paper state); the candidate record only when the paper engine has not enrolled it yet."""
+        enrolled = self.champion_challenger.enrolled_config(sid)
+        if enrolled is not None:
+            return enrolled
+        rows = self._candidates(strategy_id=sid)
+        for c in rows:
+            m = c.get("metrics") or {}
+            if isinstance(m.get("params"), dict) and c.get("spec"):
+                return {"spec": c["spec"], "params": m["params"], "config_hash": m.get("config_hash", "")}
+        return None
+
+    @property
+    def champion_challenger(self):
+        if getattr(self, "_cc", None) is None:
+            from ..backtesting.costs import CostModel
+            from ..portfolio.champion_challenger import ChampionChallenger
+            self._cc = ChampionChallenger(self.reg, self.settings.config_dir, CostModel(**self.rcfg["costs"]),
+                                          initial_cash=float(self.rcfg["initial_cash"]), clock=self.clock)
+        return self._cc
 
     def _event(self, slot: str, event: str, sid: str, detail: dict) -> dict:
         with self.sf.begin() as s:

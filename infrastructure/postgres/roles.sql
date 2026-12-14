@@ -35,6 +35,8 @@ REVOKE UPDATE, DELETE, TRUNCATE ON
     prospective_observations,
     notification_outbox,
     notification_deliveries,
+    champion_challenger_contests,
+    champion_challenger_decisions,
     forward_evidence,
     ml_models,
     ml_evaluations,

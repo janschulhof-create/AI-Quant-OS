@@ -84,6 +84,8 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("action", choices=["list", "registry", "auto-adopt", "adopt", "reject", "retire"])
     g.add_argument("ext_id", nargs="?")
     g.add_argument("--note", default="")
+    cc = sub.add_parser("contests", help="Champion–Challenger forward contests and their decisions (read-only)")
+    cc.add_argument("slot", nargs="?")
     pp = sub.add_parser("promotion", help="paper-promotion gate decisions from the ledger (read-only)")
     pp.add_argument("strategy_id", nargs="?")
     sub.add_parser("secret-scan", help="scan git-tracked files for secret-shaped strings (exit 3 if any)")
@@ -332,6 +334,10 @@ def main(argv: list[str] | None = None) -> int:
         serve_api(a.host, a.port)
     elif a.cmd == "user":
         return _user_cli(s, a)
+    elif a.cmd == "contests":
+        from .agents.runtime import build_runtime
+        print(json.dumps(build_runtime(s)["loop"].champion_challenger.contests(a.slot), indent=2, default=str))
+        return 0
     elif a.cmd == "promotion":
         from .registry.db import make_session_factory
         from .registry.promotion import promotion_decisions

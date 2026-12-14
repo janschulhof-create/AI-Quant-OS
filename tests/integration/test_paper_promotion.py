@@ -213,7 +213,7 @@ def test_engaged_kill_switch_blocks_promotion(env):
     _blocked(loop, reg, cand, "kill_switch_normal")
 
 
-def test_paper_capacity_is_enforced_but_replacement_is_allowed(env):
+def test_paper_capacity_is_enforced_including_challengers(env):
     _, loop, reg = _setup(env)
     cfg = env / "config" / "promotion.yaml"
     pol = yaml.safe_load(cfg.read_text())
@@ -225,11 +225,12 @@ def test_paper_capacity_is_enforced_but_replacement_is_allowed(env):
     assert loop._champion_challenger(c1)["event"] == "promoted_to_paper"
     sid2, c2 = _validated_candidate(reg, _spec("ETHUSDT"))
     _blocked(loop, reg, c2, "paper_capacity")
-    # a better challenger for the SAME slot replaces the champion, so it does not need extra capacity
+    # a challenger for the SAME slot trades next to the champion during its contest, so it needs capacity too
     sid3, c3 = _validated_candidate(reg, _spec(entry=Entry.tsmom), oos_sharpe=3.0)
     ev = loop._champion_challenger(c3)
-    assert ev["event"] == "promoted_to_paper" and ev["replaced"] == sid1
-    assert reg.get(sid1).state == State.RETIRED.value
+    assert ev["event"] == "promotion_blocked" and "paper_capacity" in ev["failed"]
+    assert reg.get(sid3).state == State.VALIDATED.value and reg.holdout_access_count("BTCUSDT:1d") == 1
+    assert reg.get(sid1).state == State.PAPER_TRADING.value
 
 
 def test_live_safety_violation_blocks_promotion(env):

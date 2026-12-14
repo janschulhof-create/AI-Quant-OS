@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.13.0 — 2026-12-14 (Champion–Challenger)
+- PR #22 squash `0672557`: autonomous paper promotion gate.
+- §26 Champion–Challenger: a challenger no longer replaces the paper champion on historical evidence. It paper-trades
+  next to the champion and a frozen forward contest (`config/champion_challenger.yaml` v1: 90 days, alpha 0.05,
+  ≥60 days, ≥30 effective observations) is decided once at its scheduled end by a paired Newey–West test, a
+  drawdown limit, the challenger's prospective status and a NORMAL kill switch. Loser RETIRED by the Auditor; paper
+  roles only. Append-only `champion_challenger_contests` / `_decisions` (migration 0010), daily task
+  `champion_challenger`, `aiq contests`. Adversarial review: 4 high and 6 medium findings fixed.
+
 ## 0.12.0 — 2026-12-14 (autonomous paper promotion)
 - PR #21 squash `a8b91bb`: replaced API key skips the auth cool-down.
 - Deterministic paper-promotion gate (`registry/promotion.py`, `config/promotion.yaml` v1): the research loop

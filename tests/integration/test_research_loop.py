@@ -226,6 +226,10 @@ def _validated_candidate(reg, spec, origin=None, oos_sharpe=2.0):
                                                "params": spec.default_params()}}
     if origin is not None:
         cand["origin"] = origin
+    with reg.sf.begin() as s:   # the frozen spec/params the paper engine and contests read
+        s.add(CandidateRow(fingerprint=sid, strategy_id=sid, cycle=None, origin=origin or "generator",
+                           spec=cand["spec"], status="EVALUATED", verdict="APPROVED_FOR_PAPER", failed_hard=[],
+                           metrics=cand["metrics"]))
     return sid, cand
 
 def test_champion_challenger_uses_holdout_once_and_ledgers_it(env):

@@ -1,0 +1,10 @@
+# Champion–Challenger forward contests (src/aiq/portfolio/champion_challenger.py). Frozen into every contest when it
+# opens; a later edit only applies to new contests. Paper roles only: no contest can reach a live state.
+version: 1
+contest_days: 90                  # scheduled evaluation date = start + 90 days; decided once, never extended
+alpha: 0.05                       # one-sided HAC (Newey-West) test of mean daily excess return > 0
+min_overlap_days: 60              # overlapping forward days required, else INSUFFICIENT_EVIDENCE
+min_effective_observations: 30    # autocorrelation-adjusted sample size of the daily differences
+max_drawdown_multiple: 1.0        # challenger forward drawdown may not be worse than the champion's ...
+drawdown_floor: 0.10              # ... or 10 %, whichever is larger (a flat champion has ~0 drawdown)
+incomplete_grace_days: 14         # wait this long for missing bars after the end, then decide with what exists

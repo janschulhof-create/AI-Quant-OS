@@ -62,7 +62,7 @@ class LineageAudit:
     def _rows(self, s: Session, table: str, cols: str) -> list[dict]:
         if table not in self.tables:
             return []
-        return [dict(r._mapping) for r in s.execute(text(f"SELECT {cols} FROM {table}"))]  # noqa: S608 - fixed names
+        return [dict(r._mapping) for r in s.execute(text(f"SELECT {cols} FROM {table}"))]  # noqa: S608  # nosec B608 - fixed internal names
 
     def run(self) -> dict:
         """Reconstruct the lineage. Returns {artefacts: {id: {...}}, summary, promotion_check}. Read-only."""

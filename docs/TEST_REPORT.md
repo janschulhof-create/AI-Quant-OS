@@ -1,6 +1,43 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-13 (PR #13 + Market Intelligence), branch `claude/project-thread-em1245`, PostgreSQL 16, real data.
+  `uv run pytest`: **431 passed, 2 skipped** (opt-in paid API tests), exit 0; ruff clean.
+  New: `tests/unit/test_market_intelligence.py` (9: parsers, XML entity attacks refused, provenance/PIT/dedupe/injection
+  flags, PIT accessor never returns future items, append-only, conditions + regime change, analyst citation filter and
+  skip/failure handling, `/api/intelligence` separation of observed vs AI + 401 without session).
+  Real `aiq intel conditions` on the local real archive: ran, freshness warning (data ends 2026-11-30).
+  Real source collection: not reachable from the development container (proxy); CI job `intelligence` (informational)
+  runs it on GitHub runners. First real run (commit `c01ec3d`, GitHub Actions job 151251010968): 11 of 12 sources
+  OK (coindesk 25, cointelegraph 30, decrypt 37, federal_reserve 20, ecb 15, sec 25, cftc 10, bls_calendar 7,
+  fear_greed 2, coinbase_status 40, kraken_status 40 items), gdelt_crypto HTTP 429 (rate limit, then cool-down);
+  250 new items, 1 exact duplicate, 5 near-duplicates; a second collection immediately after stored 0 new and
+  counted 251 duplicates. Sampled items published weeks before ingestion were correctly marked `prospective_only`.
+  Second real run (commit `46e332a`, job 151256172297): all 12 sources OK incl. gdelt_crypto (5 items; its second
+  call within seconds got HTTP 429), 255 new, 6 near-duplicates. PIT status: only items ingested within 6 h of
+  publication (e.g. 3 coindesk) and the 7 BLS scheduled events are `point_in_time`; the backlog is
+  `prospective_only`, as designed. 2 injection flags, both false positives on benign headlines ("private key
+  vulnerability", "transfer funds"); flags are informational and shown on the dashboard, nothing is blocked or executed.
+
+## Run before that
+- Date: 2026-12-13 (PR #13 security acceptance), branch `claude/project-thread-em1245`, PostgreSQL 16, real data.
+  `uv run pytest`: **422 passed, 2 skipped** (opt-in paid API tests), 318 s; ruff and bandit clean.
+  New: 12 adversarial tests in `tests/unit/test_api_dashboard.py` (24 total) and
+  `tests/integration/test_api_postgres.py` (2: concurrent lockout + single audit chain; concurrent owner-token use).
+  Findings and corrections: `docs/evidence/DASHBOARD_ACCEPTANCE.md`.
+
+## Run before that
+- Date: 2026-12-13 (dashboard FastAPI + Next.js with RBAC), branch `claude/project-thread-em1245`, Python 3.13,
+  PostgreSQL 16, real Binance archive data. Command: `uv run pytest`. Result: **408 passed, 2 skipped** (the 2 opt-in
+  real Claude API tests), 360 s. Ruff and bandit (-ll) clean.
+- New: `tests/unit/test_api_dashboard.py` (12: auth, lockout + expiry, session expiry, disable revokes, RBAC with
+  audited denials, kill-switch release needs an owner signature, audit tamper evidence, empty and seeded modules,
+  security headers, live settings refused). Frontend: `tsc --noEmit` clean, `next build` (13 static pages),
+  `npm audit --omit=dev` 0 vulnerabilities; headless-Chromium check of all pages on the real local database: no
+  console/CSP errors; validation backtest re-run reproduced the ledgered metrics exactly.
+- Post-merge check of main (`8590968` + docs commit): **396 passed, 2 skipped**.
+
+## Run before that
 - Date: 2026-12-13 (final integration acceptance), commit `c6c9131` on `claude/project-thread-em1245`, Python 3.13,
   PostgreSQL 16 (`AIQ_TEST_DATABASE_URL`), real Binance archive data, pytest 9.2.0.
 - Command: `uv run pytest -ra`. Result: **396 passed, 2 skipped** (the 2 opt-in real Claude API tests), 333 s.

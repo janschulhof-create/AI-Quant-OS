@@ -260,8 +260,12 @@ class OwnerVerifier:
         if session is not None:     # inside the caller's transaction (pin commits with the operation)
             method = check(session)
             if method:
-                pin(session, method)
-                session.flush()
+                try:
+                    with session.begin_nested():
+                        pin(session, method)
+                except IntegrityError:      # a concurrent first verification pinned first: re-check
+                    if check(session):
+                        raise OwnerAuthError("owner key set pinning conflict; retry") from None
             return
         with self.sf() as s:
             method = check(s)
@@ -373,8 +377,11 @@ class OwnerVerifier:
         if session is not None:
             if session.get(OwnerNonceRow, nonce) is not None:
                 raise OwnerAuthError("owner authorisation already used (replay)")
-            session.add(OwnerNonceRow(nonce=nonce, action=action, key_id=key_id))
-            session.flush()
+            try:
+                with session.begin_nested():       # concurrent use of the same token: the loser gets a clean refusal
+                    session.add(OwnerNonceRow(nonce=nonce, action=action, key_id=key_id))
+            except IntegrityError:
+                raise OwnerAuthError("owner authorisation already used (replay)") from None
             return
         if self.sf is None:
             raise OwnerAuthError("no database to record single use of the authorisation")

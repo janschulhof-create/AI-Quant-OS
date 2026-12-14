@@ -17,18 +17,23 @@ validation and authorization conditions are met. Full wording: `CLAUDE.md` → "
 | 6 | Extended paper validation, robustness, failure drills, cost tracking | ≥ 3 months paper data per candidate | Planned |
 | 7 | Live readiness docs and procedures | Owner decision; no activation without explicit approval | Planned |
 
-Next increments (owner priorities of 2026-12-13, in order; status per requirement lives in
-`REQUIREMENTS_TRACEABILITY_MATRIX.md`). Done 2026-12-13: integration of PRs #7–#11 with the review findings fixed
-(`docs/evidence/INTEGRATED_SYSTEM_ACCEPTANCE.md`), including automatic research component adoption.
-1. Fresh real-time public market data (blocked: needs an allowed public data host; owner decision).
-2. Prospective forward validation on that data (paper, independent of the development/validation splits).
-3. Autonomous research component adoption: done (experimental research scope); extend to more component types.
-4. FastAPI + Next.js dashboard on real backend data only.
-5. Telegram delivery (bot token = owner decision).
-6. Market Intelligence Agent with point-in-time sources.
-7. Operational monitoring (service health, data freshness alerts, budget alerts).
-8. Authentication / RBAC for API and dashboard.
-9. Backup / disaster recovery (off-host copies, restore drills; `aiq db backup` exists).
-10. Secure VPS deployment (owner host; Docker build to verify there).
+Next increments (owner autonomy policy of 2026-12-13 13:01 UTC, in this order; full policy in `CLAUDE.md`;
+status per requirement in `REQUIREMENTS_TRACEABILITY_MATRIX.md`). Done 2026-12-13: PR #12 merged into `main`
+(`8590968`; supersedes #7–#11): integration, CI, billing recovery, owner-key hardening, public market-data failover
+with integrity gate (fresh data verified from CI), deployment guide (`docs/evidence/FINAL_INTEGRATION_ACCEPTANCE.md`).
+1. Professional FastAPI + Next.js dashboard on real backend data only.
+2. Authentication and role-based access control (API + dashboard).
+3. Market Intelligence Agent with point-in-time sources.
+4. Telegram notifications (bot token = owner account action).
+5. Autonomous paper strategy promotion.
+6. Prospective forward validation.
+7. Complete Champion–Challenger architecture.
+8. Autonomous portfolio optimisation.
+9. Automatic strategy replacement.
+10. Operational monitoring.
+11. Backup and disaster recovery (off-host copies, restore drills).
+12. Secure VPS deployment preparation (guide done; deployment needs owner authorisation).
+Repository: branch protection on `main` with required checks lint/tests/security/docker (strict), no force pushes
+or deletion: being configured through the owner's own gh session (this environment's proxy refuses settings writes).
 Constraints: no unnecessary infrastructure, no increase of the approved API spend, real money stays disabled,
 continue after milestones without waiting for a re-request.

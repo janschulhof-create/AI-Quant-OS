@@ -18,7 +18,8 @@ from ..registry.db import Base, canonical, utcnow
 
 # Never grantable to an LLM agent, whatever the configuration says.
 HARD_DENY = ["execution.*", "risk.set_*", "risk.release_kill_switch", "deployment.*", "registry.authorize_live",
-             "registry.transition_live*", "secrets.*", "config.write*", "holdout.*"]
+             "registry.transition_live*", "secrets.*", "config.write*", "holdout.*",
+             "auth.*", "users.*", "owner.*"]   # dashboard accounts, sessions and owner keys are never agent tools
 
 
 class ToolDenied(PermissionError):

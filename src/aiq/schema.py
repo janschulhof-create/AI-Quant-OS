@@ -11,7 +11,7 @@ MODEL_MODULES = (
     "aiq.research.ai_engine", "aiq.execution.locks", "aiq.execution.service", "aiq.execution.paper_venue",
     "aiq.execution.paper_engine", "aiq.portfolio.tracker", "aiq.risk.persistence", "aiq.risk.autonomy",
     "aiq.security.owner_auth", "aiq.validation.evidence", "aiq.machine_learning.registry",
-    "aiq.research.adoption",
+    "aiq.research.adoption", "aiq.api.auth", "aiq.intelligence.models",
 )
 
 

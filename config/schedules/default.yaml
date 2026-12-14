@@ -22,3 +22,8 @@ schedules:
 # §18 reports: daily (yesterday), weekly (last ISO week), monthly (last calendar month). Hourly tick; a report is
 # written once per closed period (idempotent), so a restart or a missed tick only delays it.
   - {kind: periodic_reports, every_seconds: 3600, payload: {}}
+# §6.8 Market Intelligence: collect external items with provenance (hourly), deterministic market conditions
+# (hourly), AI interpretation (every 6 h; one cheap-tier call, inside the existing LLM caps; skipped when no items).
+  - {kind: intel_collect, every_seconds: 3600, payload: {}}
+  - {kind: intel_conditions, every_seconds: 3600, payload: {}}
+  - {kind: intel_analyze, every_seconds: 21600, payload: {}}

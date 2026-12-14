@@ -39,6 +39,21 @@ jobs:
       - name: Bandit (security static analysis, medium+)
         run: uvx bandit==1.8.6 -q -r src -ll
 
+  frontend:
+    name: frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults: {run: {working-directory: frontend}}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: "22"}
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit
+      - run: npm audit --omit=dev --audit-level=high
+      - run: NEXT_TELEMETRY_DISABLED=1 npm run build
+
   tests:
     name: tests
     runs-on: ubuntu-24.04
@@ -115,11 +130,15 @@ jobs:
           umask 077
           printf 'AIQ_POSTGRES_PASSWORD=%s\nAIQ_LLM_ENABLED=false\nAIQ_IMAGE_TAG=ci\n' "$(openssl rand -hex 24)" > .env
           mkdir -p data reports && sudo chown 10001 data reports
-          docker compose up -d --no-build --wait --wait-timeout 300 postgres dashboard orchestrator
+          docker compose up -d --no-build --wait --wait-timeout 300 postgres dashboard web orchestrator
           docker compose ps
           docker compose run --rm --no-deps orchestrator /app/.venv/bin/aiq db current
           docker compose exec -T orchestrator /app/.venv/bin/aiq health --orchestrator
           curl -fsS http://127.0.0.1:8765/healthz
+          curl -fsS http://127.0.0.1:8000/healthz
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/command-center)" = 401
+          curl -fsS http://127.0.0.1:8000/login/ | grep -q "AI Quant OS"
+          curl -fsSI http://127.0.0.1:8000/ | grep -qi "content-security-policy: default-src 'self'; script-src 'self' 'sha256-"
       - name: Live trading refused inside the container
         run: |
           docker compose run --rm --no-deps -e AIQ_LIVE_TRADING_ENABLED=true orchestrator /app/.venv/bin/aiq status && exit 1 || echo "refused as expected"
@@ -151,3 +170,47 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: market-data-check, path: market_data_check.json, retention-days: 30}
+
+  intelligence:
+    # Informational (NOT a required check): exercises the Market Intelligence collector against the real, free,
+    # credential-free sources in config/intelligence/sources.yaml from a GitHub-hosted runner (these hosts are blocked
+    # in the development container). Runs on a throw-away SQLite database; no LLM call, no credentials. A source
+    # outage must not block merges, but the per-source result is visible in the log and uploaded as evidence.
+    name: intelligence (public sources, informational)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    continue-on-error: true
+    env:
+      AIQ_DATABASE_URL: sqlite:///intel_ci.sqlite3
+      AIQ_LLM_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: "${{ env.PYTHON_VERSION }}"}
+      - run: pip install "uv==${UV_VERSION}"
+      - run: uv sync --frozen
+      - name: Collect from every configured source (twice, to exercise duplicate detection)
+        run: |
+          uv run aiq intel collect > intel_collect_1.json
+          uv run aiq intel collect > intel_collect_2.json
+          cat intel_collect_1.json intel_collect_2.json
+      - name: Stored items, provenance and source health
+        run: uv run aiq intel status > intel_status.json && head -c 20000 intel_status.json
+      - name: Summary (items per source, point-in-time status, duplicates, injection flags)
+        run: |
+          uv run python - <<'PY' | tee intel_summary.json
+          import json, sqlite3
+          c = sqlite3.connect("intel_ci.sqlite3")
+          q = lambda s: [list(r) for r in c.execute(s)]
+          print(json.dumps({
+              "by_source_pit_dup": q("select source, pit_status, duplicate_status, count(*) from intel_items group by 1,2,3"),
+              "flagged_injection": q("select source, count(*) from intel_items where injection_flags != '[]' group by 1"),
+              "published_span": q("select min(published_at), max(published_at), min(available_at) from intel_items"),
+              "per_source_latest": q("select source, max(published_at), sum(published_at is null) from intel_items group by 1"),
+              "flagged_titles": q("select source, substr(title, 1, 120), injection_flags from intel_items where injection_flags != '[]'"),
+          }, indent=1))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: intelligence-check, path: "intel_*.json", retention-days: 30}

@@ -8,3 +8,6 @@ docs
 tests
 .env.*
 secrets
+frontend/node_modules
+frontend/.next
+frontend/out

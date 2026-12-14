@@ -146,3 +146,10 @@ def items_available_at(sf: sessionmaker[Session], t: datetime, *, since: datetim
         q = q.where(IntelItemRow.pit_status == "point_in_time")
     with sf() as s:
         return list(s.scalars(q.order_by(IntelItemRow.available_at.desc()).limit(limit)))
+
+
+def export_items(sf: sessionmaker[Session]) -> list[dict]:
+    """Every stored item with all provenance columns (for evidence and transfer between environments)."""
+    cols = [c.name for c in IntelItemRow.__table__.columns]
+    with sf() as s:
+        return [{c: getattr(r, c) for c in cols} for r in s.scalars(select(IntelItemRow).order_by(IntelItemRow.id))]

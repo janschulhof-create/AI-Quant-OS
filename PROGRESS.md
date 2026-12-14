@@ -3,6 +3,8 @@
 _Last updated: 2026-12-13 (PR #13: dashboard security acceptance + Market Intelligence, awaiting owner review)_
 
 ## Completed (verified by tests or runs)
+- [x] PR #13 merged by the owner (`8a45dc1`); post-merge suite 431 passed, CI green (`docs/evidence/POST_MERGE_PR13_ACCEPTANCE.md`)
+- [x] Market Intelligence real acceptance: real sources (GitHub runners), 4 real Claude API interpretations, scheduler, dashboard; fetch hardening (SSRF, redirects, size) (`docs/evidence/MARKET_INTELLIGENCE_ACCEPTANCE.md`)
 - [x] Dashboard adversarial security review: 11 findings corrected (`docs/evidence/DASHBOARD_ACCEPTANCE.md`); `frontend` added as required check on main
 - [x] Market Intelligence (§6.8): provenance, point-in-time status, dedupe, injection flags, market conditions, LLM agent (interpretation only), API + dashboard page (`docs/MARKET_INTELLIGENCE.md`); real-source collection only via CI job `intelligence`
 - [x] PR #12 merged (owner, 2026-12-13); branch protection on main (lint/tests/security/docker required, up to date, no force push/deletion); post-merge suite 396 passed

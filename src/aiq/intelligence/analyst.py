@@ -49,6 +49,28 @@ class IntelAssessment(BaseModel):
     summary: str = Field(max_length=1200)
 
 
+def balanced_selection(pool: list, n: int) -> list:
+    """Round-robin over sources (newest publication first within each source), so that one prolific or highly rated
+    source cannot crowd out the others; sources are visited by reliability. Deterministic for a given pool."""
+    from collections import defaultdict
+    floor = datetime.min.replace(tzinfo=UTC)
+    by_src: dict[str, list] = defaultdict(list)
+    for it in pool:
+        by_src[it.source].append(it)
+    queues = [sorted(v, key=lambda i: (_aware(i.published_at) or _aware(i.event_at) or floor, i.id), reverse=True)
+              for _, v in sorted(by_src.items(), key=lambda kv: (-kv[1][0].reliability, kv[0]))]
+    out: list = []
+    while len(out) < n and any(queues):
+        for q in queues:
+            if q and len(out) < n:
+                out.append(q.pop(0))
+    return out
+
+
+def _aware(d):
+    return d if d is None or d.tzinfo else d.replace(tzinfo=UTC)
+
+
 class MarketIntelligenceAgent:
     def __init__(self, sf: sessionmaker[Session], llm, *, clock=lambda: datetime.now(UTC), window_hours: int = 24,
                  max_items: int = 40):
@@ -61,11 +83,12 @@ class MarketIntelligenceAgent:
         now = self.clock()
         start = now - self.window
         with self.sf() as s:
-            items = list(s.scalars(select(IntelItemRow).where(IntelItemRow.available_at > start,
-                                                              IntelItemRow.available_at <= now,
-                                                              IntelItemRow.duplicate_status == "unique")
-                                   .order_by(IntelItemRow.reliability.desc(), IntelItemRow.available_at.desc())
-                                   .limit(self.max_items)))
+            pool = list(s.scalars(select(IntelItemRow).where(IntelItemRow.available_at > start,
+                                                             IntelItemRow.available_at <= now,
+                                                             IntelItemRow.duplicate_status == "unique")
+                                  .order_by(IntelItemRow.available_at.desc(), IntelItemRow.id.desc())
+                                  .limit(self.max_items * 20)))
+            items = balanced_selection(pool, self.max_items)
             conds = s.scalars(select(IntelConditionRow).order_by(IntelConditionRow.id.desc()).limit(12)).all()
         ids = [i.id for i in items]
         if not items:
@@ -79,7 +102,8 @@ class MarketIntelligenceAgent:
         measured = "\n".join(f"{c.symbol} {c.timeframe} as of {c.as_of:%Y-%m-%d %H:%M} UTC: regime {c.regime}; "
                              f"warnings {[w['kind'] for w in c.warnings]}" for c in conds) or "none"
         task = (f"Window: {start.isoformat()} to {now.isoformat()}. Deterministic measurements (trusted, computed "
-                f"by the platform):\n{measured}\nAllowed item ids: {ids}. Produce the assessment.")
+                f"by the platform):\n{measured}\nYou were given exactly {len(ids)} items (selected round-robin across "
+                f"sources). Allowed item ids: {ids}. Produce the assessment.")
         try:
             out = self.llm.run_agent("market_intelligence", instructions=INSTRUCTIONS, task=task,
                                      schema=IntelAssessment, untrusted=blocks)

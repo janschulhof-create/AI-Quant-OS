@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0 — 2026-12-14 (dashboard, Market Intelligence)
+- PR #13 (merged `8a45dc1`): FastAPI + Next.js dashboard, users/roles/sessions/audit, HttpOnly cookie + CSRF,
+  adversarial security review (11 findings fixed), Market Intelligence (§6.8) with provenance and point-in-time status.
+- PR #14: Market Intelligence fetch hardening (SSRF guard, redirects refused, streamed size cap), balanced agent input,
+  `aiq intel export` + relay import, real end-to-end acceptance, dashboard badge/order fixes.
+
 ## 0.7.0 — 2026-12-13 (integration of PRs #7–#11, security hardening)
 Integration branch `claude/project-thread-em1245`; evidence `docs/evidence/INTEGRATED_SYSTEM_ACCEPTANCE.md`.
 - Owner authorisation boundary: Ed25519-signed, scoped, expiring, single-use owner tokens (`security/owner_auth.py`,

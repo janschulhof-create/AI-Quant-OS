@@ -62,8 +62,8 @@ def main(argv: list[str] | None = None) -> int:
     api = sub.add_parser("api", help="dashboard web app: FastAPI backend + static frontend (login required)")
     api.add_argument("--host", default="127.0.0.1")
     api.add_argument("--port", type=int, default=8000)
-    it = sub.add_parser("intel", help="market intelligence: collect | conditions | analyze | status")
-    it.add_argument("action", choices=["collect", "conditions", "analyze", "status"])
+    it = sub.add_parser("intel", help="market intelligence: collect | conditions | analyze | status | export")
+    it.add_argument("action", choices=["collect", "conditions", "analyze", "status", "export"])
     it.add_argument("--source", action="append", default=None, help="collect only these source ids")
     us = sub.add_parser("user", help="dashboard users (RBAC): add | list | disable | enable")
     us.add_argument("action", choices=["add", "list", "disable", "enable"])
@@ -384,6 +384,11 @@ def _intel_cli(s: Settings, a) -> int:
         from .agents.runtime import build_llm_gateway
         from .intelligence.analyst import MarketIntelligenceAgent
         out = MarketIntelligenceAgent(sf, build_llm_gateway(s.config_dir, sf)).run()
+    elif a.action == "export":                              # JSON lines with full provenance, oldest first
+        from .intelligence.collector import export_items
+        for row in export_items(sf):
+            print(json.dumps(row, default=str))
+        return 0
     else:
         from .api.intel import intelligence_view
         out = intelligence_view(sf, s.config_dir, limit=20)

@@ -1,6 +1,15 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-14. Mandatory preregistered prospective validation (branch `claude/prospective-validation`, after
+  two adversarial reviews): `uv run pytest` on PostgreSQL 16 + real data **527 passed, 2 skipped** (opt-in paid
+  API), no failures; ruff and bandit clean. New: `tests/unit/test_prospective_validation.py` (33, SYNTHETIC data,
+  engineering simulations with a stepped clock), `tests/prospective_support.py` (labelled PASS fixture for
+  downstream gate tests); autonomy, registry, ML activation and paper enrolment tests updated for the new gates
+  (`docs/evidence/PROSPECTIVE_VALIDATION.md`).
+- PR #17 squash-merged with owner approval: `810207a` (tested head `1377fdb`, all CI checks green).
+
+## Run before that
 - Date: 2026-12-14. Contamination lineage audit + research lanes (branch `claude/contamination-lineage`, on main
   `7813078`): `uv run pytest` on PostgreSQL 16: **491 passed, 5 skipped** in the worktree without the real-data
   archive, plus the 3 real-data tests run separately with the archive (**3 passed**), i.e. 494 passed, 2 skipped

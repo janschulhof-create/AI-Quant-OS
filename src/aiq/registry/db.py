@@ -182,6 +182,24 @@ def install_append_only(engine, tables: list[str]) -> None:
             con.exec_driver_sql(_trigger_sql(t))
 
 
+def _require_prospective_pass(s: Session, strategy_id: str, version_id: int | None) -> None:
+    """Mandatory prospective validation (config/prospective.yaml): no production-path state without a genuine PASS
+    of the strategy's CURRENT prospective registration, frozen for the exact registry version being promoted.
+    Missing version, tables or records fail closed."""
+    from ..validation.prospective import production_check
+    if version_id is None:
+        raise TransitionError("production eligibility requires the registry version (prospective PASS is bound to it)")
+    ver = s.get(StrategyVersionRow, version_id)
+    if ver is None or ver.strategy_id != strategy_id:
+        raise TransitionError("unknown registry version for the prospective validation check")
+    try:
+        ok, why = production_check(s, strategy_id, config_hash=ver.config_hash)
+    except Exception as exc:  # noqa: BLE001 - schema missing or unreadable: fail closed
+        raise TransitionError(f"prospective validation status unavailable: {type(exc).__name__}") from exc
+    if not ok:
+        raise TransitionError(f"production eligibility requires a prospective validation PASS: {why}")
+
+
 def make_session_factory(url: str, **engine_kw) -> sessionmaker[Session]:
     """PostgreSQL: the schema is versioned (Alembic, aiq/dbmigrate.py): the database is brought to the current
     revision with ADDITIVE migrations (legacy databases are verified, then stamped; nothing is recreated) or, with
@@ -272,6 +290,8 @@ class Registry:
                 self.verifier.verify(owner_token, "lifecycle.owner_transition",
                                      {"strategy_id": strategy_id, "version_id": version_id, "target": target.value},
                                      session=s)
+            if target in (State.LIVE_CANDIDATE, State.LIVE_APPROVED, State.ACTIVE):
+                _require_prospective_pass(s, strategy_id, version_id)
             if target in (State.LIVE_APPROVED, State.ACTIVE):
                 auth = s.scalar(select(LiveAuthorizationRow).where(
                     LiveAuthorizationRow.strategy_id == strategy_id,

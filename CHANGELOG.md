@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.0 — 2026-12-14 (prospective validation)
+- PR #17 squash `810207a`: contamination lineage audit, research lanes.
+- Mandatory preregistered prospective validation (`validation/prospective.py`, migration 0008): every production
+  path (lifecycle LIVE_CANDIDATE/LIVE_APPROVED/ACTIVE, ML production activation) needs a genuine PASS of the exact
+  version under the current configuration.
+- Fix: paper enrolment now reads the research key `oos_max_dd`, so drawdown checks run.
+
 ## 0.9.0 — 2026-12-14 (statistical integrity)
 - PR #15 (squash `f599ccc`): Market Intelligence connection pinning, relay replay protection, claim-support check.
 - Data contamination and research provenance policy v1 (`docs/DATA_CONTAMINATION_POLICY.md`): information classes,

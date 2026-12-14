@@ -36,6 +36,10 @@ def test_unauthorized_live_activation_is_blocked(registry, owner):
         registry.transition("s1", st, Actor.RESEARCH, "x", version_id=vid)
     registry.transition("s1", State.VALIDATED, Actor.CRITIC, "x", version_id=vid)
     registry.transition("s1", State.PAPER_TRADING, Actor.CRITIC, "x", version_id=vid)
+    with pytest.raises(TransitionError, match="prospective"):     # mandatory prospective validation first
+        registry.transition("s1", State.LIVE_CANDIDATE, Actor.AUDITOR, "x", version_id=vid)
+    from tests.prospective_support import record_prospective_pass
+    record_prospective_pass(registry.sf, "s1", config_hash="cfg")   # SYNTHETIC fixture
     registry.transition("s1", State.LIVE_CANDIDATE, Actor.AUDITOR, "x", version_id=vid)
     with pytest.raises(TransitionError):
         registry.transition("s1", State.LIVE_APPROVED, Actor.CRITIC, "x", version_id=vid)

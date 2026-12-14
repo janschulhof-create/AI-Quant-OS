@@ -140,10 +140,24 @@ def next_bar_open(now: datetime, timeframe: str) -> datetime:
     return (floor if floor == t else floor + freq).to_pydatetime()
 
 
+def validation_drawdown(metrics: dict) -> float | None:
+    """Validation-period (out-of-sample) max drawdown frozen with a candidate: research stores it as `oos_max_dd`.
+    Only a finite negative value is usable; anything else is None (the prospective drawdown check then fails closed)."""
+    import math
+    v = metrics.get("oos_max_dd", metrics.get("oos_max_drawdown"))
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) and v < 0 else None
+
+
 class PaperTradingEngine:
     def __init__(self, sf: sessionmaker[Session], registry: Registry, service: ExecutionService, feed: BarFeed,
-                 cfg: dict, *, research_cfg: dict | None = None):
+                 cfg: dict, *, research_cfg: dict | None = None, config_dir=None):
+        from ..config import REPO_ROOT
         self.sf, self.reg, self.svc, self.feed, self.cfg = sf, registry, service, feed, cfg
+        self.config_dir = config_dir or REPO_ROOT / "config"
         self.venue, self.risk, self.tracker = service.venue, service.risk, service.tracker
         self.account = cfg["account"]
         self.rcfg = research_cfg or {}
@@ -166,8 +180,14 @@ class PaperTradingEngine:
                                      timeframe=sp.timeframe, validation_max_drawdown=validation_max_drawdown,
                                      enrolled_at=now, forward_start=next_bar_open(now, sp.timeframe))
             s.add(row)
+        # mandatory prospective validation: freeze the manifest now; observations start after the freeze
+        from ..validation.prospective import ProspectiveValidator, advancing_clock, composed_manifest
+        pv = ProspectiveValidator(self.sf, clock=advancing_clock(now))
+        reg = pv.register(composed_manifest(strategy_id, sp.model_dump(mode="json"), strat.params, self.config_dir,
+                                            config_hash=row.config_hash))
         self.svc.log_event(now, "paper_enrolled", strategy_id=strategy_id, config_hash=row.config_hash,
-                           forward_start=row.forward_start.isoformat())
+                           forward_start=row.forward_start.isoformat(), prospective_registration=reg.id,
+                           prospective_start=reg.start.isoformat(), manifest_digest=reg.manifest_digest)
         return row
 
     def enrollments(self, statuses: set[str] | None = None) -> list[PaperEnrollmentRow]:
@@ -200,7 +220,7 @@ class PaperTradingEngine:
                 self.svc.log_event(now, "enrol_skipped", "warning", strategy_id=p.id,
                                    reason="no frozen spec/params found for PAPER_TRADING strategy")
                 continue
-            self.enrol(p.id, c.spec, c.metrics["params"], now, c.metrics.get("oos_max_drawdown"))
+            self.enrol(p.id, c.spec, c.metrics["params"], now, validation_drawdown(c.metrics))
             out["enrolled"].append(p.id)
         for sid, row in enrolled.items():
             st = states.get(sid)

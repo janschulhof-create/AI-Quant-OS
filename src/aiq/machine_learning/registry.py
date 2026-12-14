@@ -409,6 +409,11 @@ class ModelRegistry:
             lock(s, f"ml:{model_key}")
             ev = self._activation_evidence(s, model_key, version, scope)
             if scope == "production":
+                from ..validation.prospective import production_check
+                ok, why = production_check(s, f"ml:{model_key}", artifact_sha256=ev["artifact_sha256"])
+                if not ok:
+                    raise PromotionRefused(f"production activation requires a prospective validation PASS of this "
+                                           f"exact model artifact: {why}")
                 if self.verifier is None or owner_token is None:
                     raise PromotionRefused("production activation requires a signed owner authorisation")
                 self.verifier.verify(owner_token, "ml.activate_production",

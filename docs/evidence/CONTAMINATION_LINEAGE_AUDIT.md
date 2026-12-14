@@ -99,3 +99,7 @@ label now marks every strategy built from it as not independent historical evide
   conservatively. The audit cannot prove that unaffected-looking artefacts are clean (model knowledge).
 - Deterministic generator candidates are linked only through extension ids in their specs; a candidate that was
   influenced by contaminated memory in a way not recorded in its spec cannot be detected.
+
+## Merge record
+- PR #17 tested head `1377fdb` (all required checks green: lint, tests, security, docker, frontend), squash-merged
+  with the owner's approval on 2026-12-14 as `810207a`.

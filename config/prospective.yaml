@@ -1,0 +1,37 @@
+# Prospective validation protocol v1 (owner instruction 2026-12-14, item 3). Mandatory for production eligibility of
+# EVERY strategy (AI, deterministic, ML). Deterministic; agents have no write access. Changing any value creates a
+# new version; registrations keep the protocol they were frozen with (stored in full in the registration).
+#
+# Pre-registration: before the first observation the strategy's code, features, model artifacts, parameters, sizing,
+# risk policy, this protocol and the acceptance criteria are frozen into a manifest with a digest. Observations are
+# only bars that OPEN strictly after the freeze. Any change of the manifest digest is a material modification: the
+# registration is invalidated and a new version starts from zero (no observation is carried over).
+version: 1
+# Pre-registered looks, in days after the prospective start. Each look evaluates exactly the window
+# [start, start + days), never "whatever data exists now", so the evaluation time can't be chosen (no optional
+# stopping). The first look equals paper.yaml forward_validation.min_forward_days (never shorter).
+checkpoints_days: [90, 180, 365]
+# Minimum sample per look (in addition to paper.yaml forward_validation.min_trades). Not met at the final look ->
+# INSUFFICIENT_EVIDENCE (never a PASS, never an extension of the window).
+min_bars: {1h: 1500, 4h: 400, 1d: 80}
+# Dependence-aware minimum: autocorrelation-adjusted effective number of return observations (Bartlett weights).
+min_effective_observations: 60
+# Genuine prospective evidence: a bar first seen by the platform later than this after its close is a late
+# (retrospective) ingestion. More than max_late_share of a window late -> the look can't pass. The auditor runs
+# daily and the public daily archive lags about one day.
+max_ingestion_delay_hours: {1h: 72, 4h: 72, 1d: 72}
+max_late_share: 0.05
+# Family-wise one-sided error rate for "true Sharpe > 0" over EVERY registration ever opened (deterministic, AI, ML,
+# every version and restart). The i-th registration gets alpha_i = family_alpha * i^-s / zeta(s) (weights sum to 1),
+# fixed when it is registered and spent equally over its looks (Bonferroni). Valid under any correlation between
+# candidates and for adaptive, repeated experimentation; later registrations face stricter tests (s = 1.5: the 1st
+# registration gets 38 % of the budget, the 10th 1.2 %, the 100th 0.04 %).
+family_alpha: 0.05
+alpha_spending: {kind: zeta, exponent: 1.5}
+# A look whose data are still incomplete this many days after its scheduled window end is decided without a PASS
+# (CONTINUE at an interim look, INSUFFICIENT_EVIDENCE at the last); the window is never extended.
+incomplete_grace_days: 14
+# A drawdown beyond the acceptance multiple at any look is a binding FAIL (early termination for safety; never a
+# PASS). An interim look that does not reach significance only continues (no early success on favourable returns
+# without the pre-specified, spent significance). An unknown validation drawdown blocks a PASS (fail closed).
+binding_risk_failures: true

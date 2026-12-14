@@ -27,3 +27,6 @@ schedules:
   - {kind: intel_collect, every_seconds: 3600, payload: {}}
   - {kind: intel_conditions, every_seconds: 3600, payload: {}}
   - {kind: intel_analyze, every_seconds: 21600, payload: {}}
+# §27.2 notifications: derive alerts from trusted records and deliver them (notification-only Telegram). Without a
+# bot token nothing is sent; items stay queued and expire after max_age_hours.
+  - {kind: notify_dispatch, every_seconds: 300, payload: {}}

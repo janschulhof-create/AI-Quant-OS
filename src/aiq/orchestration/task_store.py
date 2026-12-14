@@ -137,7 +137,8 @@ class TaskStore:
              backoff_base_seconds: int = 30) -> str:
         with self.sf.begin() as s:
             row = self._owned(s, task_id, token)
-            row.error = error[:4000]
+            from ..agents.credentials import known_secret_values, redact
+            row.error = redact(error, known_secret_values())[:4000]     # never persist secrets in task errors
             row.lease_owner = row.lease_token = None
             now = self.clock()
             row.updated_at = now

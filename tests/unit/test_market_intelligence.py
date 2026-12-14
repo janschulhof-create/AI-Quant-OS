@@ -94,8 +94,9 @@ def test_point_in_time_accessor_never_returns_future_items(sf):
     t = [NOW]
     c = _collector(sf, {"coindesk": src.parse_rss(RSS)[:1]}, clock=lambda: t[0])
     c.collect(only=["coindesk"])
-    assert items_available_at(sf, NOW - timedelta(seconds=1)) == []              # not yet held at that time
-    assert len(items_available_at(sf, NOW)) == 1
+    early = NOW - timedelta(seconds=1)
+    assert items_available_at(sf, early, purpose="prospective_research") == []     # not yet held at that time
+    assert len(items_available_at(sf, NOW, purpose="operational_monitoring")) == 1
 
 
 def test_market_wide_categories_and_records_are_append_only(sf):

@@ -89,6 +89,12 @@ def _item(provider: str, url: str, title: str, summary: str, published: datetime
             "published_at": published, **extra}
 
 
+def _latest(published, updated):
+    """arXiv serves the latest version's abstract, so its content is bounded by the update date, not v1's."""
+    dates = [d for d in (published, updated) if d is not None]
+    return max(dates) if dates else None
+
+
 # ------------------------------------------------------------------------------------------------ parsers
 def parse_arxiv_atom(xml_text: str) -> list[dict]:
     root = ElementTree.fromstring(xml_text)
@@ -98,7 +104,8 @@ def parse_arxiv_atom(xml_text: str) -> list[dict]:
         if not url.startswith(("http://arxiv.org/", "https://arxiv.org/")):
             continue
         out.append(_item("arxiv", url, e.findtext(f"{ATOM}title") or "", e.findtext(f"{ATOM}summary") or "",
-                         _date((e.findtext(f"{ATOM}published") or "").strip())))
+                         _latest(_date((e.findtext(f"{ATOM}published") or "").strip()),
+                                 _date((e.findtext(f"{ATOM}updated") or "").strip()))))
     return out
 
 

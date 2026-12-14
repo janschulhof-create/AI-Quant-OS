@@ -137,9 +137,18 @@ def build_handlers(settings: Settings, registry: Registry, llm: LLMGateway, tool
                               "llm": llm.usage_summary()})
 
     def alpha_discovery(task: TaskRow) -> HandlerResult:
-        material = [UntrustedContent(**m) for m in task.payload.get("material", [])]
+        from urllib.parse import urlparse
+
+        from ..research.information_policy import InformationPolicy
+        raw = task.payload.get("material", [])
+        # Re-screen at execution time (data contamination policy): tasks queued before the policy, or retried,
+        # must not carry post-holdout, undated or repository material to the LLM.
+        admitted, excluded = InformationPolicy.load(settings.config_dir).screen_literature(
+            [{**m, "provider": urlparse(str(m.get("source", ""))).hostname or ""} for m in raw])
+        material = [UntrustedContent(**{k: v for k, v in m.items() if k != "provider"}) for m in admitted]
         if not material:
-            raise PermanentError("alpha_discovery needs research material")
+            raise PermanentError(f"alpha_discovery needs research material ({len(excluded)} item(s) excluded "
+                                 "by the information policy)")
         agent = AlphaDiscoveryAgent(llm, tools, set(rcfg["universe"]["symbols"]), set(rcfg["universe"]["timeframes"]))
         try:
             return HandlerResult(agent.run(material))

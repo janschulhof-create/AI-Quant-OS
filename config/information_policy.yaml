@@ -1,0 +1,26 @@
+# Information isolation policy v1 (owner instruction 2026-12-14, item 4). Deterministic; agents have no write access.
+# The sealed boundary is the holdout start in config/research.yaml (not duplicated here).
+#
+# Classes: development and validation (historical research), holdout (sealed), operational monitoring (anything
+# current, never research input), prospective research (only information that arrived after the strategy version,
+# features, parameters and evaluation protocol were frozen).
+version: 1
+# Policy v1 took effect here. LLM-written research memory (critic lessons, follow-up ideas) created earlier may
+# derive from unscreened post-holdout literature: it is kept but never put into prompts.
+effective_from: "2026-12-14T08:00:00Z"
+historical_research:
+  # Literature may reach historical research (memory, prompts, hypotheses) only if it was published before the
+  # holdout start; an unknown publication date is treated as after it.
+  require_publication_before_holdout: true
+  # Providers whose dates do not bound their content (repositories change after creation).
+  providers_without_reliable_dates: [github, githubusercontent]
+# Candidates proposed or written by an LLM. The models' training data extend past the holdout start, so a holdout
+# result for such a candidate is NOT an unbiased test; it is recorded as such, and only prospective (forward) evidence
+# counts as out-of-sample evidence for it.
+llm_assisted_origins: [llm, ai]
+market_intelligence:
+  # Market Intelligence items, conditions and AI assessments are current (holdout-period) information.
+  allowed_purposes: [operational_monitoring, prospective_research]
+prospective:
+  # A prospective evaluation window starts at the first bar that OPENS strictly after the freeze time.
+  start_rule: first_bar_open_after_freeze

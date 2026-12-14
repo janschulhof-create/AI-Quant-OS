@@ -49,19 +49,29 @@ class ResearchMemoryRow(Base):
 
 
 class ResearchMemory:
-    def __init__(self, sf: sessionmaker[Session], clock=lambda: datetime.now(UTC)):
+    def __init__(self, sf: sessionmaker[Session], clock=lambda: datetime.now(UTC), lane: str = "historical"):
         Base.metadata.create_all(sf.kw["bind"])
         self.sf, self.clock = sf, clock
+        self.lane = lane            # research lane namespace (data contamination policy): historical | prospective
+
+    def _key(self, key: str) -> str:
+        """Prospective-lane entries live under their own keys, so they never update a historical-lane entry."""
+        return key[:300] if self.lane == "historical" else f"{self.lane}:{key}"[:300]
+
+    def in_lane(self, row: dict) -> bool:
+        return ((row.get("evidence") or {}).get("lane") or "historical") == self.lane
 
     def remember(self, kind: str, key: str, title: str, body: str = "", *, status: str | None = None,
                  priority: float | None = None, evidence: dict | None = None, provenance: list | None = None) -> None:
         if kind not in KINDS:
             raise ValueError(kind)
+        key = self._key(key)
+        evidence = {**(evidence or {}), "lane": self.lane}
         with self.sf.begin() as s:
             row = s.scalar(select(ResearchMemoryRow).where(ResearchMemoryRow.kind == kind,
-                                                            ResearchMemoryRow.key == key[:300]))
+                                                            ResearchMemoryRow.key == key))
             if row is None:
-                row = ResearchMemoryRow(kind=kind, key=key[:300], title=title[:2000], body=body[:8000],
+                row = ResearchMemoryRow(kind=kind, key=key, title=title[:2000], body=body[:8000],
                                         status=status or "OPEN", priority=priority or 0.0,
                                         evidence=_clean(evidence or {}), provenance=_clean(provenance or []),
                                         times_seen=1, created_at=self.clock(), updated_at=self.clock())
@@ -181,20 +191,19 @@ class ResearchMemory:
         `llm_text_not_before` (data contamination policy): observations and opportunities can be free LLM text
         (critic lessons, follow-up ideas); those created before the policy took effect may derive from unscreened
         post-holdout literature, so they are left out of prompts (kept in the table, never deleted)."""
-        parts = ["Research memory (system-generated summary):"]
+        parts = [f"Research memory ({self.lane} lane, system-generated summary):"]
         cutoff = llm_text_not_before
         if cutoff is not None and cutoff.tzinfo is None:
             cutoff = cutoff.replace(tzinfo=UTC)
         for kind, lim in (("failure", 6), ("weakness", 12), ("regime", 8), ("observation", 5), ("hypothesis", 0),
                           ("opportunity", 8)):
+            lane_rows = [r for r in self.items(kind) if self.in_lane(r)]     # one lane's namespace only
             if cutoff is not None and kind in LLM_TEXT_KINDS and lim:
-                rows = [r for r in self.items(kind) if _utc(r["created_at"]) >= cutoff][:lim]
+                rows = [r for r in lane_rows if _utc(r["created_at"]) >= cutoff][:lim]
             else:
-                rows = self.items(kind, limit=lim) if lim else []
+                rows = lane_rows[:lim] if lim else []
             if kind == "hypothesis":
-                with self.sf() as s:
-                    n = len(list(s.scalars(select(ResearchMemoryRow.id).where(ResearchMemoryRow.kind == "hypothesis"))))
-                parts.append(f"- hypotheses tested so far: {n}")
+                parts.append(f"- hypotheses tested so far: {len(lane_rows)}")
                 continue
             for r in rows:
                 parts.append(f"- [{kind}/{r['status']}] {r['title']}")

@@ -1,6 +1,14 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-14. Contamination lineage audit + research lanes (branch `claude/contamination-lineage`, on main
+  `7813078`): `uv run pytest` on PostgreSQL 16: **491 passed, 5 skipped** in the worktree without the real-data
+  archive, plus the 3 real-data tests run separately with the archive (**3 passed**), i.e. 494 passed, 2 skipped
+  (opt-in paid API); ruff clean. New: `tests/unit/test_contamination_lineage.py` (5), lane test in
+  `test_information_policy.py`, `test_prospective_lane_uses_contemporary_research_but_never_claims_holdout_independence`.
+- Post-merge main `7813078` (PR #16): **487 passed, 2 skipped**, exit 0 (`docs/evidence/POST_MERGE_PR16_ACCEPTANCE.md`).
+
+## Run before that
 - Date: 2026-12-14. Contamination policy v1 (branch `claude/information-isolation`, on main `f599ccc`):
   `uv run pytest` on PostgreSQL 16 + real data **485 passed, 2 skipped**, exit 0; ruff clean. New:
   `tests/unit/test_information_policy.py` (22: holdout boundary, literature screening, invalid dates fail closed,

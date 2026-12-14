@@ -62,6 +62,10 @@ def main(argv: list[str] | None = None) -> int:
     api = sub.add_parser("api", help="dashboard web app: FastAPI backend + static frontend (login required)")
     api.add_argument("--host", default="127.0.0.1")
     api.add_argument("--port", type=int, default=8000)
+    pv = sub.add_parser("provenance", help="contamination lineage audit (read-only unless --record)")
+    pv.add_argument("action", choices=["audit"])
+    pv.add_argument("--record", action="store_true", help="append the lineage to the exposure ledger")
+    pv.add_argument("--details", action="store_true", help="print every affected artefact")
     it = sub.add_parser("intel", help="market intelligence: collect | conditions | analyze | status | export")
     it.add_argument("action", choices=["collect", "conditions", "analyze", "status", "export"])
     it.add_argument("--source", action="append", default=None, help="collect only these source ids")
@@ -324,6 +328,8 @@ def main(argv: list[str] | None = None) -> int:
         return _user_cli(s, a)
     elif a.cmd == "intel":
         return _intel_cli(s, a)
+    elif a.cmd == "provenance":
+        return _provenance_cli(s, a)
     elif a.cmd in ("dashboard", "cost-report"):
         from .agents.runtime import build_runtime
         from .monitoring.dashboard import render_html, serve, snapshot
@@ -367,6 +373,20 @@ def main(argv: list[str] | None = None) -> int:
         hits = scan_for_secrets([REPO_ROOT / f for f in files if (REPO_ROOT / f).is_file()])
         print(json.dumps({"files_scanned": len(files), "hits": hits}, indent=2))
         return 3 if hits else 0
+    return 0
+
+
+def _provenance_cli(s: Settings, a) -> int:
+    from .registry.db import make_session_factory
+    from .research.information_policy import InformationPolicy
+    from .research.lineage import LineageAudit
+    audit = LineageAudit(make_session_factory(s.database_url), InformationPolicy.load(s.config_dir))
+    rep = audit.run()
+    if a.record:
+        rep["recorded"] = audit.record(rep)
+    if not a.details:
+        rep = {k: v for k, v in rep.items() if k != "artefacts"}
+    print(json.dumps(rep, indent=2, default=str))
     return 0
 
 

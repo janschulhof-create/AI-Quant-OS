@@ -371,3 +371,58 @@ def test_adopted_component_can_be_retired_and_log_tamper_is_detected(env):  # no
     with rt["store"].sf.kw["bind"].begin() as c:                       # raw SQL bypasses the ORM guard (SQLite)
         c.exec_driver_sql("UPDATE research_adoptions SET scope = 'production' WHERE id = 1")
     assert ai.adoption.verify_log() is False
+
+
+def test_prospective_lane_uses_contemporary_research_but_never_claims_holdout_independence(env):  # noqa: F811
+    """Research lanes (contamination policy): a prospective-lane run may use a paper published in 2026, keeps its
+    memory in its own namespace, and its candidates are prospective-only. FIXTURE literature, SIMULATED LLM."""
+    import yaml
+    cfg = env / "config" / "research_loop.yaml"
+    loop = yaml.safe_load(cfg.read_text())
+    loop.setdefault("ai_engine", {})["lane_schedule"] = ["prospective"]
+    cfg.write_text(yaml.safe_dump(loop))
+    clock = Clock()
+    import copy
+    script = copy.deepcopy(SCRIPT)   # the hypothesis also carries a grammar spec -> a queued LLM candidate
+    script["DiscoveryOutput"][0]["hypotheses"][0]["grammar"] = {"entry": "tsmom", "exit": "signal_off"}
+    prov = SimulatedProvider(script)
+    from aiq.registry.db import make_session_factory
+    sf = make_session_factory(Settings().database_url)
+
+    def openalex(q, n, client):   # TEST FIXTURE: contemporary paper (would be excluded in the historical lane)
+        return [{"url": FIXTURE_URL, "title": "Fixture: 2026 crypto reversal study", "summary": "fixture abstract",
+                 "published_at": datetime(2026, 6, 1, tzinfo=UTC)}]
+    search = MultiSourceSearch(sf, ["openalex"], fetchers={"openalex": openalex}, sleep=lambda s: None)
+    rt = build_runtime(Settings(), provider=prov, search=search, worker_id="w1", lease_seconds=60,
+                       fetcher=lambda q, k: [])
+    for k in ("store", "loop", "ai"):
+        rt[k].clock = clock
+    rt["llm"].clock = clock
+    rt["store"].enqueue("ai_research_cycle", {}, "ai-prospective-1")
+    _drain(rt, clock)
+    [run] = _rows(rt, AIRunRow)
+    assert run.availability["lane"] == "prospective"
+    assert "DiscoveryOutput" in {n for n, _ in prov.calls}           # contemporary research stayed functional
+    from aiq.research.loop import ResearchMaterialRow
+    [mat] = _rows(rt, ResearchMaterialRow)
+    assert mat.status == "PROSPECTIVE_LANE"
+    mem = _rows(rt, ResearchMemoryRow)
+    assert mem and all((m.evidence or {}).get("lane") == "prospective" for m in mem if m.kind in
+                       ("source", "direction", "observation", "opportunity"))
+    from aiq.research.memory import ResearchMemory
+    hist = ResearchMemory(sf)                                         # historical namespace sees none of it
+    assert "dip buying needs a crash filter" not in hist.context()
+    cands = {c.strategy_id: c.origin for c in _rows(rt, CandidateRow)}
+    assert {"ai", "llm"} <= set(cands.values())                       # AI code candidate + queued grammar candidate
+    assert all(rt["ai"].exposures.holdout_evidence_status(c) == "not_independent:prospective_lane" for c in cands)
+    rt["ai"].memory.lane = "historical"                               # historical curation ignores all of them
+    rt["ai"].refresh_memory()
+    assert "hypotheses tested so far: 0" in rt["ai"]._memory_context()
+    ex = {e["channel"]: e for e in rt["ai"].exposures.exposures(f"ai_run:{run.n}")}
+    assert ex["research_publications"]["class"] == "holdout_sealed"
+    assert ex["research_publications"]["detail"]["validation_eligibility"] == "prospective_only"
+    # the lineage audit does not treat intended prospective-lane material as contamination
+    from aiq.research.information_policy import InformationPolicy
+    from aiq.research.lineage import LineageAudit
+    rep = LineageAudit(sf, InformationPolicy.load(env / "config")).run()
+    assert not [a for a in rep["artefacts"].values() if a["kind"] == "material"]

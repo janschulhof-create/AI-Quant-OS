@@ -199,3 +199,15 @@ The platform only sends messages (`sendMessage`); it never reads Telegram, so no
 
 Without a token, notifications stay queued and expire after 48 h; nothing is sent.
 
+## 13. Local workstation (Windows + Docker Desktop)
+For evaluation on the owner's own computer (verified 2026-12-14 on Windows 11 with Docker Desktop, commit `2cb4132`):
+- Clone with `git -c core.autocrlf=false clone ...` so shell scripts and YAML keep LF line endings.
+- Create `.env` as in §4 (random database password and dashboard token; never print or commit it), then run §5-§6
+  with `docker compose` from PowerShell. Bind mounts (`data`, `reports`, `backups`, `secrets`) work without overrides.
+- Create the dashboard login: `docker compose exec web /app/.venv/bin/aiq user add <name> --role admin`
+  (the password is typed interactively; PowerShell rejects `<` `>`, so type the name without them), then open
+  http://127.0.0.1:8000. Change it later with `aiq user passwd <name>` (signs out every session of that user).
+- The stack runs only while the computer is on and Docker Desktop is running; containers restart automatically
+  (`restart: unless-stopped`). Daily data refresh and scheduled research resume on the next schedule.
+- Without an Anthropic key the AI agents stay paused (0 USD); deterministic research, paper trading and monitoring run.
+

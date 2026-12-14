@@ -3,6 +3,7 @@
 _Last updated: 2026-12-14 (Telegram notifications; next: autonomous paper promotion)_
 
 ## Completed (verified by tests or runs)
+- [x] First real deployment: owner's Windows laptop, Docker Desktop, commit `2cb4132`; postgres/orchestrator/web/dashboard healthy, migrations at 0009, BTC/ETH 1h/4h/1d datasets built; LLM disabled (no key on that host). Found and fixed a download race (atomic, locked CHECKSUM writes; `tests/unit/test_binance_download.py`)
 - [x] PR #18 squash-merged with owner approval (`ddaf641`). Notification-only Telegram (outbound only, test adapter, mocked API; security review fixed); real delivery waits for the owner's bot token on the server (`docs/evidence/TELEGRAM_ACCEPTANCE.md`)
 - [x] PR #17 squash-merged with owner approval (`810207a`). Mandatory preregistered prospective validation for every strategy: frozen manifest, fixed looks, sample minima, convergent alpha spending, terminal verdicts, ingestion/revision checks, version-bound production gates; two adversarial reviews, all findings fixed (`docs/PROSPECTIVE_VALIDATION_PROTOCOL.md`, `docs/evidence/PROSPECTIVE_VALIDATION.md`). Fixed a pre-existing bug: paper enrolment never received the validation drawdown (`oos_max_dd`)
 - [x] PR #16 merged (`7813078`); contamination lineage audit of both real-run datasets, recorded in the exposure ledger; historical and prospective research lanes (`docs/evidence/CONTAMINATION_LINEAGE_AUDIT.md`)

@@ -1,6 +1,13 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-14. Deployment scripts + download race fix (branch `claude/vps-deploy-prep`, on main `2cb4132`):
+  `uv run pytest` on PostgreSQL 16 + real data **553 passed, 2 skipped**; new `tests/unit/test_binance_download.py`
+  (7, mocked HTTP, synthetic payloads, incl. 4 concurrent downloads and an empty cached CHECKSUM). `aiq user passwd|role`
+  added afterwards: `tests/unit/test_user_cli.py` 3 passed; ruff clean. First real deployment on the owner's laptop
+  (Docker Desktop): all services healthy, migrations at 0009.
+
+## Earlier run
 - Date: 2026-12-14. Notification-only Telegram (branch `claude/telegram-notifications`, on main `ddaf641`): `uv run pytest` on
   PostgreSQL 16 + real data **546 passed, 2 skipped**; ruff, bandit clean. New `tests/unit/test_notifications.py` (19, test adapter + mocked Telegram API, no
   network). PR #18 squash-merged with owner approval: `ddaf641` (tested head `6afd95d`).

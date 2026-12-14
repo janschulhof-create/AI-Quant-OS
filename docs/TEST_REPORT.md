@@ -1,6 +1,12 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-14. PR #14 merged by the owner (`468a9b5`, tree = tested `ec40092`, 462 passed locally).
+  Follow-up PR #15 (address pinning, relay replay protection, claim-support check): `uv run pytest` on
+  PostgreSQL 16 + real data **464 passed, 2 skipped**, exit 0; ruff clean; frontend build OK
+  (`docs/evidence/POST_MERGE_PR14_ACCEPTANCE.md`).
+
+## Run before that
 - Date: 2026-12-14. Post-merge check of main `8a45dc1` (PR #13 merged by the owner; tree identical to tested
   `6d774e7`): `uv run pytest` on PostgreSQL 16 + real data **431 passed, 2 skipped**; main CI all success
   (`docs/evidence/POST_MERGE_PR13_ACCEPTANCE.md`).

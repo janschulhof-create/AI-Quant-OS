@@ -84,6 +84,8 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("action", choices=["list", "registry", "auto-adopt", "adopt", "reject", "retire"])
     g.add_argument("ext_id", nargs="?")
     g.add_argument("--note", default="")
+    pp = sub.add_parser("promotion", help="paper-promotion gate decisions from the ledger (read-only)")
+    pp.add_argument("strategy_id", nargs="?")
     sub.add_parser("secret-scan", help="scan git-tracked files for secret-shaped strings (exit 3 if any)")
     rp = sub.add_parser("report", help="write the daily / weekly / monthly operating report (default: last closed period)")
     rp.add_argument("period", choices=["daily", "weekly", "monthly", "due"])
@@ -330,6 +332,12 @@ def main(argv: list[str] | None = None) -> int:
         serve_api(a.host, a.port)
     elif a.cmd == "user":
         return _user_cli(s, a)
+    elif a.cmd == "promotion":
+        from .registry.db import make_session_factory
+        from .registry.promotion import promotion_decisions
+        print(json.dumps(promotion_decisions(make_session_factory(s.database_url), a.strategy_id), indent=2,
+                         default=str))
+        return 0
     elif a.cmd == "intel":
         return _intel_cli(s, a)
     elif a.cmd == "provenance":

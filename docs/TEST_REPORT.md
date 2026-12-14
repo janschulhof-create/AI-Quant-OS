@@ -1,6 +1,11 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-14. Autonomous paper promotion gate (branch `claude/autonomous-paper-promotion`, on main `a8b91bb`):
+  `uv run pytest` on PostgreSQL 16 + real data **576 passed, 2 skipped**; new `tests/integration/test_paper_promotion.py`
+  (18, SYNTHETIC data); ruff clean. PR #20 (`a8d2c74`) and PR #21 (`a8b91bb`) squash-merged with owner approval.
+
+## Previous run
 - Date: 2026-12-14. Deployment scripts + download race fix (branch `claude/vps-deploy-prep`, on main `2cb4132`):
   `uv run pytest` on PostgreSQL 16 + real data **553 passed, 2 skipped**; new `tests/unit/test_binance_download.py`
   (7, mocked HTTP, synthetic payloads, incl. 4 concurrent downloads and an empty cached CHECKSUM). `aiq user passwd|role`

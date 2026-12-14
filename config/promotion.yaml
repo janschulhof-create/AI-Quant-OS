@@ -1,0 +1,7 @@
+# Deterministic paper-promotion gate (src/aiq/registry/promotion.py). Adds operational conditions on top of the
+# validation thresholds in config/validation.yaml, which it never changes or relaxes. Paper only: live states
+# still require a genuine prospective PASS and a signed owner authorisation.
+version: 1
+max_verdict_age_days: 30          # older Critic verdicts need a fresh re-validation (strategy_monitor) first
+max_paper_strategies: 6           # at most this many strategies in PAPER_TRADING at once
+require_kill_switch_normal: true  # no promotions while the paper kill switch is engaged

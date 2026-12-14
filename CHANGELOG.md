@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.0 — 2026-12-14 (autonomous paper promotion)
+- PR #21 squash `a8b91bb`: replaced API key skips the auth cool-down.
+- Deterministic paper-promotion gate (`registry/promotion.py`, `config/promotion.yaml` v1): the research loop
+  promotes VALIDATED → PAPER_TRADING only when the latest ledgered verdict approves exactly this configuration under
+  the current thresholds, the verdict is fresh, no AI Critic veto, the version is unchanged, the kill switch is
+  NORMAL, capacity allows and live trading is impossible. Evaluated before the holdout confirmation and again before
+  the transition; every decision is ledgered. `aiq promotion`. Verdicts now record the validation-threshold digest.
+
 ## 0.11.2 — 2026-12-14 (key rotation)
 - PR #20 squash `a8d2c74`: deployment scripts, download race fix, `aiq user passwd|role`.
 - LLM gateway: an auth failure pauses only the credential it was seen with (non-secret fingerprint marker); a

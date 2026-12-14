@@ -41,6 +41,10 @@ def _write_dataset(data_dir, symbol, tf, seed, drift=0.0, vol=0.03):
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
+    return make_env(tmp_path, monkeypatch)
+
+
+def make_env(tmp_path, monkeypatch):
     """Isolated config + SYNTHETIC random-walk data (no edge exists, so every candidate should be rejected)."""
     cfg = tmp_path / "config"
     shutil.copytree(REPO / "config", cfg)
@@ -200,6 +204,30 @@ def test_daily_cycle_cap_defers_the_chained_cycle(env):
     assert [c.n for c in _cycles(rt)] == [1, 2]
 
 
+def _validated_candidate(reg, spec, origin=None, oos_sharpe=2.0):
+    """Register `spec` as a VALIDATED strategy with a ledgered APPROVED_FOR_PAPER Critic verdict for config "cfg"
+    (test setup; the promotion gate re-checks these facts from the registry and the ledger)."""
+    sid = spec.strategy_id()
+    reg.register_strategy(sid, "composed:test", spec.describe(), "test", "synthetic test", ["synthetic"])
+    vid = reg.add_version(sid, "code", "cfg", spec.default_params())
+    for st, actor in ((State.SPECIFIED, Actor.RESEARCH), (State.IMPLEMENTED, Actor.RESEARCH),
+                      (State.BACKTESTED, Actor.RESEARCH), (State.VALIDATED, Actor.CRITIC)):
+        reg.transition(sid, st, actor, "test setup", version_id=vid)
+    import os
+    from pathlib import Path
+
+    from aiq.registry.promotion import config_digest
+    digest = config_digest(Path(os.environ["AIQ_CONFIG_DIR"]) / "validation.yaml")
+    reg.record_experiment(sid, "cfg", "synthetic", "validation", "critic_verdict",
+                          {"decision": {"verdict": "APPROVED_FOR_PAPER", "failed_hard": []},
+                           "validation_config_digest": digest})
+    cand = {"strategy_id": sid, "spec": spec.structure(), "verdict": "APPROVED_FOR_PAPER", "failed_hard": [],
+            "status": "EVALUATED", "metrics": {"oos_sharpe": oos_sharpe, "config_hash": "cfg",
+                                               "params": spec.default_params()}}
+    if origin is not None:
+        cand["origin"] = origin
+    return sid, cand
+
 def test_champion_challenger_uses_holdout_once_and_ledgers_it(env):
     """A strong synthetic uptrend lets a forced APPROVED candidate reach the holdout confirmation step."""
     _write_dataset(env / "data", "BTCUSDT", "1d", seed=3, drift=0.004, vol=0.01)  # SYNTHETIC trend
@@ -208,13 +236,7 @@ def test_champion_challenger_uses_holdout_once_and_ledgers_it(env):
     loop, reg = rt["loop"], rt["registry"]
     from aiq.research.spec import Entry, Exit, StrategySpec
     spec = StrategySpec(entry=Entry.price_above_ma, exit=Exit.signal_off, symbol="BTCUSDT", timeframe="1d")
-    sid = spec.strategy_id()
-    reg.register_strategy(sid, "composed:test", spec.describe(), "test", "synthetic test", ["synthetic"])
-    for st, actor in ((State.SPECIFIED, Actor.RESEARCH), (State.IMPLEMENTED, Actor.RESEARCH),
-                      (State.BACKTESTED, Actor.RESEARCH), (State.VALIDATED, Actor.CRITIC)):
-        reg.transition(sid, st, actor, "test setup")
-    cand = {"strategy_id": sid, "spec": spec.structure(),
-            "metrics": {"oos_sharpe": 2.0, "config_hash": "cfg", "params": spec.default_params()}}
+    sid, cand = _validated_candidate(reg, spec)
     ev = loop._champion_challenger(cand)
     assert ev["event"] == "promoted_to_paper"
     assert reg.get(sid).state == State.PAPER_TRADING.value
@@ -311,14 +333,8 @@ def test_holdout_label_follows_the_exposure_ledger_as_well_as_the_origin(env):
     from aiq.research.provenance import DIRECT, ExposureLedger
     from aiq.research.spec import Entry, Exit, StrategySpec
     spec = StrategySpec(entry=Entry.price_above_ma, exit=Exit.signal_off, symbol="BTCUSDT", timeframe="1d")
-    sid = spec.strategy_id()
-    reg.register_strategy(sid, "composed:test", spec.describe(), "test", "synthetic test", ["synthetic"])
-    for st, actor in ((State.SPECIFIED, Actor.RESEARCH), (State.IMPLEMENTED, Actor.RESEARCH),
-                      (State.BACKTESTED, Actor.RESEARCH), (State.VALIDATED, Actor.CRITIC)):
-        reg.transition(sid, st, actor, "test setup")
+    sid, cand = _validated_candidate(reg, spec, origin="generator")
     ExposureLedger(reg.sf, 1).record("candidate", sid, "llm_model_knowledge", "potentially_contaminated")
-    ev = loop._champion_challenger({"strategy_id": sid, "spec": spec.structure(), "origin": "generator",
-                                    "metrics": {"oos_sharpe": 2.0, "config_hash": "cfg",
-                                                "params": spec.default_params()}})
+    ev = loop._champion_challenger(cand)
     assert ev["event"] == "promoted_to_paper"
     assert ev["direct_llm_exposure"] is True and ev["holdout_evidence"] == DIRECT

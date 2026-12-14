@@ -76,7 +76,8 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "${{ env.PYTHON_VERSION }}"}
       - run: pip install "uv==${UV_VERSION}"
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+      # a third-party apt source on the runner image may be unavailable (403); the Ubuntu lists still update
+      - run: (sudo apt-get update || true) && sudo apt-get install -y --no-install-recommends postgresql-client
       - run: uv sync --frozen
       - name: Real market data (public Binance archives, checksum-verified)
         uses: actions/cache@v4

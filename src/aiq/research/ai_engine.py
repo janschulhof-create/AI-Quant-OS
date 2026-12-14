@@ -24,6 +24,7 @@ import hashlib
 import json
 import logging
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
@@ -66,6 +67,9 @@ class AIEngineConfig(BaseModel):
     providers: list[str] = Field(default_factory=lambda: ["openalex", "crossref", "arxiv", "semantic_scholar",
                                                           "github"])
     grammar_extension_min_pass: float = Field(default=0.5, ge=0.0, le=1.0)  # propose as a reusable component
+    # research lanes (data contamination policy): runs alternate over this schedule; the lane is stored per run
+    lane_schedule: list[Literal["historical", "prospective"]] = Field(default_factory=lambda: ["historical"],
+                                                                     min_length=1)
 
 
 # ---------------------------------------------------------------------------------------------- persistence
@@ -218,29 +222,61 @@ class AIResearchEngine:
         from .spec import all_structures
         with self.sf() as s:
             cands = [_row_dict(r) for r in s.scalars(select(CandidateRow))]
+        strategies = self.ai_strategies()
+        if self.memory.lane == "historical":      # prospective-lane artefacts never flow into the historical lane
+            pros = {a["id"] for a in strategies if self.run_lane(a["run"]) == "prospective"}
+            pros_reg = {a.get("strategy_id") for a in strategies if a["id"] in pros} | self.prospective_ids()
+            strategies = [a for a in strategies if a["id"] not in pros]
+            cands = [c for c in cands if c["strategy_id"] not in pros_reg]
+        else:
+            pros_reg = set()
         tested = {f"{c}:{cand['spec'][c]}" for cand in cands for c in COMPONENTS}
         universe = {f"{c}:{getattr(sp, c).value if hasattr(getattr(sp, c), 'value') else getattr(sp, c)}"
                     for sp in all_structures(self.rcfg["universe"]["symbols"], self.rcfg["universe"]["timeframes"])
                     for c in COMPONENTS}
-        verdicts = read_verdicts(self.sf)
+        verdicts = [v for v in read_verdicts(self.sf) if v.get("strategy_id") not in pros_reg]
         analysis = analyze_failures(verdicts, cands)
-        counts = self.memory.curate(cands, verdicts, analysis, sorted(universe - tested), self.ai_strategies())
+        counts = self.memory.curate(cands, verdicts, analysis, sorted(universe - tested), strategies)
         return {"analysis": analysis, "memory_counts": counts}
 
     # ---- stage 1-5 ------------------------------------------------------------------------------------
+    def _label_lane_artefacts(self, n: int, lane: str) -> None:
+        """Prospective lane: the hypotheses and grammar candidates the discovery agent queued (shared tables) are
+        labelled, so the historical lane never curates, analyses or compares against them."""
+        if lane != "prospective":
+            return
+        for res in ((self._run(n).hypotheses or {}).get("submitted") or []):
+            for aid in [res.get("strategy_id"), *(res.get("queued_candidates") or [])]:
+                if aid:
+                    self.exposures.record("candidate", aid, "research_publications", "holdout_sealed", None,
+                                          lane="prospective", validation_eligibility="prospective_only", run=n)
+
+    def prospective_ids(self) -> set[str]:
+        """Artefact ids labelled as prospective-lane (excluded from everything the historical lane learns from)."""
+        from .provenance import ExposureRow
+        with self.sf() as s:
+            rows = s.scalars(select(ExposureRow).where(ExposureRow.channel == "research_publications",
+                                                       ExposureRow.artefact_kind == "candidate"))
+            return {r.artefact_id for r in rows if (r.detail or {}).get("lane") == "prospective"}
+
+    def run_lane(self, n: int) -> str:
+        run = self._run(n)
+        return ((run.availability or {}).get("lane") if run is not None else None) or "historical"
+
     def _memory_context(self, max_chars: int = 6000) -> str:
         return self.memory.context(max_chars, llm_text_not_before=self.info_policy.effective_from)
 
     def _record_exposures(self, n: int, material: list, ctx: str) -> None:
         """Information exposure of AI run n (data contamination policy): what reached the LLM prompts."""
         from .provenance import digest
-        aid, pol = f"ai_run:{n}", self.info_policy
+        aid, pol, lane = f"ai_run:{n}", self.info_policy, self.run_lane(n)
         pubs = [{"published_at": m.published_at} for m in material]
         horizon = pol.information_horizon(pubs)
         self.exposures.record("ai_run", aid, "llm_model_knowledge", "potentially_contaminated",
                               note="LLM training data may cover the holdout period; not detectable or removable")
         self.exposures.record("ai_run", aid, "research_publications", pol.information_class(horizon), horizon,
-                              items=len(material), screened=True)
+                              items=len(material), screened=lane == "historical", lane=lane,
+                              validation_eligibility=pol.lane(lane).get("validation_eligibility"))
         self.exposures.record("ai_run", aid, "agent_memory", "validation", None, context_digest=digest(ctx),
                               note="prompt memory: development/validation outcomes and LLM text written under this policy only")
         self.exposures.record("ai_run", aid, "strategy_generation_prompts", pol.information_class(horizon), horizon,
@@ -269,10 +305,11 @@ class AIResearchEngine:
             avail = self.llm.availability() if self.llm is not None else {"available": False, "status": "NO_LLM",
                                                                              "reason": "no gateway"}
             n = last_n + 1
+            lane = self.cfg.lane_schedule[(n - 1) % len(self.cfg.lane_schedule)]
             try:
                 with self.sf.begin() as s:
                     s.add(AIRunRow(n=n, task_id=task.id, status="RUNNING" if avail["available"] else "PAUSED",
-                                   started_at=now, availability=_clean(avail),
+                                   started_at=now, availability=_clean({**avail, "lane": lane}),
                                    finished_at=None if avail["available"] else now))
             except IntegrityError:
                 return HandlerResult({"action": "noop", "reason": f"AI run {n} claimed by another task"})
@@ -286,6 +323,8 @@ class AIResearchEngine:
             if own.status != "RUNNING":
                 return HandlerResult({"action": "noop", "reason": f"AI run {n} already {own.status}"})
         run = self._run(n)
+        lane = self.run_lane(n)
+        self.memory.lane = lane                           # separate memory namespace per research lane
 
         # 2. memory + directions
         if run.directions is None:
@@ -323,11 +362,13 @@ class AIResearchEngine:
                 if it["url"] not in seen:
                     seen.add(it["url"])
                     uniq.append(it)
-            # information isolation: only literature published before the sealed holdout may reach research
-            uniq, excluded = self.info_policy.screen_literature(uniq)
+            # information isolation: historical lane admits only literature published before the sealed holdout;
+            # the prospective lane admits contemporary literature (its results are prospective-only)
+            uniq, excluded = self.info_policy.screen_literature(uniq, lane=lane)
             self.memory.add_sources(uniq, n)
+            sent = "SENT_TO_LLM" if lane == "historical" else "PROSPECTIVE_LANE"
             with self.sf.begin() as s:
-                for it, status in [(i, "SENT_TO_LLM") for i in uniq] + [(i, "EXCLUDED_HORIZON") for i in excluded]:
+                for it, status in [(i, sent) for i in uniq] + [(i, "EXCLUDED_HORIZON") for i in excluded]:
                     if s.get(ResearchMaterialRow, it["url"][:500]) is None:
                         s.add(ResearchMaterialRow(url=it["url"][:500], source=it["provider"], query=it["query"][:300],
                                                   title=it["title"], summary=it["summary"],
@@ -335,7 +376,7 @@ class AIResearchEngine:
             self._set_run(n, sources=[{k: it.get(k) for k in ("provider", "query", "url", "title", "retrieved_at",
                                                               "published_at")} for it in uniq] +
                           [{"excluded": it["url"], "reason": it["excluded_reason"]} for it in excluded] +
-                          [{"information_horizon": self.info_policy.information_horizon(uniq)}] +
+                          [{"information_horizon": self.info_policy.information_horizon(uniq), "lane": lane}] +
                           [{"error": e} for e in errors])
             run = self._run(n)
         material_items = [s for s in run.sources if "url" in s][: self.cfg.max_material_items]
@@ -345,11 +386,13 @@ class AIResearchEngine:
             from ..agents.alpha_discovery import AlphaDiscoveryAgent
             from ..agents.untrusted import UntrustedContent
             with self.sf() as s:
-                rows = {r.url: r for r in s.scalars(select(ResearchMaterialRow).where(
-                    ResearchMaterialRow.url.in_([m["url"][:500] for m in material_items]),
-                    ResearchMaterialRow.status != "EXCLUDED_HORIZON"))}
+                q = select(ResearchMaterialRow).where(
+                    ResearchMaterialRow.url.in_([m["url"][:500] for m in material_items]))
+                if lane == "historical":
+                    q = q.where(ResearchMaterialRow.status.notin_(["EXCLUDED_HORIZON", "PROSPECTIVE_LANE"]))
+                rows = {r.url: r for r in s.scalars(q)}
             admitted, _ = self.info_policy.screen_literature(
-                [{"provider": r.source, "published_at": r.published_at, "url": u} for u, r in rows.items()])
+                [{"provider": r.source, "published_at": r.published_at, "url": u} for u, r in rows.items()], lane=lane)
             rows = {a["url"]: rows[a["url"]] for a in admitted}   # re-checked: older rows predate this policy
             material = [UntrustedContent(source=u, published_at=r.published_at, retrieved_at=r.retrieved_at,
                                          text=f"{r.title}\n\n{r.summary}") for u, r in rows.items()]
@@ -361,6 +404,7 @@ class AIResearchEngine:
                 agent = AlphaDiscoveryAgent(self.llm, self.tools, set(self.rcfg["universe"]["symbols"]),
                                             set(self.rcfg["universe"]["timeframes"]))
                 self._set_run(n, hypotheses=agent.run(material, context=ctx))
+                self._label_lane_artefacts(n, lane)
             run = self._run(n)
 
         # 5. designs (one per new hypothesis, bounded per run and per day)
@@ -419,6 +463,7 @@ class AIResearchEngine:
         row = self._strat(sid)
         if row is None:
             raise PermanentError(f"unknown AI strategy {sid}")
+        self.memory.lane = self.run_lane(row.run)
         if row.status != "DESIGNED":
             return HandlerResult({"id": sid, "status": row.status, "note": "already done"})
         avail = self.llm.availability()
@@ -504,6 +549,7 @@ class AIResearchEngine:
         row = self._strat(sid)
         if row is None:
             raise PermanentError(f"unknown AI strategy {sid}")
+        self.memory.lane = self.run_lane(row.run)
         if row.status != "CODE_READY":
             return HandlerResult({"id": sid, "status": row.status, "note": "already done"})
         d = row.design
@@ -516,6 +562,9 @@ class AIResearchEngine:
             with self.sf() as s:
                 others = [(c.strategy_id, c.signature) for c in s.scalars(select(CandidateRow).where(
                     CandidateRow.status == "EVALUATED")) if c.signature]
+            if self.run_lane(row.run) == "historical":    # never a duplicate of a prospective-lane artefact
+                pros = self.prospective_ids()
+                others = [o for o in others if o[0] not in pros]
             dup = _signature_dup(sig, others, 0.95)
             spec_view = {"entry": f"ai:{row.family}", "exit": "ai", "filter": "ai", "sizing": "ai",
                          "symbol": d["symbol"], "timeframe": d["timeframe"], "ai_id": sid, "code_hash": row.code_hash}
@@ -673,6 +722,12 @@ class AIResearchEngine:
         if new_candidate:                                    # lineage: inherits the run's exposure, LLM-written code
             self.exposures.record("candidate", reg_id, "llm_model_knowledge", "potentially_contaminated",
                                   origin="ai", run=row.run)
+            base = row.id.split(":gen:")[0]                  # generalisations inherit from their source strategy
+            self.exposures.inherit("candidate", reg_id, f"ai_strategy:{row.id}", f"ai_strategy:{base}",
+                                   f"ai_run:{row.run}")
+            if self.run_lane(row.run) == "prospective":     # contemporary information: prospective evidence only
+                self.exposures.record("candidate", reg_id, "research_publications", "holdout_sealed", None,
+                                      lane="prospective", validation_eligibility="prospective_only", run=row.run)
         with self.sf.begin() as s:
             if s.get(CandidateRow, fp) is None:
                 s.add(CandidateRow(fingerprint=fp, strategy_id=reg_id, cycle=None, origin="ai",

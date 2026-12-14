@@ -74,22 +74,45 @@ A prospective window starts at the first bar that **opens strictly after** the f
 prospective. Backfilled data are never presented as prospective evidence. The freeze manifest and the
 pre-registered evaluation protocol are specified in `docs/evidence/PROSPECTIVE_VALIDATION.md` (next milestone).
 
-## 6. Past exposure disclosed
+## 6. Past exposure disclosed (corrected by the lineage audit)
 
-Before this policy (real AI runs of 2026-12-12, local acceptance database), literature was sent to the LLM without
-date screening: **53 items with status `SENT_TO_LLM`, of which 21 were published on or after 2025-01-01**
-(13 OpenAlex, 8 GitHub) and 32 before. The 7 AI candidates and 16 LLM-proposed candidates of those runs are
-therefore holdout-exposed through two channels (model knowledge and literature). None reached paper trading; the
-holdout access ledger shows 0 accesses. Old rows are re-screened at use time, so this material is no longer
-forwarded. Memory entries (opportunities, observations) written by those runs may still reflect it; they are not
-deleted (append-only history) but are no longer put into prompts, hypotheses of pre-policy runs are not developed,
-and the affected candidates have LLM origins and are therefore labelled
-`direct_llm_exposure` at any holdout check.
+Before this policy, literature was sent to the LLM without date screening. The first disclosure (PR #16) counted
+only the local acceptance database of the 2026-12-13 runs (21 items dated on or after 2025-01-01). The lineage audit
+(`docs/evidence/CONTAMINATION_LINEAGE_AUDIT.md`) also covered the committed export of the 2026-12-12 runs:
+
+| Runs | Publications dated ≥ 2025 recorded as sent | Repositories recorded as sent |
+|---|---|---|
+| 2026-12-12 (export) | 25 (OpenAlex 22, Crossref 2, arXiv 1) | 23 |
+| 2026-12-13 (local database) | 13 (OpenAlex) | 9 (8 dated ≥ 2025) |
+
+Every downstream artefact (runs, hypotheses, AI strategies and code, grammar extensions incl. one adopted into the
+experimental research registry, candidates, registry strategies, experiment decisions, memory, LLM cache) is
+recorded as contaminated or, where lineage cannot be reconstructed, conservatively as potentially contaminated. None
+reached paper trading; the holdout was accessed 0 times. Nothing was deleted: memory written by those runs stays in
+the table but is no longer put into prompts, hypotheses of pre-policy runs are not developed, and the affected
+artefacts carry `direct_llm_exposure` at any holdout check.
+
+## 6a. Research lanes
+
+| | Historical lane | Prospective lane |
+|---|---|---|
+| Literature | published before the holdout start, dated, no repositories | contemporary: new papers, current repositories, any date |
+| Market Intelligence | never | allowed by policy (`prospective_research` purpose); not yet wired into the AI engine |
+| Memory namespace | `historical` (legacy rows) | `prospective` (own keys; never shown to the historical lane) |
+| Material status | `SENT_TO_LLM` | `PROSPECTIVE_LANE` (not contamination: intended use) |
+| Holdout result label | `supplementary_robustness_only:*` | `not_independent:prospective_lane` |
+| Validation eligibility | historical gates, then mandatory prospective validation | prospective validation only |
+
+AI research runs alternate over `ai_engine.lane_schedule` (`config/research_loop.yaml`); the lane is stored with each
+run, so later config changes never re-label a run. The schedule does not change the number of runs or the API budget.
+Prospective-lane artefacts (hypotheses, queued grammar candidates, AI candidates) are labelled in the exposure ledger
+and excluded from the historical lane's memory curation, failure analysis and novelty checks.
 
 ## 7. Enforcement points
 
 - `src/aiq/research/information_policy.py` — classes, screening, lineage, purpose check, prospective start.
-- `src/aiq/research/provenance.py` — exposure ledger and holdout evidence status.
+- `src/aiq/research/provenance.py` — exposure ledger, holdout evidence status, lineage inheritance.
+- `src/aiq/research/lineage.py` — contamination lineage audit (`aiq provenance audit`).
 - `src/aiq/research/ai_engine.py`, `loop.py` — screening before memory and prompts; exposure records; labels.
 - `src/aiq/intelligence/collector.py` — purpose-gated point-in-time accessor.
 - Tests: `tests/unit/test_information_policy.py`, `tests/integration/test_ai_engine.py`,

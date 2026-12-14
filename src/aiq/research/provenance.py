@@ -18,11 +18,12 @@ from ..registry.db import Base, utcnow
 
 CHANNELS = ("llm_model_knowledge", "agent_memory", "research_publications", "market_intelligence", "news",
             "connector_responses", "derived_features", "cached_llm_outputs", "research_conversations",
-            "strategy_generation_prompts", "market_data")
+            "strategy_generation_prompts", "market_data", "contamination_lineage")
 CLASSES = ("development", "validation", "holdout_sealed", "potentially_contaminated", "operational_monitoring",
            "prospective")
 DIRECT = "supplementary_robustness_only:direct_llm_exposure"
 INDIRECT = "supplementary_robustness_only:indirect_design_exposure"
+PROSPECTIVE_LANE = "not_independent:prospective_lane"        # built on contemporary information: prospective only
 
 
 class ExposureRow(Base):
@@ -69,11 +70,33 @@ class ExposureLedger:
         return [{"channel": r.channel, "class": r.information_class, "horizon": r.horizon, "kind": r.artefact_kind,
                  "policy_version": r.policy_version, "detail": r.detail} for r in rows]
 
+    def lineage_parents(self, *artefact_ids: str) -> list[dict]:
+        """Contamination-lineage records of these artefacts (empty: no recorded lineage contamination)."""
+        with self.sf() as s:
+            rows = s.scalars(select(ExposureRow).where(ExposureRow.artefact_id.in_([str(a) for a in artefact_ids]),
+                                                       ExposureRow.channel == "contamination_lineage")).all()
+        return [{"artefact_id": r.artefact_id, **(r.detail or {})} for r in rows]
+
+    def inherit(self, artefact_kind: str, artefact_id: str, *parent_ids: str) -> bool:
+        """Propagate contamination lineage from parents to a newly derived artefact (append-only)."""
+        parents = self.lineage_parents(*parent_ids)
+        if not parents:
+            return False
+        status = ("contaminated_holdout_literature" if any(p.get("lineage_status") == "contaminated_holdout_literature"
+                                                           for p in parents)
+                  else "potentially_contaminated_unreconstructable")
+        self.record(artefact_kind, artefact_id, "contamination_lineage", "potentially_contaminated", None,
+                    lineage_status=status, reason="derived from contaminated artefact(s)",
+                    parents=sorted({p["artefact_id"] for p in parents}))
+        return True
+
     def holdout_evidence_status(self, *artefact_ids: str) -> str:
         """How a holdout result for these artefacts may be presented. The platform itself (grammar, baselines,
         code) was designed in 2026 with LLM assistance, so no historical holdout result is presented as definitive
         independent evidence; direct LLM exposure is named explicitly."""
-        classes = {e["class"] for a in artefact_ids for e in self.exposures(a)}
-        if "potentially_contaminated" in classes:
+        exps = [e for a in artefact_ids for e in self.exposures(a)]
+        if any((e.get("detail") or {}).get("lane") == "prospective" for e in exps):
+            return PROSPECTIVE_LANE
+        if any(e["class"] == "potentially_contaminated" for e in exps):
             return DIRECT
         return INDIRECT

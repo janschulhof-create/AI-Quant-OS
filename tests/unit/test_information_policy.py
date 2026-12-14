@@ -189,3 +189,23 @@ def test_pre_policy_llm_memory_never_reaches_prompts(tmp_path, pol):
     ctx = after.context(llm_text_not_before=pol.effective_from)
     assert "NEW IDEA" in ctx and "OLD IDEA" not in ctx
     assert "OLD IDEA" in after.context()          # kept in the table (append-only history), only not prompted
+
+
+def test_research_lanes_have_separate_memory_namespaces_and_literature_access(tmp_path, pol):
+    from aiq.registry.db import make_session_factory
+    from aiq.research.memory import ResearchMemory
+    sf = make_session_factory(f"sqlite:///{tmp_path / 'lanes.db'}")
+    clock = lambda: datetime(2026, 12, 20, tzinfo=UTC)  # noqa: E731
+    hist, pros = ResearchMemory(sf, clock=clock), ResearchMemory(sf, clock=clock, lane="prospective")
+    hist.remember("opportunity", "idea:1", "HISTORICAL IDEA", "x", priority=0.5)
+    pros.remember("opportunity", "idea:1", "CONTEMPORARY IDEA", "y", priority=0.9)   # same key, other lane
+    h, p = hist.context(), pros.context()
+    assert "HISTORICAL IDEA" in h and "CONTEMPORARY IDEA" not in h
+    assert "CONTEMPORARY IDEA" in p and "HISTORICAL IDEA" not in p
+    new = _lit("https://x.org/new", datetime(2026, 6, 1, tzinfo=UTC))
+    repo = _lit("https://github.com/a/b", datetime(2026, 6, 1, tzinfo=UTC), "github")
+    assert pol.screen_literature([new, repo])[0] == []                        # historical lane: excluded
+    assert pol.screen_literature([new, repo], lane="prospective")[0] == [new, repo]
+    assert pol.lane("prospective")["validation_eligibility"] == "prospective_only"
+    with pytest.raises(InformationPolicyError):
+        pol.screen_literature([new], lane="whatever")

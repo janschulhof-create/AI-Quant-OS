@@ -28,6 +28,8 @@ ai_engine:
   sandbox_cpu_seconds: 600
   sandbox_memory_mb: 3072
   providers: [openalex, crossref, arxiv, semantic_scholar, github]
+  # research lanes (docs/DATA_CONTAMINATION_POLICY.md 6a): runs alternate; same run budget, no extra API spend
+  lane_schedule: [historical, prospective]
 # Automatic adoption of validated research components (grammar extensions) into the ISOLATED experimental research
 # registry (owner instruction 2026-12-13; src/aiq/research/adoption.py). Research scope only: no lifecycle, paper,
 # risk, deployment or trading permission. Components that fail any check stay with the owner.

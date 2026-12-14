@@ -24,3 +24,14 @@ market_intelligence:
 prospective:
   # A prospective evaluation window starts at the first bar that OPENS strictly after the freeze time.
   start_rule: first_bar_open_after_freeze
+# Research lanes (owner instruction 2026-12-14, item 3): two separated lanes with separate memory namespaces,
+# literature access, experiment provenance and validation eligibility.
+lanes:
+  historical:          # protects historical validation: screened literature, no MI, holdout supplementary only
+    literature: screened
+    memory_namespace: historical
+    validation_eligibility: historical_gates_then_prospective
+  prospective:         # open-ended research on contemporary information; evaluation starts after freezing
+    literature: contemporary          # newly published papers, current repositories, MI (prospective_research)
+    memory_namespace: prospective
+    validation_eligibility: prospective_only   # may never claim historical holdout independence

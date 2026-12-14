@@ -593,11 +593,11 @@ class ResearchLoop:
         hm = {k: m[k] for k in ("sharpe", "net_return", "max_drawdown", "n_trades")}
         lineage = self.info_policy.lineage(c.get("origin"))
         hm["lineage"] = lineage
-        from .provenance import DIRECT, ExposureLedger
+        from .provenance import DIRECT, INDIRECT, ExposureLedger
         ledger_status = ExposureLedger(self.sf, self.info_policy.version).holdout_evidence_status(sid)
         # origin OR ledger: candidates created before the ledger have no rows, and a ledger row outranks the origin
-        hm["direct_llm_exposure"] = self.info_policy.direct_llm_exposure(c.get("origin")) or ledger_status == DIRECT
-        hm["holdout_evidence"] = DIRECT if hm["direct_llm_exposure"] else ledger_status
+        hm["direct_llm_exposure"] = self.info_policy.direct_llm_exposure(c.get("origin")) or ledger_status != INDIRECT
+        hm["holdout_evidence"] = DIRECT if ledger_status == INDIRECT and hm["direct_llm_exposure"] else ledger_status
         self.reg.record_experiment(sid, cfg_hash, ds_id, "holdout", "holdout_confirmation", hm)
         if not (m["sharpe"] >= self.cfg.holdout_min_sharpe and m["net_return"] > 0):
             self.reg.transition(sid, State.REJECTED, Actor.CRITIC, "failed one-time holdout confirmation", hm)

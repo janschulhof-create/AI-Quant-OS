@@ -4,7 +4,10 @@
 - PR #15 (squash `f599ccc`): Market Intelligence connection pinning, relay replay protection, claim-support check.
 - Data contamination and research provenance policy v1 (`docs/DATA_CONTAMINATION_POLICY.md`): information classes,
   literature screening before memory/prompts, MI purpose gate, append-only exposure ledger (migration 0007),
-  holdout results labelled supplementary robustness evidence only.
+  holdout results labelled supplementary robustness evidence only. PR #16 squash `7813078`.
+- Contamination lineage audit (`aiq provenance audit`, `scripts/audit_lineage_export.py`) with inheritance to derived
+  artefacts; historical and prospective research lanes (separate memory namespaces, literature access, labels).
+- CI: a failing third-party apt source no longer aborts the tests job.
 
 ## 0.8.0 — 2026-12-14 (dashboard, Market Intelligence)
 - PR #13 (merged `8a45dc1`): FastAPI + Next.js dashboard, users/roles/sessions/audit, HttpOnly cookie + CSRF,

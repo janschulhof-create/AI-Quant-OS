@@ -89,9 +89,18 @@ class InformationPolicy:
         return int(self.cfg.get("version", 1))
 
     # ---- literature ----------------------------------------------------------------------------------------
-    def screen_literature(self, items: list[dict]) -> tuple[list[dict], list[dict]]:
-        """Split literature into (admitted for historical research, excluded with reason). Excluded items may be
-        kept for the record but must not reach research memory, prompts or hypotheses."""
+    def lane(self, name: str) -> dict:
+        lanes = self.cfg.get("lanes") or {"historical": {}}
+        if name not in lanes:
+            raise InformationPolicyError(f"unknown research lane {name!r}")
+        return lanes[name]
+
+    def screen_literature(self, items: list[dict], lane: str = "historical") -> tuple[list[dict], list[dict]]:
+        """Split literature into (admitted, excluded with reason). Historical lane: excluded items may be kept for
+        the record but must not reach research memory, prompts or hypotheses. Prospective lane: contemporary
+        literature (any date, repositories) is admitted; its results are prospective-only (never holdout-independent)."""
+        if self.lane(lane).get("literature") == "contemporary":
+            return list(items), []
         admitted, excluded = [], []
         for it in items:
             provider = str(it.get("provider") or it.get("source") or "").strip().lower()

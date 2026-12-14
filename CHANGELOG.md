@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.0 — 2026-12-14 (notifications)
+- PR #18 squash `ddaf641`: mandatory preregistered prospective validation.
+- Notification-only Telegram (`src/aiq/notifications.py`, migration 0009, scheduled `notify_dispatch`, `aiq notify`).
+- Task errors are redacted before they are stored; Telegram bot tokens added to the secret patterns.
+
 ## 0.10.0 — 2026-12-14 (prospective validation)
 - PR #17 squash `810207a`: contamination lineage audit, research lanes.
 - Mandatory preregistered prospective validation (`validation/prospective.py`, migration 0008): every production

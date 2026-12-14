@@ -59,7 +59,7 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 | 6.11 Risk Guardian (deterministic hard limits) | 🧪 | `risk/engine.py` (increasing vs reducing orders, aggregate planned risk ≤ daily loss limit), durable kill switch with emergency actions independent of new bars, protection policy (stop → exit → incident + HALT) | `test_risk_engine.py`, `test_paper_hardening.py`, `test_pg_durable_kill_switch_is_enforced_across_connections` |
 | 6.12 Execution Service (idempotent ids, reconciliation, partial fills, …) | 🧪 / ✅ replay | `execution/service.py`, `paper_venue.py` (SIMULATED venue): decision identity vs per-generation authorisation, NOT_SENT recovery (no blind retransmission), strictly causal fills, venue-attached protective stops, atomic reservations under DB locks, DB unique constraints, bounded retries, lookup after lost responses, rate limits, precision/min-notional, partial fills, amend/cancel, reconciliation on a consistent snapshot → kill switch, lifecycle timestamps | `tests/unit/test_paper_venue.py`, `tests/unit/test_execution_hardening.py`, `tests/integration/test_paper_engine.py`, `tests/integration/test_paper_hardening.py`, `tests/integration/test_postgres_execution.py` (PostgreSQL 16), `tests/integration/test_review_findings.py` (independent review, 10/10 fixed), `tests/integration/test_oco_protection.py` (OCO exit hand-over: the stop stays until the exit fills; partial, simultaneous, rejected, crash, restart), `tests/integration/test_migrations_and_pool.py` (pool liveness with pool_size=1, Alembic migrations, DB role); real-data replays: parity 729/729 and multi-strategy 2,183/2,183 steps reconciled, 0 unprotected positions, 0 fills before acceptance (`docs/evidence/PHASE4_EXECUTION_AUDIT.md`) |
 | 6.13 Performance Auditor (suspend on deterioration, no auto-promotion to live) | 🧪 | `monitoring/paper_auditor.py`: shortfall vs cost assumption, drawdown on allocation, forward validation → SUSPENDED; never LIVE_CANDIDATE | `test_auditor_suspends_but_never_promotes`, `test_monitor_rejects_validated_strategy_that_no_longer_passes` |
-| 6.14 System Guardian (health, freshness, budgets, alerts) | 🟡 | `system_health` task, connector health, LLM availability, dashboard; alerts/Telegram ❌ | `test_orchestrator.py`, `test_llm_gateway.py` |
+| 6.14 System Guardian (health, freshness, budgets, alerts) | 🟡 | `system_health` task, connector health, LLM availability, dashboard; alerts via notification-only Telegram 🧪 (`notifications.py`, test adapter; no bot token yet: `docs/evidence/TELEGRAM_ACCEPTANCE.md`) | `test_orchestrator.py`, `test_llm_gateway.py` |
 
 ## §7 Strategy factory
 | Req | Status | Evidence |
@@ -135,7 +135,7 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 | Anthropic API for runtime agents | ✅ real calls (`docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md`) |
 | Paper execution | 🧪 Own engine instead of Freqtrade (decision in `docs/PAPER_TRADING_GUIDE.md`) |
 | FastAPI + Next.js + charts | 🧪 FastAPI backend `src/aiq/api/`, Next.js 16 static export `frontend/`, lightweight-charts; `tests/unit/test_api_dashboard.py`, browser check on real DB, guide `docs/DASHBOARD_GUIDE.md` |
-| Telegram | ❌ Phase 5 |
+| Telegram | 🧪 notification-only, outbound `sendMessage`; tested with a test adapter and mocked API (`tests/unit/test_notifications.py`); real delivery needs the owner's bot token on the server |
 | Pinned dependencies | ✅ `pyproject.toml` + `uv.lock` |
 
 ## §14 AI model and cost management
@@ -178,7 +178,7 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 |---|---|---|
 | Scheduled data updates, evaluation, discovery, backtesting, validation, health | ✅ / ⏳ | `config/schedules/default.yaml` (data_refresh, research_cycle watchdog, ai_research_cycle, connector_health, strategy_monitor, system_health, ml_drift_check) |
 | Persistent state across restarts, bounded concurrency, recovery, safe shutdown | ✅ | Real kill -9 / Docker restart run; `test_restart_recovery_*`, `test_interrupted_ai_task_resumes_*` |
-| Daily/weekly/monthly reports (performance, costs, risks, failed strategies, successful experiments, operational issues, recommended actions) | ✅ | `monitoring/reports.py`, scheduled `periodic_reports` (hourly tick, one report per closed UTC day / ISO week / month), `aiq report`; generated from the real platform DB (`docs/evidence/reports/`); 2026-12-13: bounded catch-up, atomic locked writes, period vs current health, freshness per symbol/timeframe, time-weighted returns excluding `capital_flows` | `test_periodic_reports.py` (9); delivery by Telegram/email ❌ (needs a bot token: owner decision) |
+| Daily/weekly/monthly reports (performance, costs, risks, failed strategies, successful experiments, operational issues, recommended actions) | ✅ | `monitoring/reports.py`, scheduled `periodic_reports` (hourly tick, one report per closed UTC day / ISO week / month), `aiq report`; generated from the real platform DB (`docs/evidence/reports/`); 2026-12-13: bounded catch-up, atomic locked writes, period vs current health, freshness per symbol/timeframe, time-weighted returns excluding `capital_flows` | `test_periodic_reports.py` (9); "report ready" notices via notification-only Telegram 🧪; email ❌ |
 
 ## §19 Deployment and promotion
 | Req | Status | Evidence |
@@ -243,7 +243,7 @@ See `docs/TEST_REPORT.md`:
 | 27.2 Web search | ❌ | No authorised runtime web-search API configured (would be a paid service; needs owner approval) |
 | 27.2 Development: GitHub, Docker, Python | ✅ | Used in development; Docker image built |
 | 27.2 Infra: Postgres, DuckDB ✅; monitoring/error tracking ❌ (Sentry connector sign-in expired) | 🟡 | |
-| 27.2 Telegram/email | ❌ | Phase 5 |
+| 27.2 Telegram/email | 🧪 Telegram / ❌ email | Notification-only Telegram (`src/aiq/notifications.py`, migration 0009, `notify_dispatch` every 5 min, `aiq notify`): incidents, AI pauses, lifecycle, prospective verdicts, dead tasks, reports; redaction, no inbound path, durable outbox, claims, rate limits; security review findings fixed (`docs/evidence/TELEGRAM_ACCEPTANCE.md`). No real message sent yet (no token; host blocked in the dev container) |
 | 27.2 Trading: CCXT/Freqtrade/sandbox | 🟡 | Simulated venue behind an `ExchangeAdapter` protocol; CCXT/testnet not added (exchange APIs blocked here, no credentials; needs owner approval) |
 | 27.3 Connector registry with name, version, capabilities, auth, permissions, status, limits, costs, quality, security class, fallbacks | ✅ | `config/connectors/*.yaml` |
 | 27.3 Tool Gateway, dynamic tool selection | 🟡 | `ToolGateway` (allow-list + audit) ✅; selection = rotated fallback by health, not cost/latency scoring |
@@ -264,7 +264,7 @@ real; Docker build + Compose start verified on GitHub-hosted CI; fresh public ma
 | 1 | Secure deployment + disaster recovery (§13, §16, §19) | 🟡 package + staging CI | owner authorises a VPS; run DEPLOYMENT_GUIDE; restore drill |
 | 2 | Real-time market data on the deployment (§15, §27.2) | ⏳ verified from CI | `aiq market-data-check --require-fresh` on the VPS |
 | 3 | Prospective forward validation (§10, §26) | 🧪 preregistered protocol + gates implemented and tested (engineering simulations); needs fresh data + a paper strategy for real evidence | runs automatically once 2 holds and a strategy reaches paper |
-| 4 | Operational monitoring + Telegram notifications (§6.14, §17, §18, §27.2) | 🟡 health checks, reports; ❌ Telegram | owner creates a bot token (free) → delivery of incidents/reports |
+| 4 | Operational monitoring + Telegram notifications (§6.14, §17, §18, §27.2) | 🟡 health checks, reports; 🧪 Telegram (test adapter) | owner creates a bot token (free) and sets it on the server → real delivery |
 | 5 | Professional FastAPI + Next.js dashboard (§13, §17) | 🧪 implemented and tested (`docs/DASHBOARD_GUIDE.md`); deployment with the VPS step | — |
 | 6 | Authentication + role-based access control (§16, §17) | 🧪 owner Ed25519 ✅; dashboard users, roles, sessions, lockout, audit (`src/aiq/api/auth.py`) | — |
 | 7 | Market Intelligence Agent (§6.8) | ✅ merged (PR #13) and accepted with real sources + real API (`docs/evidence/MARKET_INTELLIGENCE_ACCEPTANCE.md`) | — |

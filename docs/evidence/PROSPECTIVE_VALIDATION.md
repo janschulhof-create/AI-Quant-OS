@@ -74,3 +74,7 @@ conditions to the production path; it removes none.
 ## Test runs
 
 See `docs/TEST_REPORT.md` (latest run) for the full suite on PostgreSQL 16 with the real data archive.
+
+## Merge record
+- PR #18 tested head `6afd95d` (required checks green: lint, tests, security, docker, frontend), squash-merged with
+  the owner's approval on 2026-12-14 as `ddaf641`.

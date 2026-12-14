@@ -250,8 +250,22 @@ def build_runtime(settings: Settings | None = None, provider: Provider | None = 
     def periodic_reports(task: TaskRow) -> HandlerResult:
         from ..monitoring.reports import builder_for, generate_due
         written = generate_due(builder_for(settings, sf.kw["bind"]), settings.reports_dir / "periodic")
+        if written:
+            from ..notifications import Notifier
+            with Notifier(sf, settings.config_dir, adapter=None) as n:   # queue only; delivery by notify_dispatch
+                for w in written:
+                    name = Path(str(w)).name
+                    n.enqueue(f"report:{name}", "info", "reports", f"Report ready: {name}",
+                              "Open it on the dashboard (Reports) or in reports/periodic on the server.")
         return HandlerResult({"written": written})
     handlers["periodic_reports"] = periodic_reports
+
+    def notify_dispatch(task: TaskRow) -> HandlerResult:
+        from ..notifications import Notifier
+        with Notifier(sf, settings.config_dir) as n:
+            queued = n.collect()
+            return HandlerResult({"queued": queued, **n.dispatch()})
+    handlers["notify_dispatch"] = notify_dispatch
     # §6.8 Market Intelligence: observed items (provenance), deterministic conditions, AI interpretation
     from ..intelligence.analyst import MarketIntelligenceAgent
     from ..intelligence.collector import IntelCollector

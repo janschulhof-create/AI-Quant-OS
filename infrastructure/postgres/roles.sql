@@ -33,6 +33,8 @@ REVOKE UPDATE, DELETE, TRUNCATE ON
     prospective_registrations,
     prospective_decisions,
     prospective_observations,
+    notification_outbox,
+    notification_deliveries,
     forward_evidence,
     ml_models,
     ml_evaluations,

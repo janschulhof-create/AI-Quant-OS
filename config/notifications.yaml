@@ -1,0 +1,19 @@
+# Operational notifications (§6.14, §17, §27.2). NOTIFICATION-ONLY: outbound messages, no inbound commands.
+# Delivery needs TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID (or AIQ_ aliases) in the environment, `<NAME>_FILE`, or the
+# gitignored .env. Never paste them into chat, code, logs or tickets. Without them notifications stay queued.
+version: 1
+enabled: true
+channel: telegram
+min_severity: info              # info | warning | critical
+max_per_hour: 20                # above this, non-critical items wait (critical items are never held back)
+max_attempts: 5                 # failed deliveries per item before it is recorded EXPIRED
+max_age_hours: 48               # undelivered items older than this are recorded EXPIRED, never sent late
+send_interval_seconds: 1.0      # spacing between messages (Telegram: about 1 message/second per chat)
+rescan_margin: 200              # re-read this many ids below each cursor (ids may commit out of order); dedupe keeps it idempotent
+first_run_lookback_hours: 24    # a new cursor starts at records of the last N hours (older history is not replayed)
+rules:
+  exec_events: {enabled: true, severities: [warning, incident, critical, error]}   # service writes info|warning|incident
+  llm_runtime_events: {enabled: true}
+  lifecycle_transitions: {enabled: true, to_states: [PAPER_TRADING, SUSPENDED, RETIRED, LIVE_CANDIDATE, LIVE_APPROVED, ACTIVE]}
+  prospective_decisions: {enabled: true}
+  tasks: {enabled: true, lookback_hours: 24}

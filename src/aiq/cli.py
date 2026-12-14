@@ -66,6 +66,9 @@ def main(argv: list[str] | None = None) -> int:
     pv.add_argument("action", choices=["audit"])
     pv.add_argument("--record", action="store_true", help="append the lineage to the exposure ledger")
     pv.add_argument("--details", action="store_true", help="print every affected artefact")
+    nt = sub.add_parser("notify", help="notification-only Telegram: status | collect | dispatch | test")
+    nt.add_argument("action", choices=["status", "collect", "dispatch", "test"])
+    nt.add_argument("--dry-run", action="store_true", help="test: render with the test adapter, send nothing")
     it = sub.add_parser("intel", help="market intelligence: collect | conditions | analyze | status | export")
     it.add_argument("action", choices=["collect", "conditions", "analyze", "status", "export"])
     it.add_argument("--source", action="append", default=None, help="collect only these source ids")
@@ -330,6 +333,8 @@ def main(argv: list[str] | None = None) -> int:
         return _intel_cli(s, a)
     elif a.cmd == "provenance":
         return _provenance_cli(s, a)
+    elif a.cmd == "notify":
+        return _notify_cli(s, a)
     elif a.cmd in ("dashboard", "cost-report"):
         from .agents.runtime import build_runtime
         from .monitoring.dashboard import render_html, serve, snapshot
@@ -373,6 +378,33 @@ def main(argv: list[str] | None = None) -> int:
         hits = scan_for_secrets([REPO_ROOT / f for f in files if (REPO_ROOT / f).is_file()])
         print(json.dumps({"files_scanned": len(files), "hits": hits}, indent=2))
         return 3 if hits else 0
+    return 0
+
+
+def _notify_cli(s: Settings, a) -> int:
+    from datetime import UTC, datetime
+
+    from .notifications import Notifier, RecordingAdapter
+    from .registry.db import make_session_factory
+    sf = make_session_factory(s.database_url)
+    n = Notifier(sf, s.config_dir, adapter=RecordingAdapter() if a.dry_run else None)
+    if a.action == "status":                 # never prints credentials: only whether they are present
+        print(json.dumps(n.status(), indent=2, default=str))
+    elif a.action == "collect":
+        print(json.dumps({"queued": n.collect()}))
+    elif a.action == "dispatch":
+        print(json.dumps({"queued": n.collect(), **n.dispatch()}, default=str))
+    else:
+        now = datetime.now(UTC)
+        n.enqueue(f"test:{now:%Y%m%dT%H%M%S}", "info", "notifications", "Test notification",
+                  "If you can read this, notification-only delivery works. Nothing can be controlled from here.")
+        out = n.dispatch()
+        if a.dry_run:
+            print(n.adapter.sent[-1] if n.adapter.sent else "(nothing rendered)")
+        print(json.dumps(out))
+        n.close()
+        return 0 if out["status"] in ("OK",) else 2
+    n.close()
     return 0
 
 

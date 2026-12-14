@@ -12,7 +12,7 @@ MODEL_MODULES = (
     "aiq.execution.paper_engine", "aiq.portfolio.tracker", "aiq.risk.persistence", "aiq.risk.autonomy",
     "aiq.security.owner_auth", "aiq.validation.evidence", "aiq.machine_learning.registry",
     "aiq.research.adoption", "aiq.api.auth", "aiq.intelligence.models", "aiq.research.provenance",
-    "aiq.validation.prospective",
+    "aiq.validation.prospective", "aiq.notifications",
 )
 
 

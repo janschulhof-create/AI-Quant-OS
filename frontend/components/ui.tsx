@@ -27,9 +27,9 @@ const TONES: Record<string, string> = {
   failed: "bad", disabled: "muted",
 };
 
-export function Badge({ v }: { v: unknown }) {
+export function Badge({ v, tone }: { v: unknown; tone?: string }) {
   const s = String(v ?? "—");
-  const t = TONES[s] || (s.startsWith("PAUSED") ? "warn" : "neutral");
+  const t = (tone && TONES[tone]) || TONES[s] || (s.startsWith("PAUSED") ? "warn" : "neutral");
   return <span className={`badge ${t}`}>{s}</span>;
 }
 

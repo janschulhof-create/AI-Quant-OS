@@ -21,7 +21,9 @@ def intelligence_view(sf: sessionmaker[Session], config_dir, *, limit: int = 200
         q = select(IntelItemRow).where(IntelItemRow.duplicate_status != "duplicate")
         if category:
             q = q.where(IntelItemRow.category == category)
-        items = [row_dict(r) for r in s.scalars(q.order_by(IntelItemRow.available_at.desc()).limit(limit))]
+        items = [row_dict(r) for r in s.scalars(q.order_by(  # newest publication first (display only;
+                     func.coalesce(IntelItemRow.published_at, IntelItemRow.available_at).desc(),  # PIT uses available_at)
+                     IntelItemRow.id.desc()).limit(limit))]
         latest: dict = {}
         for r in s.scalars(select(IntelConditionRow).order_by(IntelConditionRow.id.desc()).limit(60)):
             latest.setdefault((r.symbol, r.timeframe), row_dict(r))

@@ -1,7 +1,8 @@
 # Market Intelligence (§6.8)
 
-Status: implemented on branch `claude/project-thread-em1245` (PR #13), awaiting owner review. Real-source collection
-is verified only by the informational CI job `intelligence` (the development container cannot reach the sources).
+Status: merged with PR #13 (`8a45dc1`). Real end-to-end acceptance (real sources on GitHub runners, real Claude API
+interpretation, scheduler, dashboard): `docs/evidence/MARKET_INTELLIGENCE_ACCEPTANCE.md`. The development container
+cannot reach the sources; real collection runs on GitHub runners (CI job `intelligence`) or on a deployment host.
 
 ## Purpose and boundary
 
@@ -48,9 +49,12 @@ metadata), `fingerprint` (SHA-256 of normalised title + canonical URL), `content
 
 ## Security of external content
 
-- Fetching: fixed source URLs from config only, `httpx` with timeout and a response size cap, XML parsed with
-  `defusedxml`, only `http(s)` links kept, per-source item cap; failures recorded in `connector_health` with
-  cooldown.
+- Fetching: fixed source URLs from config only, https to public hosts only (SSRF guard: private, loopback,
+  link-local, CGNAT and metadata addresses, internal names and URL credentials refused, DNS answers checked),
+  redirects refused, body streamed and abandoned past the byte cap, XML parsed with `defusedxml`, only `http(s)`
+  links kept, per-source item cap; failures recorded in `connector_health` with cooldown.
+- Agent input: items are selected round-robin across sources (newest first within a source), so one source cannot
+  crowd out the others.
 - Prompt injection: items go to the agent as `UntrustedContent` blocks; `INJECTION_PATTERNS` matches are stored in
   `injection_flags` and shown on the dashboard. The agent has no tools and its output must validate against the
   `IntelAssessment` schema.
@@ -83,9 +87,9 @@ Scheduled tasks (`config/schedules/default.yaml`): `intel_collect` hourly, `inte
   API view and RBAC.
 - `aiq intel conditions` was run on the real local BTC/ETH archive data (data ends 2026-11-30, so a freshness warning
   is raised).
-- Real collection from the configured sources has **not** been run from the development container (hosts blocked by
-  its network policy). The CI job `intelligence` runs it on GitHub runners: two real runs, 11 and 12 of 12 sources OK,
-  250 and 255 items, GDELT rate-limits repeated calls (HTTP 429); details in `docs/TEST_REPORT.md`. A real LLM assessment has not been
-  run yet.
+- Real collection is not possible from the development container (hosts refused by its egress proxy). It is
+  verified on GitHub runners (CI job `intelligence`): three runs, 11–12 of 12 sources OK, 250–255 items each; GDELT
+  rate-limits repeated calls (HTTP 429). Real Claude API interpretation of a real collection: 3 runs, claude-haiku-5-5,
+  0.029 USD in total (`docs/evidence/MARKET_INTELLIGENCE_ACCEPTANCE.md`).
 - No strategy consumes intelligence yet; adding one requires prospective forward validation, since no point-in-time
   history exists before collection started.

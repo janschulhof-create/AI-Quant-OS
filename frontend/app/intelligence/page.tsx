@@ -43,7 +43,7 @@ export default function Intelligence() {
             { key: "vr", label: "Volume vs median", align: "right", render: (r) => `${num(r.metrics?.volume_ratio, 2)}×` },
             { key: "ilq", label: "Illiquidity pct", align: "right", render: (r) => pct(r.metrics?.illiquidity_percentile_1y, 0) },
             { key: "dd", label: "From 1y high", align: "right", render: (r) => pct(r.metrics?.drawdown_from_1y_high, 0) },
-            { key: "w", label: "Warnings", render: (r) => (r.warnings || []).map((w: any, i: number) => <span key={i} style={{ marginRight: 4 }}><Badge v={w.severity === "high" ? "critical" : "warning"} /> {w.kind}</span>) },
+            { key: "w", label: "Warnings", render: (r) => (r.warnings || []).map((w: any, i: number) => <span key={i} style={{ marginRight: 4 }}><Badge v={`${w.severity} ${w.kind}`} tone={w.severity === "high" ? "critical" : "warning"} /></span>) },
           ]} />
           <p className="muted" style={{ fontSize: 12 }}>{d.policy.point_in_time}.</p>
         </Card>
@@ -55,7 +55,7 @@ export default function Intelligence() {
             <Table rows={latest.assessment.key_events} cols={[
               { key: "fact", label: "Reported fact (cited)", render: (r) => short(r.fact, 160) },
               { key: "interpretation", label: "AI interpretation", render: (r) => short(r.interpretation, 160) },
-              { key: "impact", label: "Impact", render: (r) => <Badge v={r.impact === "high" ? "critical" : r.impact === "medium" ? "warning" : "info"} /> },
+              { key: "impact", label: "Impact", render: (r) => <Badge v={r.impact} tone={r.impact === "high" ? "critical" : r.impact === "medium" ? "warning" : "info"} /> },
               { key: "item_ids", label: "Items", render: (r) => r.item_ids.join(", ") },
             ]} />
             {latest.assessment.risk_warnings?.length > 0 && <><h2 style={{ marginTop: 10 }}>Risk warnings (AI)</h2><ul>{latest.assessment.risk_warnings.map((w: string, i: number) => <li key={i}>{w}</li>)}</ul></>}
@@ -74,7 +74,7 @@ export default function Intelligence() {
             { key: "source", label: "Source", render: (r) => <span>{r.source} <span className="muted">({r.reliability_tier}, {num(r.reliability, 2)})</span></span> },
             { key: "title", label: "Title", render: (r) => <Ext href={r.url}>{short(r.title, 110)}</Ext> },
             { key: "instruments", label: "Instr.", render: (r) => (r.instruments || []).join(" ") },
-            { key: "pit_status", label: "PIT", render: (r) => <Badge v={r.pit_status === "point_in_time" ? "ok" : "warning"} /> },
+            { key: "pit_status", label: "PIT", render: (r) => <Badge v={r.pit_status === "point_in_time" ? "point-in-time" : "prospective only"} tone={r.pit_status === "point_in_time" ? "ok" : "warning"} /> },
             { key: "duplicate_status", label: "Dup", render: (r) => r.duplicate_status === "unique" ? "" : <Badge v={r.duplicate_status} /> },
             { key: "flags", label: "Flags", render: (r) => r.injection_flags?.length ? <Badge v="injection?" /> : "" },
           ]} />

@@ -321,3 +321,15 @@ def test_relay_export_import_preserves_provenance_and_refuses_tampering(sf, tmp_
         got = s.query(IntelItemRow).order_by(IntelItemRow.id).all()
     assert got[0].available_at.replace(tzinfo=UTC) == NOW and got[0].pit_status == rows[0]["pit_status"]
     assert got[0].context["relay"]["job_id"] == "42"
+
+
+def test_balanced_selection_is_round_robin_across_sources():
+    from types import SimpleNamespace as N
+
+    from aiq.intelligence.analyst import balanced_selection
+    pool = ([N(id=i, source="sec", reliability=0.95, published_at=NOW - timedelta(hours=i), event_at=None)
+             for i in range(30)]
+            + [N(id=100 + i, source="coindesk", reliability=0.7, published_at=NOW - timedelta(hours=i), event_at=None)
+               for i in range(3)])
+    got = balanced_selection(pool, 6)
+    assert [g.source for g in got].count("coindesk") == 3 and got[0].id == 0 and got[1].id == 100

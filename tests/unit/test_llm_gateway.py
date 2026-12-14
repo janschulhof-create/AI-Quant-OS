@@ -377,3 +377,38 @@ def test_billing_pause_recovers_automatically_after_top_up(sf):
     assert g.availability()["status"] == "ACTIVE" and prov.probes == 1
     assert run(g).value == 7
     assert [e["status"] for e in reversed(g.recent_events())][-2:] == ["PAUSED_BILLING", "ACTIVE"]
+
+
+def test_replaced_key_skips_auth_cooldown_but_same_key_waits(sf):
+    """After an invalid key is replaced, the new key is probed at once; the old key keeps its cool-down."""
+    from aiq.agents.llm import AuthError
+    clock = Clock()
+    prov = ProbeProvider([AuthError("HTTP 401")])
+    g = LLMGateway(policy(), prov, sf, runtime_enabled=True, clock=clock, sleep=lambda s: None,
+                   credential_source="file:/run/secrets/anthropic_api_key (fingerprint aaaa1111)")
+    with pytest.raises(LLMUnavailable):
+        run(g)
+    assert g.availability()["status"] == "PAUSED_AUTH" and prov.probes == 0
+    # same credential after a restart: still inside the cool-down, no probe
+    same = LLMGateway(policy(), prov, sf, runtime_enabled=True, clock=clock, sleep=lambda s: None,
+                      credential_source="file:/run/secrets/anthropic_api_key (fingerprint aaaa1111)")
+    assert same.availability()["status"] == "PAUSED_AUTH" and prov.probes == 0
+    # replaced key (new fingerprint): probed immediately and resumes when valid
+    prov.probe_ok = True
+    new = LLMGateway(policy(), prov, sf, runtime_enabled=True, clock=clock, sleep=lambda s: None,
+                     credential_source="file:/run/secrets/anthropic_api_key (fingerprint bbbb2222)")
+    assert new.availability()["status"] == "ACTIVE" and prov.probes == 1
+
+
+def test_replaced_key_that_is_also_invalid_pauses_again(sf):
+    from aiq.agents.llm import AuthError
+    clock = Clock()
+    prov = ProbeProvider([AuthError("HTTP 401")], probe_ok=AuthError("HTTP 401"))
+    g = LLMGateway(policy(), prov, sf, runtime_enabled=True, clock=clock, sleep=lambda s: None,
+                   credential_source="env:ANTHROPIC_API_KEY (fingerprint aaaa1111)")
+    with pytest.raises(LLMUnavailable):
+        run(g)
+    new = LLMGateway(policy(), prov, sf, runtime_enabled=True, clock=clock, sleep=lambda s: None,
+                     credential_source="env:ANTHROPIC_API_KEY (fingerprint cccc3333)")
+    assert new.availability()["status"] == "PAUSED_AUTH" and prov.probes == 1
+    assert new.availability()["status"] == "PAUSED_AUTH" and prov.probes == 1   # now in its own cool-down

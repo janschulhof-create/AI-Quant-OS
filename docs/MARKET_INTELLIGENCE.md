@@ -89,7 +89,7 @@ Scheduled tasks (`config/schedules/default.yaml`): `intel_collect` hourly, `inte
   is raised).
 - Real collection is not possible from the development container (hosts refused by its egress proxy). It is
   verified on GitHub runners (CI job `intelligence`): three runs, 11–12 of 12 sources OK, 250–255 items each; GDELT
-  rate-limits repeated calls (HTTP 429). Real Claude API interpretation of a real collection: 3 runs, claude-haiku-5-5,
-  0.029 USD in total (`docs/evidence/MARKET_INTELLIGENCE_ACCEPTANCE.md`).
+  rate-limits repeated calls (HTTP 429). Real Claude API interpretation of a real collection: 4 runs, claude-haiku-5-5,
+  0.038 USD in total (`docs/evidence/MARKET_INTELLIGENCE_ACCEPTANCE.md`).
 - No strategy consumes intelligence yet; adding one requires prospective forward validation, since no point-in-time
   history exists before collection started.

@@ -178,6 +178,7 @@ jobs:
     # outage must not block merges, but the per-source result is visible in the log and uploaded as evidence.
     name: intelligence (public sources, informational)
     runs-on: ubuntu-24.04
+    permissions: {}            # handles untrusted network content: no token scopes, no secrets, no shared caches
     timeout-minutes: 15
     continue-on-error: true
     env:

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..config import load_yaml
@@ -21,8 +21,9 @@ def intelligence_view(sf: sessionmaker[Session], config_dir, *, limit: int = 200
         q = select(IntelItemRow).where(IntelItemRow.duplicate_status != "duplicate")
         if category:
             q = q.where(IntelItemRow.category == category)
-        items = [row_dict(r) for r in s.scalars(q.order_by(  # newest publication first (display only;
-                     func.coalesce(IntelItemRow.published_at, IntelItemRow.available_at).desc(),  # PIT uses available_at)
+        items = [row_dict(r) for r in s.scalars(q.order_by(  # newest first by the EARLIER of claimed publication and ingestion,
+                     case((IntelItemRow.published_at < IntelItemRow.available_at, IntelItemRow.published_at),
+                          else_=IntelItemRow.available_at).desc(),  # so future-dated claims cannot pin items on top
                      IntelItemRow.id.desc()).limit(limit))]
         latest: dict = {}
         for r in s.scalars(select(IntelConditionRow).order_by(IntelConditionRow.id.desc()).limit(60)):

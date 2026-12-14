@@ -254,7 +254,11 @@ class LLMGateway:
                 s.add(LLMRuntimeEventRow(ts=self.clock(), status=status, reason=reason[:1000]))
             (log.info if status == "ACTIVE" else log.warning)("AI research %s: %s", status, reason)
 
-    def _recent_failure(self) -> tuple[str, datetime] | None:
+    def _credential_tag(self) -> str:
+        """Non-secret marker (source + sha256 fingerprint prefix) of the credential an auth failure was seen with."""
+        return f"[credential {self.credential_source}] "
+
+    def _recent_failure(self) -> tuple[str, datetime, str] | None:
         """Most recent provider-level failure that has not been followed by a success."""
         with self.sf() as s:
             row = s.scalar(select(UsageRow).where(UsageRow.status.in_(["ok", "auth_error", "billing_error", "unavailable",
@@ -263,7 +267,7 @@ class LLMGateway:
         if row is None or row.status in ("ok", "probe_ok"):
             return None
         ts = row.ts if row.ts.tzinfo else row.ts.replace(tzinfo=UTC)
-        return row.status, ts
+        return row.status, ts, row.detail or ""
 
     def availability(self, probe: bool = True) -> dict:
         """Decide whether paid AI research may run now. Every state change is recorded in llm_runtime_events.
@@ -291,10 +295,12 @@ class LLMGateway:
             status, reason = "PAUSED_BUDGET", (f"monthly cap reached: {spent_m:.4f}/{b['monthly_usd']} USD; "
                                                "resumes next UTC month")
         elif (fail := self._recent_failure()) is not None:
-            kind, ts = fail
+            kind, ts, detail = fail
             wait = self.p.auth_cooldown_seconds if kind in ("auth_error", "billing_error") \
                 else self.p.provider_cooldown_seconds
-            if now < ts + timedelta(seconds=wait):
+            # an auth failure only pauses the credential it was seen with: a replaced key is probed at once
+            replaced_key = kind == "auth_error" and not detail.startswith(self._credential_tag())
+            if not replaced_key and now < ts + timedelta(seconds=wait):
                 status = {"auth_error": "PAUSED_AUTH", "billing_error": "PAUSED_BILLING"}.get(kind, "PAUSED_PROVIDER")
                 reason = f"last API failure ({kind}) at {ts.isoformat()}; next probe after {wait}s cooldown"
             elif probe and hasattr(self.provider, "probe"):
@@ -303,7 +309,8 @@ class LLMGateway:
                     self.provider.probe(model)
                     self._record(agent="runtime", model=model, status="probe_ok", request_hash="probe")
                 except AuthError as exc:
-                    self._record(agent="runtime", model=model, status="auth_error", request_hash="probe", detail=str(exc))
+                    self._record(agent="runtime", model=model, status="auth_error", request_hash="probe",
+                                 detail=self._credential_tag() + str(exc))
                     status, reason = "PAUSED_AUTH", f"probe failed: {exc}"
                 except (TransientProviderError, FatalProviderError) as exc:
                     self._record(agent="runtime", model=model, status="unavailable", request_hash="probe",
@@ -427,7 +434,7 @@ class LLMGateway:
                     except AuthError as exc:
                         st = "billing_error" if isinstance(exc, BillingError) else "auth_error"
                         self._settle(rid, status=st, latency_ms=int((time.monotonic() - t0) * 1000),
-                                     detail=str(exc)[:500])
+                                     detail=(self._credential_tag() + str(exc))[:1000])
                         settled = True
                         raise LLMUnavailable(f"{model}: {exc}") from exc
                     except (FatalProviderError, ValidationError) as exc:

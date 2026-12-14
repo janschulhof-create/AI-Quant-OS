@@ -8,6 +8,7 @@ Cost: one bounded call per run (cheap tier), counted against the existing daily 
 """
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
@@ -47,6 +48,46 @@ class IntelAssessment(BaseModel):
     speculation: list[str] = Field(max_length=5, description="explicitly speculative points, if any")
     possible_prompt_injection: bool
     summary: str = Field(max_length=1200)
+
+
+_STOP = {"that", "this", "with", "from", "have", "were", "been", "will", "about", "after", "into", "their", "they",
+         "than", "more", "says", "said", "reports", "report", "reported", "items", "item", "source", "sources",
+         "according", "also", "over", "under", "which", "while", "would", "could", "there", "these", "those"}
+_NUM = re.compile(r"\d{4}-\d{2}-\d{2}|\d+(?:[.,]\d+)*")   # ISO dates are one token, not three numbers
+
+
+def _stems(text: str) -> set[str]:
+    return {w[:5] for w in re.findall(r"[a-z]{4,}", text.lower()) if w not in _STOP}
+
+
+def _numbers(text: str) -> set[str]:
+    return {n.replace(",", "") for n in _NUM.findall(text)}
+
+
+def support_text(item) -> str:
+    """What an item actually says, plus its own metadata (source, claimed publication date)."""
+    def fmt(d) -> str:                                 # the item's own date, also as "Dec 4" / "December 4"
+        return f"{d.date().isoformat()} {d:%b} {d.day} {d:%B} {d.year}" if d else ""
+    return (f"{item.source} {fmt(item.published_at)} {fmt(getattr(item, 'event_at', None))} "
+            f"{item.title} {item.summary}")
+
+
+def _without_item_refs(text: str) -> str:
+    """Drop citation markers such as "(item 133)", "items 165, 164" or "[item_id=7]"; they are not claims."""
+    return re.sub(r"\b(?:items?|item_id)\s*[=:]?\s*\d+(?:\s*(?:,|and|&)\s*\d+)*", " ", text, flags=re.I)
+
+
+def claim_support(claim: str, evidence: str, min_overlap: float = 0.4) -> dict:
+    """Deterministic check that a claim is supported by its evidence text, not merely that a citation exists:
+    every number in the claim must occur in the evidence, and at least `min_overlap` of the claim's content-word
+    stems must occur there. A heuristic: it catches invented figures and unrelated citations, not subtle
+    misreadings, so supported claims remain labelled as AI interpretation."""
+    claim = _without_item_refs(claim)
+    cs, es = _stems(claim), _stems(evidence)
+    overlap = len(cs & es) / len(cs) if cs else 1.0
+    missing = sorted(_numbers(claim) - _numbers(evidence))
+    return {"overlap": round(overlap, 2), "numbers_missing": missing,
+            "supported": overlap >= min_overlap and not missing}
 
 
 def balanced_selection(pool: list, n: int) -> list:
@@ -109,14 +150,20 @@ class MarketIntelligenceAgent:
                                      schema=IntelAssessment, untrusted=blocks)
         except Exception as exc:  # noqa: BLE001 - recorded; NO TRADE / no assessment is a valid outcome
             return self._store(now, start, ids, None, "failed", {"error": f"{type(exc).__name__}: {str(exc)[:300]}"})
-        allowed = set(ids)
-        events = []
+        by_id = {i.id: i for i in items}
+        events, unsupported = [], []
         for e in out.key_events:
-            cited = [i for i in e.item_ids if i in allowed]
-            if cited:                                    # uncited / invented references are dropped
-                events.append({**e.model_dump(), "item_ids": cited})
-        data = {**out.model_dump(), "key_events": events,
-                "dropped_events": len(out.key_events) - len(events),
+            cited = [i for i in e.item_ids if i in by_id]
+            if not cited:                                # uncited / invented references are dropped
+                continue
+            sup = claim_support(e.fact, " ".join(support_text(by_id[i]) for i in cited))
+            ev = {**e.model_dump(), "item_ids": cited, "support": sup}
+            (events if sup["supported"] else unsupported).append(ev)
+        corpus = " ".join(support_text(i) for i in items) + " " + measured
+        free_text = " ".join([out.summary, *out.risk_warnings, *out.upcoming_events])
+        data = {**out.model_dump(), "key_events": events, "unsupported_events": unsupported,
+                "dropped_events": len(out.key_events) - len(events) - len(unsupported),
+                "uncited_numbers": sorted(_numbers(_without_item_refs(free_text)) - _numbers(corpus)),
                 "injection_flags_in_inputs": sorted({f for i in items for f in (i.injection_flags or [])}),
                 "label": "AI interpretation of the cited observed items; not observed data, not a trading signal"}
         return self._store(now, start, ids, out, "ok", data)

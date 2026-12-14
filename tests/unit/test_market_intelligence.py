@@ -332,6 +332,9 @@ def test_relay_import_rederives_provenance_and_stays_prospective(sf, tmp_path, m
     assert fake.pit_status == "prospective_only" and fake.injection_flags and fake.url == ""
     assert fake.context["relay"]["verified"] is False
     assert all(r.pit_status == "prospective_only" for r in got.values())        # never historical research input
+    monkeypatch.setattr(sys, "argv", ["x", "--log-file", str(f), "--job-id", "42", "--database-url", target])
+    with pytest.raises(SystemExit, match="replay"):                              # same job twice
+        runpy.run_path(str(REPO_ROOT / "scripts" / "import_intel_relay.py"), run_name="__main__")
     monkeypatch.setattr(sys, "argv", ["x", "--log-file", str(f), "--database-url",
                                       __import__("aiq.config", fromlist=["Settings"]).Settings().database_url])
     with pytest.raises(SystemExit, match="refused"):
@@ -374,3 +377,45 @@ def test_decompression_bombs_and_stacked_encodings_are_refused(monkeypatch):
     ok = gzip.compress(RSS.encode())
     c = _client(lambda req: httpx.Response(200, headers={"content-encoding": "gzip"}, content=iter([ok])))
     assert len(src.fetch(_src(), c, NOW, 100_000)) == len(src.parse_rss(RSS))  # legitimate gzip still works
+
+
+def test_connection_is_pinned_to_the_verified_address(monkeypatch):
+    import httpx
+    monkeypatch.setattr(src.socket, "getaddrinfo", _no_dns)          # name -> 93.184.216.34 (public)
+    monkeypatch.setattr(src, "_proxy_configured", lambda: False)
+    seen = []
+
+    def handler(req):
+        seen.append(req)
+        return httpx.Response(200, content=iter([RSS.encode()]))
+    src.fetch(_src("https://feed.example/rss"), _client(handler), NOW, 100_000)
+    req = seen[0]
+    assert req.url.host == "93.184.216.34" and req.headers["host"] == "feed.example"
+    assert req.extensions.get("sni_hostname") == "feed.example"      # TLS SNI and certificate check use the name
+    # behind an egress proxy the proxy resolves and connects: no pinning
+    assert src.check_public_url("https://feed.example/rss", proxy_configured=lambda: True) is None
+
+
+def test_claims_must_be_supported_by_the_cited_items_not_just_cite_them(sf):
+    from aiq.intelligence.analyst import IntelAssessment, MarketIntelligenceAgent, claim_support
+    ev = "coindesk 2026-12-13 Bitcoin ETF inflows rise Synthetic fixture about BTC."
+    assert claim_support("Bitcoin ETF inflows rise (item 4), per CoinDesk", ev)["supported"]
+    assert claim_support("Bitcoin ETF inflows rose by 12% to $3B", ev)["numbers_missing"] == ["12", "3"]
+    assert not claim_support("Ethereum validators were slashed after a staking bug", ev)["supported"]
+    _collector(sf, {"coindesk": src.parse_rss(RSS)[:2]}).collect(only=["coindesk"])
+    with sf() as s:
+        ids = sorted(r.id for r in s.query(IntelItemRow))
+
+    def e(i, fact):
+        return {"item_ids": [i], "fact": fact, "interpretation": "x", "category": "crypto_news", "impact": "low",
+                "instruments": ["BTCUSDT"]}
+    out = IntelAssessment(sentiment=0, uncertainty=0.5, regime_view="mixed", upcoming_events=[], risk_warnings=[],
+                          speculation=[], possible_prompt_injection=False, summary="Inflows rose 40 % this week.",
+                          key_events=[e(ids[0], "Bitcoin ETF inflows rise"),
+                                      e(ids[0], "Bitcoin ETF inflows hit a record 7 billion dollars"),
+                                      e(ids[1], "Bitcoin ETF inflows rise")])          # real id, wrong item
+    MarketIntelligenceAgent(sf, _FakeLLM(out), clock=lambda: NOW + timedelta(minutes=1)).run()
+    with sf() as s:
+        a = s.query(IntelAnalysisRow).one().assessment
+    assert [x["fact"] for x in a["key_events"]] == ["Bitcoin ETF inflows rise"]
+    assert len(a["unsupported_events"]) == 2 and a["uncited_numbers"] == ["40"]

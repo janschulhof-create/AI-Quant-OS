@@ -52,11 +52,15 @@ export default function Intelligence() {
             <p className="muted" style={{ fontSize: 12 }}>{d.ai.label} · model {latest.model} · window {ts(latest.window_start)} → {ts(latest.window_end)} · {latest.item_ids.length} items</p>
             <p>{latest.assessment.summary}</p>
             {latest.assessment.possible_prompt_injection && <div className="error">The agent flagged possible prompt injection in the inputs.</div>}
+            {(latest.assessment.unsupported_events?.length > 0 || latest.assessment.uncited_numbers?.length > 0) && <div className="error">
+              Claim check: {latest.assessment.unsupported_events?.length || 0} event(s) not supported by their cited items were withheld
+              {latest.assessment.uncited_numbers?.length > 0 ? `; numbers without a source in the summary: ${latest.assessment.uncited_numbers.join(", ")}` : ""}.</div>}
             <Table rows={latest.assessment.key_events} cols={[
               { key: "fact", label: "Reported fact (cited)", render: (r) => short(r.fact, 160) },
               { key: "interpretation", label: "AI interpretation", render: (r) => short(r.interpretation, 160) },
               { key: "impact", label: "Impact", render: (r) => <Badge v={r.impact} tone={r.impact === "high" ? "critical" : r.impact === "medium" ? "warning" : "info"} /> },
               { key: "item_ids", label: "Items", render: (r) => r.item_ids.join(", ") },
+              { key: "support", label: "Support", render: (r) => r.support ? <Badge v={`${Math.round(r.support.overlap * 100)} %`} tone={r.support.supported ? "ok" : "warning"} /> : "" },
             ]} />
             {latest.assessment.risk_warnings?.length > 0 && <><h2 style={{ marginTop: 10 }}>Risk warnings (AI)</h2><ul>{latest.assessment.risk_warnings.map((w: string, i: number) => <li key={i}>{w}</li>)}</ul></>}
             {latest.assessment.speculation?.length > 0 && <><h2 style={{ marginTop: 10 }}>Speculation (AI, explicitly uncertain)</h2><ul>{latest.assessment.speculation.map((w: string, i: number) => <li key={i} className="muted">{w}</li>)}</ul></>}

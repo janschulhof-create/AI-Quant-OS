@@ -1,7 +1,8 @@
 # Market Intelligence — real end-to-end acceptance (§6.8)
 
 Date: 2026-12-14 (UTC). Owner instruction of 2026-12-14, item 3. Branch `claude/project-thread-em1245` (PR #14).
-Provider request ids are shortened (redacted) as required by CLAUDE.md.
+Provider message and request ids are replaced by stable hashes (`msg_redacted_<sha8>`, `req_redacted_<sha8>`) as
+required by CLAUDE.md.
 
 ## 1. Where each step ran, and why
 
@@ -50,14 +51,15 @@ local archive ends 2026-11-30 (320–343 h old). These conditions describe holdo
 
 ## 4. AI interpretation (real API calls)
 
-| Run | Trigger | Model | Request id (shortened) | Input tok | Output tok | Cost USD | Result |
+| Run | Trigger | Model | Message / request id (redacted) | Input tok | Output tok | Cost USD | Result |
 |---|---|---|---|---|---|---|---|
-| 1 | `aiq intel analyze` | claude-haiku-5-5 | msg_011Ci1AE… | 11 127 | 1 253 | 0.00870 | ok, 3 events, sentiment 0.0, uncertainty 0.9 |
-| 2 | `aiq intel analyze` (after fix below) | claude-haiku-5-5 | msg_011Ci1AH… | 10 577 | 1 671 | 0.00947 | ok, 7 events, sentiment -0.4, uncertainty 0.7 |
-| 3 | scheduler (`intel_analyze` task) | claude-haiku-5-5 | msg_011Ci1AL… | 10 950 | 2 051 | 0.01060 | ok, 8 events, sentiment -0.4, uncertainty 0.7 |
-| 4 | scheduler, fresh database, hardened importer | claude-haiku-5-5 | msg_011Ci1Bi… | 10 577 | 1 686 | 0.00950 | ok, 8 events, sentiment -0.4, uncertainty 0.7, 0 dropped |
+| 1 | `aiq intel analyze` | claude-haiku-5-5 | msg_redacted_006792a4 \| req_redacted_4a4e38ee | 11 127 | 1 253 | 0.00870 | ok, 3 events, sentiment 0.0, uncertainty 0.9 |
+| 2 | `aiq intel analyze` (after fix below) | claude-haiku-5-5 | msg_redacted_ae1a79d7 \| req_redacted_cf901a63 | 10 577 | 1 671 | 0.00947 | ok, 7 events, sentiment -0.4, uncertainty 0.7 |
+| 3 | scheduler (`intel_analyze` task) | claude-haiku-5-5 | msg_redacted_1351d257 \| req_redacted_ba56d76f | 10 950 | 2 051 | 0.01060 | ok, 8 events, sentiment -0.4, uncertainty 0.7 |
+| 4 | scheduler, fresh database, hardened importer | claude-haiku-5-5 | msg_redacted_9b4395b3 \| req_redacted_1b108440 | 10 577 | 1 686 | 0.00950 | ok, 8 events, sentiment -0.4, uncertainty 0.7, 0 dropped |
+| 5 | `aiq intel analyze`, with the claim-support check (§4a) | claude-haiku-5-5 | msg_redacted_a3921fc2 \| req_redacted_edc27387 | 10 950 | 2 127 | 0.01079 | ok, 11 supported events, 1 withheld (false positive, fixed), sentiment -0.3 |
 
-Total 0.03827 USD, recorded in `llm_usage` and counted against the unchanged 2 USD/day and 30 USD/month caps
+Total 0.04906 USD, recorded in `llm_usage` and counted against the unchanged 2 USD/day and 30 USD/month caps
 (cheap tier = lowest-cost suitable model; per-agent budget 60 000 tokens/day inside the global budget).
 
 Defect found by run 1 and fixed: items were chosen by source reliability, so the 40 slots went to official SEC, CFTC
@@ -79,6 +81,47 @@ Spot check of run 2 against the stored items: item 1 (CoinDesk, "forced selling 
 "snaps 9-week losing streak with nearly 3 % gain"), 58 (Decrypt, "slides under $46K … quantum fears"),
 170 (Fear & Greed 6, Extreme Fear), 27 (Cointelegraph/Chainalysis, $30B moved from quantum-vulnerable addresses),
 213 (Kraken, Conflux deposits suspended): each reported fact matches the cited item's title and summary.
+
+## 4a. Do the citations support the claims? (owner review point)
+
+A citation that exists is not enough. Since this change every key event is checked deterministically against the
+text of the items it cites (title, summary, source and the item's own date): every number in the claim must occur
+in that text (ISO dates count as one token, citation markers like "item 133" are ignored), and at least 40 % of the
+claim's content-word stems must occur there. Events that fail are withheld from `key_events` and stored under
+`unsupported_events` with the reason; numbers in the free-text summary, warnings and event list that occur in no
+given item and no platform measurement are listed as `uncited_numbers`. The dashboard shows a support score per
+event and a warning when anything was withheld. This is a heuristic: it catches invented figures and citations of
+unrelated items, not subtle misreadings, so everything stays labelled as AI interpretation.
+
+Applied retroactively to the stored real runs: runs 2–4 had every event supported and no uncited numbers. Run 1
+(before the balanced-input fix) had all events supported, but its summary contained two invented counts ("43 items",
+"about 36" releases; the agent had been given 40) and bare item numbers; the check flags both. Run 5 (real call with
+the check active) withheld 1 of 12 events: a correct CFTC event whose dates ("Dec 1/3/4") came from the items'
+publication dates, which the check did not yet accept in that form. The evidence text now includes the item's own
+date as "Dec 4"/"December 4"; re-checked, all 12 events are supported. Manual comparison of run 5 with the cited items
+(items 1, 3, 27, 28, 58, 95, 96, 166–169, 170, 172, 212, 213): each claim states what the cited title/summary says;
+the Fed event correctly notes that the items carry titles only.
+
+Test: `test_claims_must_be_supported_by_the_cited_items_not_just_cite_them` (invented figures, a real id of the wrong
+item, an unsupported number in the summary).
+
+## 4b. Security review points of the owner (2026-12-14)
+
+| Point | Implementation | Evidence |
+|---|---|---|
+| SSRF | https on port 443 to public hosts only; literal private, loopback, link-local, CGNAT, metadata, multicast, reserved; internal names; URL credentials refused | 22 parametrised targets |
+| DNS rebinding, resolution-to-connection consistency | without a proxy the name is resolved once, every answer must be public, and the TCP connection is **pinned** to the verified address (Host header and TLS SNI / certificate check keep the name) | `test_connection_is_pinned_to_the_verified_address`; real runs on GitHub runners use this path |
+| IPv4 / IPv6 handling | IPv4-mapped, IPv4-compatible, 6to4, Teredo, NAT64 and legacy numeric IPv4 forms (hex, octal, integer, short) refused | parametrised targets |
+| Proxy boundary | with an HTTPS egress proxy (development container) the proxy resolves and connects; its allow-list is the boundary (it refuses every source host here); literal and internal targets are refused before the proxy | `test_unresolvable_names_need_an_egress_proxy` |
+| Redirects | never followed (`follow_redirects=False`), refused with the status | `test_redirects_are_refused` |
+| Decompression | platform-side decoding with an output limit; one identity/gzip/deflate layer only | `test_decompression_bombs_and_stacked_encodings_are_refused` |
+| Response size | raw and decoded bytes capped while streaming; Content-Length checked first | `test_oversized_streamed_response_is_abandoned` |
+| Source provenance | only sources from the register; reliability, tier, category, kind come from config, never from content | collector + relay tests |
+| Relay import authentication, replay | log fetched from this repository's Actions API with GitHub authentication; job must be a successful `intelligence` job of `ci`; the same job is refused a second time per database; rows re-derived and prospective-only | `test_relay_import_rederives_provenance_and_stays_prospective` |
+| Prompt injection | items passed as untrusted blocks with injection flags; agent has no tools; schema-validated output; claims checked against sources; tool gateway hard-denies trading, risk, config, secrets | hostile-content test, agent tests |
+
+Residual risks: DNS answers can change after the request (pinning covers the request itself); behind a proxy the
+proxy's resolution is trusted; the claim check is lexical.
 
 ## 5. Scheduled execution
 

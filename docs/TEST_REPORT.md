@@ -5,8 +5,8 @@
   `6d774e7`): `uv run pytest` on PostgreSQL 16 + real data **431 passed, 2 skipped**; main CI all success
   (`docs/evidence/POST_MERGE_PR13_ACCEPTANCE.md`).
 - Branch `claude/project-thread-em1245` (PR #14): `tests/unit/test_market_intelligence.py` 40 passed (new: hostile-source cases incl.
-  decompression bombs and 22 internal targets, relay import re-derivation, balanced selection). Real acceptance: 4 real Claude API calls
-  (claude-haiku-5-5, 0.038 USD), scheduler, dashboard (`docs/evidence/MARKET_INTELLIGENCE_ACCEPTANCE.md`).
+  decompression bombs and 22 internal targets, relay import re-derivation, balanced selection). Real acceptance: 5 real Claude API calls
+  (claude-haiku-5-5, 0.049 USD), scheduler, dashboard (`docs/evidence/MARKET_INTELLIGENCE_ACCEPTANCE.md`).
   Full suite on the PR branch after the security-review corrections (PostgreSQL 16, real data): **462 passed,
   2 skipped**, exit 0; ruff clean.
 

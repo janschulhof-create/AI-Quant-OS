@@ -7,6 +7,8 @@ Safeguards (the input is treated as untrusted, nothing in it is trusted as prove
   this repository's `ci` workflow, be named `intelligence…` and have completed successfully. (`--log-file` exists for
   tests only and marks every row `relay.verified = false`.)
 - An explicit `--database-url` is required and the configured application database is refused.
+- Authentication of the source is GitHub's: the log is fetched with the operator's GitHub credentials from this
+  repository's Actions API. Replay: a job already imported into the target database is refused.
 - Source register facts (kind, category, reliability, tier) are re-derived from config/intelligence/sources.yaml;
   unknown sources are refused. Injection flags and instruments are recomputed; links are re-sanitised.
 - Point-in-time: in the target database the system only holds the item from the import time, so `available_at` is
@@ -65,6 +67,15 @@ def extract(lines: list[str]) -> list[dict]:
         elif inside and s.startswith("{"):
             out.append(json.loads(s))
     return out
+
+
+def already_imported(sf, job_id: str) -> bool:
+    """Replay protection: one import per GitHub job and target database."""
+    with sf() as s:
+        for ctx in s.scalars(select(IntelItemRow.context)):
+            if isinstance(ctx, dict) and str((ctx.get("relay") or {}).get("job_id")) == job_id:
+                return True
+    return False
 
 
 def _dt(v):
@@ -128,6 +139,8 @@ def main() -> int:
         raise SystemExit("--job-id is required")
     sf = make_session_factory(a.database_url)
     Base.metadata.create_all(sf.kw["bind"], tables=[IntelItemRow.__table__])
+    if meta.get("job_id") and already_imported(sf, str(meta["job_id"])):
+        raise SystemExit(f"refused: job {meta['job_id']} was already imported (replay)")
     print(json.dumps(import_rows(extract(lines), sf, meta, datetime.now(UTC))))
     return 0
 

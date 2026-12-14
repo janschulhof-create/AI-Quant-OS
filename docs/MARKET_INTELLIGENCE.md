@@ -53,6 +53,10 @@ metadata), `fingerprint` (SHA-256 of normalised title + canonical URL), `content
   link-local, CGNAT and metadata addresses, internal names and URL credentials refused, DNS answers checked),
   redirects refused, body streamed and abandoned past the byte cap, XML parsed with `defusedxml`, only `http(s)`
   links kept, per-source item cap; failures recorded in `connector_health` with cooldown.
+- Connection pinned to the verified address when no egress proxy is used (DNS-rebinding protection).
+- Claims: every AI key event is checked against the text of the items it cites (numbers must occur there, content
+  words must overlap); unsupported events are withheld and shown as such; numbers in the summary without a source
+  are listed.
 - Agent input: items are selected round-robin across sources (newest first within a source), so one source cannot
   crowd out the others.
 - Prompt injection: items go to the agent as `UntrustedContent` blocks; `INJECTION_PATTERNS` matches are stored in
@@ -89,7 +93,7 @@ Scheduled tasks (`config/schedules/default.yaml`): `intel_collect` hourly, `inte
   is raised).
 - Real collection is not possible from the development container (hosts refused by its egress proxy). It is
   verified on GitHub runners (CI job `intelligence`): three runs, 11–12 of 12 sources OK, 250–255 items each; GDELT
-  rate-limits repeated calls (HTTP 429). Real Claude API interpretation of a real collection: 4 runs, claude-haiku-5-5,
-  0.038 USD in total (`docs/evidence/MARKET_INTELLIGENCE_ACCEPTANCE.md`).
+  rate-limits repeated calls (HTTP 429). Real Claude API interpretation of a real collection: 5 runs, claude-haiku-5-5,
+  0.049 USD in total (`docs/evidence/MARKET_INTELLIGENCE_ACCEPTANCE.md`).
 - No strategy consumes intelligence yet; adding one requires prospective forward validation, since no point-in-time
   history exists before collection started.

@@ -227,7 +227,7 @@ See `docs/TEST_REPORT.md`:
 | Continuous research and improvement; NO TRADE doesn't stop research | ✅ | `test_no_trade_does_not_stop_research_*`, real 14-cycle run |
 | Automatic operational recovery | ✅ | Leases, watchdogs, restart recovery (real) |
 | Champion–Challenger with independent forward testing | 🟡 | Champion–challenger + one-time ledgered holdout confirmation (`test_champion_challenger_*`); champions auto-enrol in paper + forward validation 🧪 (`test_registry_paper_strategies_are_enrolled_automatically`) |
-| Autonomous paper trading, promotion, reallocation, execution, suspension/retirement, staged capital | 🟡 | Paper: scheduled `paper_step`/`paper_reconcile`/`paper_audit`, auto-enrolment, reallocation, suspension 🧪. Promotion to live and staged capital ❌ (owner only, Phase 7) |
+| Autonomous paper trading, promotion, reallocation, execution, suspension/retirement, staged capital | 🟡 | Paper: scheduled `paper_step`/`paper_reconcile`/`paper_audit`, auto-enrolment, reallocation, suspension 🧪; autonomous VALIDATED → PAPER_TRADING promotion through the deterministic, ledgered promotion gate (`registry/promotion.py`, `config/promotion.yaml`, `aiq promotion`; `tests/integration/test_paper_promotion.py` 18, `docs/evidence/AUTONOMOUS_PAPER_PROMOTION.md`) 🧪, no real candidate promoted yet (all real runs NO TRADE). Promotion to live and staged capital ❌ (owner only, Phase 7) |
 | Never expand capital, limits, leverage or permissions without approval | ✅ | No code path can; config changes need owner (CLAUDE.md, tests) |
 | AI code never touches production infrastructure / bypasses pipeline | ✅ | Sandbox, no deployment tools for agents |
 | Rollback, emergency suspension, immutable audit logs | 🟡 | Kill switch + ledger ✅; ML model rollback ✅ (automatic on drift, `test_scheduled_drift_check_*`); strategy-version rollback ❌ |
@@ -269,7 +269,7 @@ real; Docker build + Compose start verified on GitHub-hosted CI; fresh public ma
 | 6 | Authentication + role-based access control (§16, §17) | 🧪 owner Ed25519 ✅; dashboard users, roles, sessions, lockout, audit (`src/aiq/api/auth.py`) | — |
 | 7 | Market Intelligence Agent (§6.8) | ✅ merged (PR #13) and accepted with real sources + real API (`docs/evidence/MARKET_INTELLIGENCE_ACCEPTANCE.md`) | — |
 | 8 | Champion–Challenger lifecycle with forward testing (§26) | 🟡 | forward-test gate for challengers (needs 2–3) |
-| 9 | Autonomous paper promotion and replacement (§26) | 🟡 | after 3/8 |
+| 9 | Autonomous paper promotion and replacement (§26) | 🟡 promotion gate 🧪; replacement via champion slot | after 3/8 |
 | 10 | Portfolio optimisation (§6.10) | 🟡 inverse-vol + caps | correlation/risk-budget optimiser when ≥2 strategies |
 | 11 | Full Autonomy Mode integration (§26) | 🟡 switch + mandate binding, **disabled** | stays disabled; only with owner-signed authorisation |
 | 12 | ML in the strategy lifecycle (§9) | ❌ none eligible | re-run study protocol v2 |

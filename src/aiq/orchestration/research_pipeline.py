@@ -27,6 +27,7 @@ from ..market_data.store import load_dataset
 from ..optimization.grid import run_grid
 from ..registry.db import DuplicateHypothesis, Registry, make_session_factory
 from ..registry.lifecycle import Actor, State
+from ..registry.promotion import gates_digest
 from ..strategies.library import BENCHMARKS, STRATEGIES
 from ..validation.critic import evaluate_gates
 from ..validation.lookahead import check_lookahead
@@ -241,6 +242,7 @@ def judge_and_record(reg: Registry, r: dict, gates: dict, n_trials: int, trial_v
     evidence = {k: r[k] for k in ("oos", "cost_stress", "benchmarks", "lookahead", "walk_forward",
                                   "optimization", "deflated_sharpe", "dsr_contexts", "n_trials_run", "dataset_id")}
     evidence["decision"] = decision
+    evidence["validation_config_digest"] = gates_digest(gates)  # the thresholds this verdict was judged under
     evidence["symbol"], evidence["timeframe"] = j["symbol"], j["timeframe"]
     reg.record_experiment(sid, r["config_hash"], r["dataset_id"], "validation", "critic_verdict", evidence)
     if decision["verdict"] == "APPROVED_FOR_PAPER":

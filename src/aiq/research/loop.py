@@ -41,6 +41,7 @@ from ..orchestration.research_pipeline import evaluate_strategy, judge_and_recor
 from ..orchestration.task_store import TaskRow, TaskStore
 from ..registry.db import Base, ExperimentRow, HoldoutAccessRow, Registry, _clean, utcnow
 from ..registry.lifecycle import Actor, State
+from ..registry.promotion import gates_digest
 from ..validation.critic import evaluate_gates
 from ..validation.splits import ResearchSplits
 from .spec import MEAN_REVERSION, ComposedStrategy, Entry, StrategySpec, all_structures
@@ -322,6 +323,19 @@ class ResearchLoop:
         except OSError:  # read-only consumers (dashboard) never write cycle reports
             log.warning("reports dir %s is not writable; cycle reports disabled here", settings.reports_dir)
 
+    @property
+    def promotion_gate(self):
+        if getattr(self, "_promotion_gate", None) is None:
+            from ..registry.promotion import PaperPromotionGate
+            from ..risk.persistence import PersistentKillSwitch
+            account = load_yaml(self.settings.config_dir / "paper.yaml")["account"]
+
+            def mode() -> str:
+                return PersistentKillSwitch(self.sf, scope=f"paper:{account}").refresh().value
+            self._promotion_gate = PaperPromotionGate(self.reg, self.settings.config_dir, kill_switch_mode=mode,
+                                                      clock=self.clock)
+        return self._promotion_gate
+
     def handlers(self) -> dict:
         return {"research_cycle": self.research_cycle, "evaluate_candidate": self.evaluate_candidate,
                 "cycle_finalize": self.cycle_finalize, "strategy_monitor": self.strategy_monitor,
@@ -580,6 +594,17 @@ class ResearchLoop:
             return self._event(slot, "challenger_not_better", sid, {"champion": champ.strategy_id, "oos_sharpe": sr})
         if used is not None:
             return self._event(slot, "holdout_already_used", sid, {})
+        # deterministic promotion gate BEFORE the one-time holdout access: a blocked candidate never consumes it
+        try:
+            gate = self.promotion_gate
+        except Exception as exc:  # noqa: BLE001 - unreadable promotion policy: block, keep finalizing the cycle
+            log.error("paper promotion gate unavailable: %s", exc)
+            return self._event(slot, "promotion_blocked", sid, {"failed": ["gate_unavailable"],
+                                                               "error": f"{type(exc).__name__}: {exc}"[:300]})
+        decision = gate.evaluate(c, replacing=champ.strategy_id if champ else None)
+        gate.record(decision, c["metrics"].get("config_hash", ""))
+        if not decision.eligible:
+            return self._event(slot, "promotion_blocked", sid, {"failed": decision.failed})
         df, ds_id = load_dataset(self.settings.data_dir, spec.symbol, spec.timeframe)
         cfg_hash = c["metrics"]["config_hash"]
         hist, w = ResearchSplits(self.rcfg).history_until(
@@ -606,7 +631,13 @@ class ResearchLoop:
                 "paper only, prospective validation required" if not hm["direct_llm_exposure"] else
                 "passed holdout check, which is NOT an unbiased test for an LLM-assisted candidate (model knowledge "
                 "may cover the holdout period); paper only, prospective validation required")
-        self.reg.transition(sid, State.PAPER_TRADING, Actor.CRITIC, note, hm)
+        # re-check right before the transition: the kill switch, capacity or state may have changed meanwhile
+        decision = gate.evaluate(c, replacing=champ.strategy_id if champ else None)
+        gate.record(decision, c["metrics"].get("config_hash", ""))
+        if not decision.eligible:
+            return self._event(slot, "promotion_blocked", sid, {"failed": decision.failed, "after_holdout": True, **hm})
+        self.reg.transition(sid, State.PAPER_TRADING, Actor.CRITIC, note,
+                            {**hm, "promotion_gate": decision.as_dict()})
         if champ is not None:
             self.reg.transition(champ.strategy_id, State.RETIRED, Actor.AUDITOR, f"replaced by challenger {sid}")
         with self.sf.begin() as s:
@@ -654,7 +685,8 @@ class ResearchLoop:
             r["deflated_sharpe"] = deflated_sharpe(o["sharpe_per_period"], o["bars"], o["skew"], o["kurtosis"],
                                                    len(all_sr), var_ann / BARS_PER_YEAR[spec.timeframe])
             d = evaluate_gates(r, self.gates)
-            ev = {"decision": d, "dsr": r["deflated_sharpe"], "n_trials": len(all_sr), "params": r["selected_params"]}
+            ev = {"decision": d, "dsr": r["deflated_sharpe"], "n_trials": len(all_sr), "params": r["selected_params"],
+                  "validation_config_digest": gates_digest(self.gates)}
             self.reg.record_experiment(c["strategy_id"], r["config_hash"], r["dataset_id"], "validation",
                                        "monitor_verdict", ev)
             if d["failed_hard"]:

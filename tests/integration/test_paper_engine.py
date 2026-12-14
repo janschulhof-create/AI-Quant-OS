@@ -160,9 +160,11 @@ def test_registry_paper_strategies_are_enrolled_automatically(tmp_path):
     sid = make_paper_strategy(p["reg"], "gen:auto-enrol")
     with p["sf"].begin() as s:
         s.add(CandidateRow(fingerprint="f" * 64, strategy_id=sid, origin="generator", spec=SPEC, status="EVALUATED",
-                           verdict="APPROVED_FOR_PAPER", metrics={"params": PARAMS, "oos_max_drawdown": -0.2}))
+                           verdict="APPROVED_FOR_PAPER", metrics={"params": PARAMS, "oos_max_dd": -0.2}))
     rep = p["engine"].step(bar_close(df, 120))
     assert rep["enrollments"]["enrolled"] == [sid]
+    # the research loop's key (oos_max_dd) reaches the frozen enrolment: the prospective drawdown check is active
+    assert p["engine"].enrollments()[0].validation_max_drawdown == -0.2
     p["reg"].transition(sid, State.RETIRED, __import__("aiq.registry.lifecycle", fromlist=["Actor"]).Actor.OWNER, "t")
     rep = p["engine"].step(bar_close(df, 121))
     assert rep["enrollments"]["deactivated"] == [sid]

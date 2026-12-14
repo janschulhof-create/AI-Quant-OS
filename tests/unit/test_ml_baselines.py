@@ -258,9 +258,16 @@ def test_production_activation_requires_a_signed_owner_token(tmp_path, owner):
     reg.verifier = owner.verifier(sf)
     v = reg.register("k", make_model("logistic", {"alpha": 1.0}).fit(X, y), MAN)
     _evaluate(reg, sf, "k", v)
+    art = reg.manifest("k", v)["artifact_sha256"]
+    with pytest.raises(PromotionRefused, match="prospective"):     # mandatory prospective validation first
+        reg.activate("k", v, "critic", "x", scope="production")
+    from tests.prospective_support import record_prospective_pass
+    record_prospective_pass(sf, "ml:k", kind="ml", model_artifacts={"artifact_sha256": "0" * 64})
+    with pytest.raises(PromotionRefused, match="exact model artifact"):   # a PASS of ANOTHER artifact
+        reg.activate("k", v, "critic", "x", scope="production")
+    record_prospective_pass(sf, "ml:k", kind="ml", model_artifacts={"artifact_sha256": art}, version=2)
     with pytest.raises(PromotionRefused, match="owner"):
         reg.activate("k", v, "critic", "x", scope="production")
-    art = reg.manifest("k", v)["artifact_sha256"]
     tok = owner.token("ml.activate_production", {"model_key": "k", "version": v, "artifact_sha256": art})
     reg.activate("k", v, "owner", "approved", scope="production", owner_token=tok)
     assert reg.active("k") == v

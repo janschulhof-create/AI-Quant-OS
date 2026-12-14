@@ -87,7 +87,8 @@ def build_paper(settings: Settings, sf, registry: Registry, *, feed: BarFeed | N
                            pending_recovery_seconds=float(ex.get("pending_recovery_seconds", 120)),
                            qty_tolerance=ex["reconcile_qty_tolerance"], cash_tolerance=ex["reconcile_cash_tolerance"],
                            limiter=limiter, **kw)
-    engine = PaperTradingEngine(sf, registry, svc, feed or build_feed(settings), cfg)
+    engine = PaperTradingEngine(sf, registry, svc, feed or build_feed(settings), cfg,
+                                config_dir=settings.config_dir)
     from ..monitoring.paper_auditor import PaperAuditor
     auditor = PaperAuditor(engine, cfg, CostModel(fee_bps=fm["fee_bps"], half_spread_bps=fm["half_spread_bps"],
                                                   slippage_bps=fm["slippage_bps"]))

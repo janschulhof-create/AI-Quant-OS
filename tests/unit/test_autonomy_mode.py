@@ -25,6 +25,7 @@ from aiq.risk.autonomy import (
 from aiq.security.owner_auth import OwnerAuthError
 from aiq.validation.evidence import ForwardEvidenceRow
 from tests.conftest import REPO
+from tests.prospective_support import record_prospective_pass
 
 
 @pytest.fixture
@@ -73,6 +74,7 @@ def _candidate(sf, sid="s1", symbol="BTCUSDT", forward_days=45.0, status="PASS",
                       (State.PAPER_TRADING, Actor.CRITIC)):
         reg.transition(sid, st, actor, "t", version_id=vid)
     if state is State.LIVE_CANDIDATE:
+        record_prospective_pass(sf, sid, config_hash=f"cfg-{sid}")   # SYNTHETIC fixture (tested separately)
         reg.transition(sid, State.LIVE_CANDIDATE, Actor.AUDITOR, "forward pass", version_id=vid)
     now = datetime.now(UTC)
     fstart = now - timedelta(days=400) if forward_before_validation else now + timedelta(seconds=1)

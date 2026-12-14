@@ -36,6 +36,39 @@ class PaperAuditor:
         Base.metadata.create_all(bind, tables=[ForwardEvidenceRow.__table__])
         install_append_only(bind, ["forward_evidence"])
 
+    def _prospective(self, r: PaperEnrollmentRow, now: datetime) -> dict:
+        """Pre-registered prospective decision for the enrolment's frozen configuration (see validation/prospective)."""
+        from ..validation.prospective import (
+            PASS,
+            ProspectiveError,
+            ProspectiveValidator,
+            advancing_clock,
+            canonical_digest,
+            composed_manifest,
+        )
+        pv = ProspectiveValidator(self.e.sf, clock=advancing_clock(now))
+        running = composed_manifest(r.strategy_id, r.spec, r.params, self.e.config_dir, config_hash=r.config_hash)
+        try:
+            reg = pv.current(r.strategy_id)
+            if reg is None:            # enrolled before prospective validation existed: freeze now, start after now
+                reg = pv.register(running)
+            try:
+                df = self.e._bars(r.symbol, r.timeframe, now)
+            except FeedUnavailable as exc:
+                return {"status": "DATA_UNAVAILABLE", "registration": reg.id, "reasons": [str(exc)]}
+            strat = ComposedStrategy(StrategySpec(**r.spec), **r.params)
+            kw = {"running_manifest": running, "validation_max_drawdown": r.validation_max_drawdown}
+            out = pv.evaluate(reg, strat, df, self.costs, **kw)
+            stale_pass = out.get("status") == PASS and canonical_digest(running) != reg.manifest_digest
+            if out.get("status") == "INVALIDATED_MODIFIED" or stale_pass:
+                # material modification (also after a PASS: engine, costs, risk policy...): new version from zero.
+                # A FAIL / INSUFFICIENT / TERMINATED verdict is never restarted automatically.
+                new = pv.register(running)
+                out = {**pv.evaluate(new, strat, df, self.costs, **kw), "restarted_from_version": reg.version}
+            return out
+        except ProspectiveError as exc:  # e.g. a replayed (simulated) clock against a genuine registration
+            return {"status": "REFUSED", "reasons": [str(exc)]}
+
     def _shortfall_bps(self, sid: str) -> tuple[float | None, int]:
         xs = []
         for f in self.e.tracker.fills(sid):
@@ -102,6 +135,7 @@ class PaperAuditor:
                 res["forward_validation"] = {"status": "DATA_UNAVAILABLE", "reasons": [str(exc)],
                                              "source": "idealised backtest (data unavailable)"}
             res["theoretical_forward_backtest"] = res["forward_validation"]
+            res["prospective"] = self._prospective(r, now)
             reasons = []
             if r.status == "ACTIVE":
                 if sf_bps is not None and n >= a["min_fills_for_shortfall"] and \
@@ -112,6 +146,8 @@ class PaperAuditor:
                     reasons.append(f"paper drawdown {dd_pct:.1f}% of allocation > {a['suspend_drawdown_pct']}%")
                 if res["forward_validation"].get("status") == "FAIL":
                     reasons.append("forward validation FAIL: " + "; ".join(res["forward_validation"]["reasons"]))
+                if res["prospective"].get("status") in ("FAIL", "INSUFFICIENT_EVIDENCE", "TERMINATED_SAFETY"):
+                    reasons.append(f"prospective validation {res['prospective']['status']}")
             if reasons:
                 self.e.reg.transition(r.strategy_id, State.SUSPENDED, Actor.AUDITOR, "; ".join(reasons),
                                       {"audit": {k: v for k, v in res.items()
@@ -119,11 +155,18 @@ class PaperAuditor:
                 with self.e.sf.begin() as s:
                     row = s.get(PaperEnrollmentRow, r.strategy_id)
                     row.status, row.status_reason = "SUSPENDED", "; ".join(reasons)
+                from ..validation.prospective import ProspectiveValidator, advancing_clock
+                pv = ProspectiveValidator(self.e.sf, clock=advancing_clock(now))
+                reg = pv.current(r.strategy_id)
+                if reg is not None:      # early termination for safety: never a successful validation
+                    pv.terminate(reg, "auditor suspension: " + "; ".join(reasons))
                 res["action"] = "SUSPENDED"
                 res["reasons"] = reasons
             else:
                 res["action"] = "none"
-            res["eligible_for_owner_review"] = res["forward_validation"].get("status") == "PASS" and not reasons
+            # mandatory prospective validation: the pre-registered decision, not the rolling forward check, decides
+            res["eligible_for_owner_review"] = (res["forward_validation"].get("status") == "PASS" and not reasons
+                                                and res["prospective"].get("status") == "PASS")
             out["strategies"][r.strategy_id] = res
             fv = res["forward_validation"]
             with self.e.sf.begin() as s:     # trusted, append-only evidence for promotion guards (§26)
@@ -132,6 +175,8 @@ class PaperAuditor:
                     forward_days=float(fv.get("forward_days") or 0.0), status=str(fv.get("status")),
                     eligible=bool(res["eligible_for_owner_review"]), kind="paper_forward", source="paper_auditor",
                     report={"paper_execution": res["paper_execution"], "metrics": fv.get("metrics"),
+                            "prospective": {k: res["prospective"].get(k) for k in
+                                            ("status", "registration", "version", "manifest_digest", "start")},
                             "data": fv.get("data"), "action": res["action"]}))
         self.e.svc.log_event(now, "paper_audit", report=out)
         return out

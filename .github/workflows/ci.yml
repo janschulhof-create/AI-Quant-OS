@@ -36,6 +36,8 @@ jobs:
         run: uv sync --frozen
       - name: Ruff (static analysis)
         run: uv run ruff check src tests scripts
+      - name: Shellcheck (deployment scripts)
+        run: uvx --from shellcheck-py==0.10.0.1 shellcheck infrastructure/vps/*.sh
       - name: Bandit (security static analysis, medium+)
         run: uvx bandit==1.8.6 -q -r src -ll
 

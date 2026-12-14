@@ -1,6 +1,8 @@
 # Deployment guide: AI Quant OS on a clean Linux VPS (paper trading and research only)
 
-Status: 2026-12-13.
+Status: 2026-12-14. Scripted path: `infrastructure/vps/bootstrap.sh` (host preparation, §2–3, as root, once) and
+`infrastructure/vps/deploy.sh <tested commit>` (install or update, §4–6 and §9, as `aiq`). The manual steps below
+are what the scripts do.
 - This package is **prepared and tested on an isolated staging environment** (the GitHub Actions `docker` job, see "Staging verification").
 - It has **not been deployed to the owner's server**. Deployment requires the owner's authorisation.
 - Real-money trading is impossible in this configuration: there is no live venue, `AIQ_LIVE_TRADING_ENABLED=false`, Full Autonomy Mode is `disabled`, and the mandate is 0 USD.
@@ -12,7 +14,7 @@ Status: 2026-12-13.
 | OS | **Ubuntu Server 24.04 LTS** (x86_64), fully patched. Debian 12 also works with the same steps. |
 | CPU / RAM | 4 vCPU / 8 GB RAM minimum. Use 8 vCPU / 16 GB for faster research cycles. The orchestrator is limited to 3 CPU / 6 GB by default. |
 | Disk | 80 GB SSD: data about 5 GB, PostgreSQL about 5–20 GB per year, plus reports, images and backups. |
-| Network | Outbound HTTPS to `s3-ap-northeast-1.amazonaws.com` (historical archives), `data-api.binance.vision` (public klines), `api.exchange.coinbase.com` (reference prices), `api.anthropic.com` (AI research), and `api.openalex.org`, `api.crossref.org`, `export.arxiv.org`, `api.github.com` (literature). Inbound: SSH only. |
+| Network | Outbound HTTPS to `s3-ap-northeast-1.amazonaws.com` (historical archives), `data-api.binance.vision` (public klines), `api.exchange.coinbase.com` (reference prices), `api.anthropic.com` (AI research), and `api.openalex.org`, `api.crossref.org`, `export.arxiv.org`, `api.github.com` (literature), optionally `api.telegram.org` (notifications). Inbound: SSH only. |
 | Location | A jurisdiction where Binance public market data is reachable. `data-api.binance.vision` serves public data only; no account is needed. |
 
 ## 2. Software prerequisites
@@ -117,13 +119,23 @@ docker compose exec orchestrator /app/.venv/bin/aiq status
 
 ## 7. Secure dashboard access
 
-The dashboard listens on `127.0.0.1:8765` only. Reach it through an SSH tunnel from your own computer:
+The professional dashboard (service `web`, login + roles, `docs/DASHBOARD_GUIDE.md`) listens on `127.0.0.1:8000`;
+the read-only status dashboard on `127.0.0.1:8765`. Neither is reachable from the internet. Create your login on the
+server (password prompted, never on the command line):
 
 ```bash
-ssh -N -L 8765:127.0.0.1:8765 aiq@<server>
+docker compose exec web /app/.venv/bin/aiq user add <name> --role admin
 ```
 
-Then open `http://127.0.0.1:8765` and send the header `Authorization: Bearer <AIQ_DASHBOARD_TOKEN>`. Tokens are never accepted in the URL. Do not publish the dashboard through a reverse proxy without TLS and authentication.
+Then, from your own computer, open an SSH tunnel and browse `http://127.0.0.1:8000`:
+
+```bash
+ssh -N -L 8000:127.0.0.1:8000 -L 8765:127.0.0.1:8765 aiq@<server>
+```
+
+The status dashboard needs the header `Authorization: Bearer <AIQ_DASHBOARD_TOKEN>`; tokens are never accepted in the
+URL. Do not publish either port through a reverse proxy without TLS and authentication
+(`infrastructure/reverse-proxy/`).
 
 ## 8. Backups and restore
 
@@ -173,3 +185,29 @@ The `docker` job in `.github/workflows/ci.yml` runs on every PR on an isolated G
 5. tears everything down.
 
 Results per commit are in `docs/evidence/FINAL_INTEGRATION_ACCEPTANCE.md`. The `market-data` job checks the public providers from the same kind of runner (informational).
+
+## 12. Notifications (Telegram, optional, notification-only)
+
+The platform only sends messages (`sendMessage`); it never reads Telegram, so nothing written there can control it
+(`docs/evidence/TELEGRAM_ACCEPTANCE.md`). To enable delivery:
+1. Create a bot with @BotFather and send it one message from your account; look up your numeric chat id once on your
+   own machine.
+2. On the server: put the bot token into `secrets/telegram_bot_token` with an editor (`chmod 600`), add
+   `TELEGRAM_CHAT_ID` to `.env`, and uncomment `TELEGRAM_BOT_TOKEN_FILE` and the `telegram_bot_token` secret in
+   `docker-compose.yml`. Never paste the token into chat, tickets or the repository.
+3. `docker compose up -d orchestrator`, then `docker compose exec orchestrator /app/.venv/bin/aiq notify test`.
+
+Without a token, notifications stay queued and expire after 48 h; nothing is sent.
+
+## 13. Local workstation (Windows + Docker Desktop)
+For evaluation on the owner's own computer (verified 2026-12-14 on Windows 11 with Docker Desktop, commit `2cb4132`):
+- Clone with `git -c core.autocrlf=false clone ...` so shell scripts and YAML keep LF line endings.
+- Create `.env` as in §4 (random database password and dashboard token; never print or commit it), then run §5-§6
+  with `docker compose` from PowerShell. Bind mounts (`data`, `reports`, `backups`, `secrets`) work without overrides.
+- Create the dashboard login: `docker compose exec web /app/.venv/bin/aiq user add <name> --role admin`
+  (the password is typed interactively; PowerShell rejects `<` `>`, so type the name without them), then open
+  http://127.0.0.1:8000. Change it later with `aiq user passwd <name>` (signs out every session of that user).
+- The stack runs only while the computer is on and Docker Desktop is running; containers restart automatically
+  (`restart: unless-stopped`). Daily data refresh and scheduled research resume on the next schedule.
+- Without an Anthropic key the AI agents stay paused (0 USD); deterministic research, paper trading and monitoring run.
+

@@ -8,12 +8,21 @@ archives from 2025-01 onwards use microseconds; both are normalised to UTC panda
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
+import os
 import re
+import tempfile
 import time
 import zipfile
+from collections.abc import Iterator
 from pathlib import Path
+
+try:  # POSIX advisory lock; the orchestrator and CLI run in Linux containers
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX hosts fall back to no cross-process lock
+    fcntl = None  # type: ignore[assignment]
 
 import httpx
 import pandas as pd
@@ -24,6 +33,7 @@ RAW_COLUMNS = ["open_time", "open", "high", "low", "close", "volume", "close_tim
                "trades", "taker_buy_base", "taker_buy_quote", "ignore"]
 _KEY_RE = re.compile(r"<Key>([^<]+)</Key>")
 _SYMBOL_RE = re.compile(r"^[A-Z0-9]{5,20}$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 class DataIntegrityError(RuntimeError):
@@ -63,25 +73,79 @@ def list_monthly_archives(symbol: str, timeframe: str, client: httpx.Client | No
     return sorted(k for k in _KEY_RE.findall(body) if k.endswith(".zip"))
 
 
+def _atomic_write(path: Path, data: bytes) -> None:
+    """Write via a temporary file in the same directory and os.replace, so readers never see a partial file."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp)
+        raise
+
+
+def _parse_checksum(raw: bytes | str) -> str | None:
+    """Return the SHA-256 hex digest from a CHECKSUM file body, or None if it is empty or malformed."""
+    text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
+    parts = text.split()
+    if not parts:
+        return None
+    digest = parts[0].strip().lower()
+    return digest if _SHA256_RE.match(digest) else None
+
+
+@contextlib.contextmanager
+def _download_lock(out_dir: Path) -> Iterator[None]:
+    """Serialise concurrent downloads of one symbol/timeframe (e.g. manual data-build vs data_refresh)."""
+    if fcntl is None:  # pragma: no cover
+        yield
+        return
+    with open(out_dir / ".download.lock", "a+b") as lockf:
+        fcntl.flock(lockf, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lockf, fcntl.LOCK_UN)
+
+
+def _expected_checksum(client: httpx.Client, key: str, checksum_path: Path) -> str:
+    if checksum_path.exists():
+        cached = _parse_checksum(checksum_path.read_bytes())
+        if cached is not None:
+            return cached
+        # empty or truncated cache (e.g. an interrupted earlier write): treat as missing and fetch again
+    body = _get(client, f"{BASE_URL}/{key}.CHECKSUM")
+    expected = _parse_checksum(body)
+    if expected is None:
+        raise DataIntegrityError(f"invalid CHECKSUM file for {key}")
+    _atomic_write(checksum_path, body)
+    return expected
+
+
 def download_archives(symbol: str, timeframe: str, raw_dir: Path) -> list[dict]:
-    """Download (or reuse) every monthly archive, verifying checksums. Returns file manifest entries."""
+    """Download (or reuse) every monthly archive, verifying checksums. Returns file manifest entries.
+
+    Files are written atomically and one process at a time per symbol/timeframe, so a concurrent
+    run never reads a partially written archive or CHECKSUM file.
+    """
     out_dir = raw_dir / SOURCE_ID / symbol / timeframe
     out_dir.mkdir(parents=True, exist_ok=True)
     entries: list[dict] = []
-    with _client() as client:
+    with _client() as client, _download_lock(out_dir):
         for key in list_monthly_archives(symbol, timeframe, client):
             name = key.rsplit("/", 1)[1]
             path = out_dir / name
-            checksum_path = out_dir / (name + ".CHECKSUM")
-            if not checksum_path.exists():
-                checksum_path.write_bytes(_get(client, f"{BASE_URL}/{key}.CHECKSUM"))
-            expected = checksum_path.read_text().split()[0].strip().lower()
+            expected = _expected_checksum(client, key, out_dir / (name + ".CHECKSUM"))
             if not path.exists() or hashlib.sha256(path.read_bytes()).hexdigest() != expected:
                 blob = _get(client, f"{BASE_URL}/{key}")
                 actual = hashlib.sha256(blob).hexdigest()
                 if actual != expected:
                     raise DataIntegrityError(f"checksum mismatch for {name}: {actual} != {expected}")
-                path.write_bytes(blob)
+                _atomic_write(path, blob)
             entries.append({"file": name, "sha256": expected})
     return entries
 

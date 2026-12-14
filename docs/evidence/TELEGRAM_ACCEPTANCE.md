@@ -61,3 +61,7 @@ defaults.
 
 No inbound control path; no paid service; validation thresholds, risk limits, API caps (2/30 USD), Full Autonomy
 (disabled), `live_venue_available: false` and live capital 0 unchanged.
+
+## Merge record
+- PR #19 tested head `c7d1325` (required checks green), squash-merged with the owner's approval on 2026-12-14 as
+  `2cb4132`; main CI green afterwards.

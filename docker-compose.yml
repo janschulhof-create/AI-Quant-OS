@@ -59,7 +59,11 @@ services:
       # uncomment `secrets` below. The env variable is the fallback.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       # ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
-    # secrets: [anthropic_api_key]
+      # Telegram (notification-only, optional): chat id from .env; the bot token preferably as a secret file.
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      # TELEGRAM_BOT_TOKEN_FILE: /run/secrets/telegram_bot_token
+    # secrets: [anthropic_api_key, telegram_bot_token]
     volumes: ["./data:/app/data", "./reports:/app/reports", "./config:/app/config:ro"]
     healthcheck:
       test: ["CMD", "/app/.venv/bin/aiq", "health", "--orchestrator", "--max-age", "180"]
@@ -111,3 +115,4 @@ volumes:
   pgdata:
 # secrets:
 #   anthropic_api_key: {file: ./secrets/anthropic_api_key}
+#   telegram_bot_token: {file: ./secrets/telegram_bot_token}

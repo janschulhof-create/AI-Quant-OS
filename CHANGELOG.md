@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.1 — 2026-12-14 (deployment)
+- PR #19 squash `2cb4132`: notification-only Telegram.
+- Scripted VPS deployment (`infrastructure/vps/bootstrap.sh`, `deploy.sh`), shellcheck in CI, guide §7/§12 updated.
+- `aiq user passwd <name>` (change password, revokes the user's sessions) and `aiq user role <name> --role R`.
+- Fix: Binance archive downloads write archives and CHECKSUM files atomically under a per-symbol/timeframe lock and
+  refetch an empty or malformed cached CHECKSUM. A concurrent manual `data-build` and scheduled `data_refresh`
+  previously read a half-written CHECKSUM and failed with IndexError (found in the first local Docker deployment).
+
 ## 0.11.0 — 2026-12-14 (notifications)
 - PR #18 squash `ddaf641`: mandatory preregistered prospective validation.
 - Notification-only Telegram (`src/aiq/notifications.py`, migration 0009, scheduled `notify_dispatch`, `aiq notify`).

@@ -186,7 +186,7 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 | Default research/paper; live needs owner authorization | ✅ | `Settings._fail_closed`; `test_live_mode_fails_closed`, `test_unauthorized_live_activation_is_blocked` |
 | Material modification returns to validation; AI strategies never bypass paper | ✅ | Code-hash versioning; AI strategies max state VALIDATED; validated components are adopted automatically into the isolated experimental RESEARCH registry only (`research/adoption.py`, no lifecycle/paper/live effect; `test_ai_engine.py` adoption tests) |
 | Environments 1–5 | 🟡 | Dev, research sandbox, backtesting ✅; paper 🧪 (simulated venue, real data); live ❌ (disabled) |
-| Deployment package (VPS), CI | 🟡 | `docs/DEPLOYMENT_GUIDE.md`; hardened `docker-compose.yml` (health checks, limits, log rotation, read-only FS, localhost-only ports, migrate one-shot); GitHub Actions CI: Docker image build + Compose startup + health checks pass on a GitHub-hosted runner (isolated staging) ✅; not deployed to the owner's server (needs authorisation); branch protection must be enabled by the owner (proxy refuses settings writes) |
+| Deployment package (VPS), CI | 🟡 | `docs/DEPLOYMENT_GUIDE.md`; hardened `docker-compose.yml` (health checks, limits, log rotation, read-only FS, localhost-only ports, migrate one-shot); GitHub Actions CI: Docker image build + Compose startup + health checks pass on a GitHub-hosted runner (isolated staging) ✅; scripted VPS install/update (`infrastructure/vps/bootstrap.sh`, `deploy.sh`, shellcheck in CI); first real deployment 2026-12-14 on the owner's laptop (Docker Desktop, main `2cb4132`: 4 services healthy, migrations 0009, datasets built; concurrent download race found and fixed, `tests/unit/test_binance_download.py`); 24/7 VPS not deployed (owner chose the laptop for now); branch protection must be enabled by the owner (proxy refuses settings writes) |
 
 ## §20 Repository structure, CLAUDE.md, subagents
 ✅ Layout per §20 (`src/aiq/...`, `config/`, `tests/{unit,integration,regression,security}`), `CLAUDE.md`,
@@ -261,7 +261,7 @@ real; Docker build + Compose start verified on GitHub-hosted CI; fresh public ma
 
 | # | Requirement (spec) | Status | Next step |
 |---|---|---|---|
-| 1 | Secure deployment + disaster recovery (§13, §16, §19) | 🟡 package + staging CI | owner authorises a VPS; run DEPLOYMENT_GUIDE; restore drill |
+| 1 | Secure deployment + disaster recovery (§13, §16, §19) | 🟡 package + staging CI + laptop deployment | owner authorises a VPS; run DEPLOYMENT_GUIDE; restore drill |
 | 2 | Real-time market data on the deployment (§15, §27.2) | ⏳ verified from CI | `aiq market-data-check --require-fresh` on the VPS |
 | 3 | Prospective forward validation (§10, §26) | 🧪 preregistered protocol + gates implemented and tested (engineering simulations); needs fresh data + a paper strategy for real evidence | runs automatically once 2 holds and a strategy reaches paper |
 | 4 | Operational monitoring + Telegram notifications (§6.14, §17, §18, §27.2) | 🟡 health checks, reports; 🧪 Telegram (test adapter) | owner creates a bot token (free) and sets it on the server → real delivery |

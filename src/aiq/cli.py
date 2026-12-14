@@ -72,10 +72,11 @@ def main(argv: list[str] | None = None) -> int:
     it = sub.add_parser("intel", help="market intelligence: collect | conditions | analyze | status | export")
     it.add_argument("action", choices=["collect", "conditions", "analyze", "status", "export"])
     it.add_argument("--source", action="append", default=None, help="collect only these source ids")
-    us = sub.add_parser("user", help="dashboard users (RBAC): add | list | disable | enable")
-    us.add_argument("action", choices=["add", "list", "disable", "enable"])
+    us = sub.add_parser("user", help="dashboard users (RBAC): add | list | disable | enable | passwd | role")
+    us.add_argument("action", choices=["add", "list", "disable", "enable", "passwd", "role"])
     us.add_argument("username", nargs="?")
-    us.add_argument("--role", choices=["viewer", "operator", "admin"], default="viewer")
+    us.add_argument("--role", choices=["viewer", "operator", "admin"], default=None,
+                    help="role for add (default viewer); required for role")
     cr = sub.add_parser("cost-report", help="write the dashboard as a static HTML file")
     cr.add_argument("--out", default="reports/operations_dashboard.html")
     g = sub.add_parser("grammar", help="grammar extensions: list / registry / auto-adopt (research scope) / "
@@ -461,12 +462,21 @@ def _user_cli(s: Settings, a) -> int:
         print("username required")
         return 2
     try:
-        if a.action == "add":
-            pw = getpass.getpass(f"password for {a.username} (min 12 chars): ")
+        if a.action in ("add", "passwd"):
+            label = "new password" if a.action == "passwd" else "password"
+            pw = getpass.getpass(f"{label} for {a.username} (min 12 chars): ")
             if pw != getpass.getpass("repeat password: "):
                 print("passwords differ")
                 return 2
-            auth.add_user(a.username, a.role, pw, created_by="cli")
+            if a.action == "add":
+                auth.add_user(a.username, a.role or "viewer", pw, created_by="cli")
+            else:  # revokes every existing session of the user
+                auth.set_password(a.username, pw, actor="cli")
+        elif a.action == "role":
+            if a.role is None:
+                print("--role required")
+                return 2
+            auth.set_role(a.username, a.role, actor="cli")
         else:
             auth.set_active(a.username, a.action == "enable", "cli")
     except ValueError as exc:

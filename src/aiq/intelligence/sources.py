@@ -142,11 +142,13 @@ def _proxy_configured() -> bool:
     return any(os.environ.get(k) for k in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"))
 
 
-def check_public_url(url: str, resolve=None, proxy_configured=None) -> None:
+def check_public_url(url: str, resolve=None, proxy_configured=None) -> str | None:
     """Refuse anything but https on port 443 to a public host (SSRF guard). Literal addresses and internal names are
     refused; a name must resolve to public addresses only. A name that does not resolve locally is refused, unless an
     HTTPS egress proxy is configured (it then resolves the name and its own policy applies, as in the development
-    container). Residual risk: DNS rebinding between this check and the request."""
+    container). Returns the verified address the request must connect to (DNS-rebinding protection: the connection
+    is pinned to it, with TLS SNI and certificate checks still against the host name), or None when an egress proxy
+    performs resolution and connection (its policy is then the boundary)."""
     try:
         u = httpx.URL(url)
     except (httpx.InvalidURL, ValueError, TypeError):
@@ -163,7 +165,7 @@ def check_public_url(url: str, resolve=None, proxy_configured=None) -> None:
     try:
         if _non_public(host):
             raise SourceError("refused: non-public address")
-        return                                              # public literal address
+        return None                                         # public literal address: nothing to resolve
     except ValueError:
         pass                                                # a name, not an address
     try:                                                    # legacy numeric forms (0x7f.1, 2130706433, 127.1)
@@ -178,22 +180,32 @@ def check_public_url(url: str, resolve=None, proxy_configured=None) -> None:
         infos = (resolve or socket.getaddrinfo)(host, 443, proto=socket.IPPROTO_TCP)
     except OSError:
         if (proxy_configured or _proxy_configured)():
-            return                                          # the egress proxy resolves and decides
+            return None                                     # the egress proxy resolves and decides
         raise SourceError("refused: host does not resolve") from None
-    if not infos or any(_non_public(i[4][0].split("%")[0]) for i in infos):
+    addrs = [i[4][0].split("%")[0] for i in infos]
+    if not addrs or any(_non_public(a) for a in addrs):
         raise SourceError("refused: host resolves to a non-public address")
+    if (proxy_configured or _proxy_configured)():
+        return None                                         # traffic goes via the proxy, which connects itself
+    return addrs[0]
 
 
 _DECODERS = {"identity": None, "": None, "gzip": 16 + zlib.MAX_WBITS, "x-gzip": 16 + zlib.MAX_WBITS,
              "deflate": zlib.MAX_WBITS}
 
 
-def _read_capped(client: httpx.Client, url: str, params, max_bytes: int) -> httpx.Response:
+def _read_capped(client: httpx.Client, url: str, params, max_bytes: int, pin: str | None = None) -> httpx.Response:
     """Stream the raw body and decode it ourselves with an output limit, so neither the transferred nor the
     decompressed size can exceed `max_bytes` (no decompression bombs, no stacked encodings)."""
     hdrs = {"User-Agent": UA, "Accept": "*/*", "Accept-Encoding": "gzip, identity"}
+    ext = None
+    if pin is not None:                                     # connect to the verified address only
+        u = httpx.URL(url)
+        hdrs["Host"] = u.host
+        ext = {"sni_hostname": u.host}
+        url = str(u.copy_with(host=pin))
     try:
-        with client.stream("GET", url, params=params, headers=hdrs) as r:
+        with client.stream("GET", url, params=params, headers=hdrs, extensions=ext) as r:
             if r.is_redirect:
                 raise SourceError(f"refused: redirect (HTTP {r.status_code}) is not followed")
             if r.status_code != 200:
@@ -234,8 +246,8 @@ def fetch(source: dict, client: httpx.Client, now: datetime, max_bytes: int) -> 
                   "sort": "datedesc", "timespan": "24h"}
     elif source["kind"] == "fear_greed":
         params = {"limit": "2"}
-    check_public_url(source["url"])
-    r = _read_capped(client, source["url"], params, max_bytes)
+    pin = check_public_url(source["url"])
+    r = _read_capped(client, source["url"], params, max_bytes, pin=pin)
     try:
         if source["kind"] == "rss":
             return parse_rss(r.text)

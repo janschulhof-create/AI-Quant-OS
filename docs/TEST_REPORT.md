@@ -1,12 +1,18 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-14. PR #14 merged by the owner (`468a9b5`, tree = tested `ec40092`, 462 passed locally).
+  Follow-up PR #15 (address pinning, relay replay protection, claim-support check): `uv run pytest` on
+  PostgreSQL 16 + real data **464 passed, 2 skipped**, exit 0; ruff clean; frontend build OK
+  (`docs/evidence/POST_MERGE_PR14_ACCEPTANCE.md`).
+
+## Run before that
 - Date: 2026-12-14. Post-merge check of main `8a45dc1` (PR #13 merged by the owner; tree identical to tested
   `6d774e7`): `uv run pytest` on PostgreSQL 16 + real data **431 passed, 2 skipped**; main CI all success
   (`docs/evidence/POST_MERGE_PR13_ACCEPTANCE.md`).
 - Branch `claude/project-thread-em1245` (PR #14): `tests/unit/test_market_intelligence.py` 40 passed (new: hostile-source cases incl.
-  decompression bombs and 22 internal targets, relay import re-derivation, balanced selection). Real acceptance: 4 real Claude API calls
-  (claude-haiku-5-5, 0.038 USD), scheduler, dashboard (`docs/evidence/MARKET_INTELLIGENCE_ACCEPTANCE.md`).
+  decompression bombs and 22 internal targets, relay import re-derivation, balanced selection). Real acceptance: 5 real Claude API calls
+  (claude-haiku-5-5, 0.049 USD), scheduler, dashboard (`docs/evidence/MARKET_INTELLIGENCE_ACCEPTANCE.md`).
   Full suite on the PR branch after the security-review corrections (PostgreSQL 16, real data): **462 passed,
   2 skipped**, exit 0; ruff clean.
 

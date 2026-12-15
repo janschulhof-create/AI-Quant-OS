@@ -282,3 +282,17 @@ def test_replay_finding_partial_strategy_sell_leaves_no_unprotected_lot(held):
     rules = p["service"].rules["BTCUSDT"]
     assert p["engine"]._resize_stops(e, h - rules.floor_qty(raw_sell), bar_close(df, i), "test")
     assert _covered(p, sid) == pytest.approx(h - rules.floor_qty(raw_sell), abs=1e-12)
+
+
+def test_paper_step_reports_the_allocation_and_falls_back_safely(held, monkeypatch):
+    """SYNTHETIC hourly data: ~16 days is too short for the covariance -> documented inverse-volatility fallback."""
+    p, df, sid, i = held
+    rep = p["engine"].step(bar_close(df, i))
+    alloc = rep["allocation"]
+    assert alloc["method_used"] == "inverse_volatility" and "common daily returns" in alloc["fallback_reason"]
+    assert alloc["staged"] == []
+    # unreadable contest state: nobody may be sized as a full champion
+    import aiq.portfolio.champion_challenger as cc
+    monkeypatch.setattr(cc, "staged_strategies", lambda sf, symbols: (_ for _ in ()).throw(RuntimeError("db")))
+    rep = p["engine"].step(bar_close(df, i + 1))
+    assert rep["allocation"]["fallback_reason"] == "contest state unreadable"

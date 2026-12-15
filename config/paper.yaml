@@ -1,6 +1,6 @@
 # Paper trading configuration (version below). SIMULATION ONLY: no exchange credentials, no real orders, live trading disabled.
 # Changing these values creates a new version and needs owner review. Risk limits live in config/risk/, not here.
-version: 2                  # v2 (2026-12-12): strict causal fills (grace period removed), pending recovery
+version: 3                  # v3 (2026-12-15): risk-budget allocation with staged challengers (config/portfolio.yaml)
 account: paper-default
 initial_cash: 100000.0
 quote_asset: USDT
@@ -26,8 +26,8 @@ sizing:
   rebalance_threshold: 0.02 # ignore target changes smaller than 2% of the strategy's capital
   protective_stop: {atr_period: 14, atr_mult: 3.0}   # every buy carries a stop (required by the risk engine)
 allocation:
-  method: inverse_volatility
-  vol_lookback_bars: 60
+  method: risk_budget       # v3; policy in config/portfolio.yaml (inverse_volatility = previous behaviour)
+  vol_lookback_bars: 60     # per-strategy volatility for the inverse-volatility fallback
 feed:
   source: binance_public_archive_daily   # checksum-verified daily archives; no exchange API access
   lookback_bars: {1h: 2000, 4h: 1200, 1d: 900}

@@ -1,6 +1,12 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-15. Portfolio optimisation (branch `claude/portfolio-optimisation`, on main `da101f4`): `uv run pytest`
+  on PostgreSQL 16 + real data **602 passed, 2 skipped**; new `tests/unit/test_portfolio_optimizer.py` (8), an
+  allocation test in `test_paper_hardening.py` and a staged-strategy test in `test_champion_challenger.py`
+  (SYNTHETIC data); ruff and bandit clean.
+
+## Run before that
 - Date: 2026-12-14. Champion–Challenger (branch `claude/champion-challenger`, on main `0672557`): `uv run pytest` on
   PostgreSQL 16 + real data **591 passed, 1 failed, 2 skipped**; the failure (`test_research_code_never_reads_paper_or_forward_results`:
   research code read the paper enrolment table) was fixed by moving that read into the contest module, and the

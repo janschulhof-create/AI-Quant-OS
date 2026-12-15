@@ -1,8 +1,10 @@
 # PROGRESS
 
-_Last updated: 2026-12-14 (Champion–Challenger; next: portfolio optimisation)_
+_Last updated: 2026-12-15 (portfolio optimisation; next: strategy deterioration monitoring)_
 
 ## Completed (verified by tests or runs)
+- [x] Portfolio optimisation: risk-budget allocation on a correlated covariance, staged capital for challengers, hard caps last; adversarial review (2 high, 2 medium fixed) (`docs/evidence/PORTFOLIO_OPTIMISATION_ACCEPTANCE.md`)
+- [x] PR #23 squash-merged with owner approval (`da101f4`); owner laptop updated to `da101f4` (backup, migration 0010, all services healthy, llm-check ACTIVE)
 - [x] Champion–Challenger forward contests (§26): challengers paper-trade next to the champion, decided once at a frozen date by a paired HAC test; adversarial review (4 high, 6 medium fixed); staged capital allocation still open (`docs/evidence/CHAMPION_CHALLENGER_ACCEPTANCE.md`)
 - [x] Autonomous paper promotion through a deterministic, ledgered promotion gate; adversarial review (1 high, 4 medium fixed) (`docs/evidence/AUTONOMOUS_PAPER_PROMOTION.md`)
 - [x] First real deployment: owner's Windows laptop, Docker Desktop, commit `2cb4132`; postgres/orchestrator/web/dashboard healthy, migrations at 0009, BTC/ETH 1h/4h/1d datasets built; LLM disabled (no key on that host). Found and fixed a download race (atomic, locked CHECKSUM writes; `tests/unit/test_binance_download.py`)

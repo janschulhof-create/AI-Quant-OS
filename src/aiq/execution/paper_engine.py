@@ -32,6 +32,7 @@ import pandas as pd
 from sqlalchemy import JSON, DateTime, Float, String, Text, event, inspect, select
 from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
 
+from ..config import load_yaml
 from ..market_data.live_feed import BarFeed, FeedUnavailable
 from ..market_data.models import TIMEFRAME_FREQ
 from ..portfolio.allocator import inverse_vol_weights
@@ -547,7 +548,7 @@ class PaperTradingEngine:
             lr = np.log(c).diff().iloc[-n:]
             ppy = pd.Timedelta("365D") / pd.Timedelta(TIMEFRAME_FREQ[r.timeframe])
             vols[r.strategy_id] = float(lr.std() * np.sqrt(ppy)) if len(lr.dropna()) > 5 else float("nan")
-        weights = inverse_vol_weights(vols, {r.strategy_id: r.symbol for r in active}, self.risk.limits)
+        weights, report["allocation"] = self._weights(active, frames, vols)
         # decisions (none under FLATTEN / CANCEL_AND_HALT: the emergency path owns those)
         for r in rows:
             key = (r.symbol, r.timeframe)
@@ -564,6 +565,38 @@ class PaperTradingEngine:
         report["reconciliation"] = self.svc.reconcile(now, self.cfg["quote_asset"])
         self.svc.log_event(now, "paper_step", report=jsonable(report))
         return report
+
+    def _weights(self, active: list[PaperEnrollmentRow], frames: dict, vols: dict[str, float]) -> tuple[dict, dict]:
+        """Portfolio management: risk-budget optimisation with staged challengers (config/portfolio.yaml); the
+        previous inverse-volatility allocation when configured. An unreadable policy or contest table fails safe:
+        inverse volatility, and every strategy that might be a challenger is treated as staged."""
+        symbols = {r.strategy_id: r.symbol for r in active}
+        if self.cfg["allocation"].get("method", "inverse_volatility") != "risk_budget":
+            return inverse_vol_weights(vols, symbols, self.risk.limits), {"method_used": "inverse_volatility"}
+        from ..portfolio.champion_challenger import staged_strategies
+        from ..portfolio.optimizer import CONSERVATIVE_STAGE_FRACTION, PortfolioPolicy, optimise
+        try:
+            staged = staged_strategies(self.sf, symbols)
+        except Exception as exc:  # noqa: BLE001 - contest table missing/unreadable
+            log.warning("contest state unreadable, allocation falls back: %s", exc)
+            staged = None
+        try:
+            policy = PortfolioPolicy(**load_yaml(self.config_dir / "portfolio.yaml"))
+        except Exception as exc:  # noqa: BLE001 - unreadable policy
+            log.warning("portfolio policy unreadable, allocation falls back: %s", exc)
+            policy = None
+        if policy is None or staged is None:
+            w = inverse_vol_weights(vols, symbols, self.risk.limits)
+            # cannot tell champions from challengers: nobody gets more than a stage; known challengers stay staged
+            w = {k: x * CONSERVATIVE_STAGE_FRACTION if staged is None or k in staged else x for k, x in w.items()}
+            return w, {"method_used": "inverse_volatility", "fallback_reason":
+                       "portfolio policy unreadable" if policy is None else "contest state unreadable"}
+        closes: dict[str, pd.Series] = {}
+        for (sym, _tf), df in frames.items():   # per symbol the frame covering the most days; closed bars only
+            if sym in symbols.values() and len(df):
+                if sym not in closes or df.index[-1] - df.index[0] > closes[sym].index[-1] - closes[sym].index[0]:
+                    closes[sym] = df["close"]
+        return optimise(closes, vols, symbols, self.risk.limits, policy, staged)
 
     def _cancel_stale(self, now: datetime, rows: list[PaperEnrollmentRow]) -> None:
         tf = {r.strategy_id: r.timeframe for r in rows}

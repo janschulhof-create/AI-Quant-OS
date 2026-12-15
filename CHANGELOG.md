@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.0 — 2026-12-15 (portfolio optimisation)
+- PR #23 squash `da101f4`: Champion–Challenger forward contests; owner laptop updated to `da101f4` (migration 0010).
+- §6.10 risk-budget portfolio optimiser (`portfolio/optimizer.py`, `config/portfolio.yaml` v1, `config/paper.yaml`
+  v3): equal risk contribution on a shrunk daily covariance of the traded symbols, hard risk-limit caps applied last,
+  inverse-volatility fallback. §26 staged capital: non-champions (challengers) trade at a quarter of a full risk
+  budget until they win their contest. Allocation report in every paper step. Review: 2 high, 2 medium fixed.
+
 ## 0.13.0 — 2026-12-14 (Champion–Challenger)
 - PR #22 squash `0672557`: autonomous paper promotion gate.
 - §26 Champion–Challenger: a challenger no longer replaces the paper champion on historical evidence. It paper-trades

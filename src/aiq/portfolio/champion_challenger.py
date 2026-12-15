@@ -144,6 +144,30 @@ def daily_returns(returns: pd.Series) -> pd.Series:
     return (1 + returns).groupby(returns.index.floor("1D")).prod() - 1
 
 
+def challengers_in_contest(sf) -> set[str]:
+    """Strategy ids that are challengers in a contest without a final verdict (staged capital). A deployment
+    without the contest tables has no contests."""
+    from sqlalchemy import inspect
+    if not inspect(sf.kw["bind"]).has_table(ContestRow.__tablename__):
+        return set()
+    with sf() as s:
+        final = set(s.scalars(select(ContestDecisionRow.contest_id).where(ContestDecisionRow.final.is_not(None))))
+        return {c.challenger_id for c in s.scalars(select(ContestRow)) if c.id not in final}
+
+
+def staged_strategies(sf, symbols: dict[str, str]) -> set[str]:
+    """Strategies that trade with staged capital: challengers in an undecided contest, and any strategy that is not
+    the champion of a slot that has one (e.g. promoted but its contest not opened yet). symbols: sid -> slot."""
+    from ..research.loop import ChampionRow
+    staged = challengers_in_contest(sf)
+    with sf() as s:
+        for sid, slot in symbols.items():
+            row = s.get(ChampionRow, slot)
+            if row is not None and row.strategy_id != sid:
+                staged.add(sid)
+    return staged
+
+
 class ChampionChallenger:
     def __init__(self, registry: Registry, config_dir: Path, costs: CostModel, *, initial_cash: float = 100_000.0,
                  bars: Callable[[str, str, datetime, int], pd.DataFrame] | None = None,

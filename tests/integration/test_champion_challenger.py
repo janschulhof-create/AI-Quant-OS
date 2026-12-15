@@ -280,3 +280,14 @@ def test_challenger_is_retired_if_its_contest_cannot_be_opened(env, monkeypatch)
     assert loop._champion_challenger(c2)["event"] == "contest_open_failed"
     assert reg.get(sid2).state == State.RETIRED.value                 # never paper-trading outside a contest
     assert _champion(reg) == sid1
+
+
+def test_non_champions_trade_with_staged_capital(env):
+    from aiq.portfolio.champion_challenger import staged_strategies
+    cc, c, clock, reg = _contest(env)
+    syms = {RARE.strategy_id(): "BTCUSDT", TREND.strategy_id(): "BTCUSDT", "promoted-no-contest-yet": "BTCUSDT",
+            "eth-first-champion": "ETHUSDT"}
+    assert staged_strategies(reg.sf, syms) == {TREND.strategy_id(), "promoted-no-contest-yet"}
+    clock.now = c.scheduled_end + timedelta(days=1)
+    assert cc.evaluate(c)["status"] == CHALLENGER_WINS
+    assert TREND.strategy_id() not in staged_strategies(reg.sf, syms)     # full budget after winning

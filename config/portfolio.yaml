@@ -1,0 +1,10 @@
+# Portfolio optimisation policy (src/aiq/portfolio/optimizer.py). Changing a value creates a new version and needs
+# owner review. Risk limits (per symbol, correlation group, aggregate) live in config/risk/ and are applied last.
+version: 1
+method: risk_budget              # risk_budget | inverse_volatility
+cov_lookback_days: 180           # daily symbol returns used for the covariance (closed bars only)
+min_overlap_days: 60             # fewer common days -> inverse-volatility fallback
+shrinkage: 0.2                   # covariance shrinkage towards its diagonal
+challenger_stage_fraction: 0.25  # staged capital: risk budget of a challenger in an open contest (full = 1.0)
+max_iterations: 2000
+tolerance: 1.0e-8

@@ -681,6 +681,11 @@ class ResearchLoop:
             s.add(ChampionRow(slot=slot, strategy_id=sid, oos_sharpe=sr, since=self.clock()))
         return self._event(slot, "promoted_to_paper", sid, {"replaced": None, **hm})
 
+    def offer_for_paper(self, c: dict) -> dict:
+        """Offer an APPROVED_FOR_PAPER candidate for a paper slot through the unchanged champion-challenger path
+        (promotion gate, one-time holdout confirmation, contest). Used by automatic replacement of vacated slots."""
+        return self._champion_challenger(c)
+
     def _frozen_config(self, sid: str) -> dict | None:
         """The champion's configuration as the paper engine froze it at enrolment (read by the contest module; research
         code never reads paper state); the candidate record only when the paper engine has not enrolled it yet."""

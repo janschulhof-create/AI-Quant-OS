@@ -257,6 +257,12 @@ def build_runtime(settings: Settings | None = None, provider: Provider | None = 
         return HandlerResult(cc.evaluate_due())
     handlers["champion_challenger"] = champion_challenger
 
+    def strategy_replacement(task: TaskRow) -> HandlerResult:
+        """§26 automatic replacement: retire stale suspensions, fill vacated paper slots via the promotion path."""
+        from ..portfolio.replacement import SlotSteward
+        return HandlerResult(SlotSteward(loop, settings.config_dir).run())
+    handlers["strategy_replacement"] = strategy_replacement
+
     def periodic_reports(task: TaskRow) -> HandlerResult:
         from ..monitoring.reports import builder_for, generate_due
         written = generate_due(builder_for(settings, sf.kw["bind"]), settings.reports_dir / "periodic")

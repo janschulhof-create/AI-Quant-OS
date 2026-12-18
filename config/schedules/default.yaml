@@ -21,6 +21,9 @@ schedules:
   - {kind: paper_audit, every_seconds: 86400, payload: {}}
 # §26 Champion–Challenger: forward contests are decided once, at their scheduled date (no-op otherwise).
   - {kind: champion_challenger, every_seconds: 86400, payload: {}}
+# §26 automatic replacement: degraded champions are suspended by paper_audit and vacate their slot; this retires
+# suspensions not reversed within the configured time and fills vacated slots through the normal promotion path.
+  - {kind: strategy_replacement, every_seconds: 86400, payload: {}}
 # §18 reports: daily (yesterday), weekly (last ISO week), monthly (last calendar month). Hourly tick; a report is
 # written once per closed period (idempotent), so a restart or a missed tick only delays it.
   - {kind: periodic_reports, every_seconds: 3600, payload: {}}

@@ -1,8 +1,9 @@
 # PROGRESS
 
-_Last updated: 2026-12-15 (portfolio optimisation; next: strategy deterioration monitoring)_
+_Last updated: 2026-12-18 (strategy degradation + replacement; next: operational monitoring)_
 
 ## Completed (verified by tests or runs)
+- [x] Strategy degradation detection (CUSUM vs validated Sharpe, frozen reference) and automatic replacement of vacated paper slots through the unchanged promotion gate; adversarial review (2 high, 5 medium fixed); measured power: slow backstop (`docs/evidence/STRATEGY_DEGRADATION_ACCEPTANCE.md`)
 - [x] Portfolio optimisation: risk-budget allocation on a correlated covariance, staged capital for challengers, hard caps last; adversarial review (2 high, 2 medium fixed) (`docs/evidence/PORTFOLIO_OPTIMISATION_ACCEPTANCE.md`)
 - [x] PR #23 squash-merged with owner approval (`da101f4`); owner laptop updated to `da101f4` (backup, migration 0010, all services healthy, llm-check ACTIVE)
 - [x] Champion–Challenger forward contests (§26): challengers paper-trade next to the champion, decided once at a frozen date by a paired HAC test; adversarial review (4 high, 6 medium fixed); staged capital allocation still open (`docs/evidence/CHAMPION_CHALLENGER_ACCEPTANCE.md`)

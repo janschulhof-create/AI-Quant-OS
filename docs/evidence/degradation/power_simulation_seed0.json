@@ -1,0 +1,111 @@
+{
+  "simulated": true,
+  "runs": 300,
+  "seed": 0,
+  "protocol": {
+    "expected_sharpe_haircut": 0.5,
+    "degraded_sharpe": 0.0,
+    "target_false_alarm_days": 3650.0,
+    "burn_in_days": 30,
+    "z_clip": 4.0,
+    "watch_fraction": 0.5
+  },
+  "results": [
+    {
+      "validated_sharpe": 1.0,
+      "returns": "gauss",
+      "case": "edge_intact",
+      "h": 46.74,
+      "p_alarm_1y": 0.03333333333333333,
+      "p_alarm_2y": 0.1
+    },
+    {
+      "validated_sharpe": 1.0,
+      "returns": "gauss",
+      "case": "edge_lost",
+      "h": 46.74,
+      "p_alarm_1y": 0.043333333333333335,
+      "p_alarm_2y": 0.22666666666666666
+    },
+    {
+      "validated_sharpe": 1.0,
+      "returns": "t3",
+      "case": "edge_intact",
+      "h": 46.74,
+      "p_alarm_1y": 0.0,
+      "p_alarm_2y": 0.06666666666666667
+    },
+    {
+      "validated_sharpe": 1.0,
+      "returns": "t3",
+      "case": "edge_lost",
+      "h": 46.74,
+      "p_alarm_1y": 0.02,
+      "p_alarm_2y": 0.15333333333333332
+    },
+    {
+      "validated_sharpe": 1.0,
+      "returns": "ar02",
+      "case": "edge_intact",
+      "h": 46.74,
+      "p_alarm_1y": 0.056666666666666664,
+      "p_alarm_2y": 0.22333333333333333
+    },
+    {
+      "validated_sharpe": 1.0,
+      "returns": "ar02",
+      "case": "edge_lost",
+      "h": 46.74,
+      "p_alarm_1y": 0.08666666666666667,
+      "p_alarm_2y": 0.3333333333333333
+    },
+    {
+      "validated_sharpe": 2.0,
+      "returns": "gauss",
+      "case": "edge_intact",
+      "h": 38.78,
+      "p_alarm_1y": 0.03333333333333333,
+      "p_alarm_2y": 0.11
+    },
+    {
+      "validated_sharpe": 2.0,
+      "returns": "gauss",
+      "case": "edge_lost",
+      "h": 38.78,
+      "p_alarm_1y": 0.19333333333333333,
+      "p_alarm_2y": 0.54
+    },
+    {
+      "validated_sharpe": 2.0,
+      "returns": "t3",
+      "case": "edge_intact",
+      "h": 38.78,
+      "p_alarm_1y": 0.02,
+      "p_alarm_2y": 0.09
+    },
+    {
+      "validated_sharpe": 2.0,
+      "returns": "t3",
+      "case": "edge_lost",
+      "h": 38.78,
+      "p_alarm_1y": 0.13,
+      "p_alarm_2y": 0.46
+    },
+    {
+      "validated_sharpe": 2.0,
+      "returns": "ar02",
+      "case": "edge_intact",
+      "h": 38.78,
+      "p_alarm_1y": 0.08666666666666667,
+      "p_alarm_2y": 0.20666666666666667
+    },
+    {
+      "validated_sharpe": 2.0,
+      "returns": "ar02",
+      "case": "edge_lost",
+      "h": 38.78,
+      "p_alarm_1y": 0.30333333333333334,
+      "p_alarm_2y": 0.67
+    }
+  ]
+}

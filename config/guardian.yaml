@@ -1,0 +1,59 @@
+# §6.14 System Guardian: deterministic operational health checks, alerts and bounded recovery (no LLM).
+# Thresholds here are OPERATIONAL alert levels only; they never change a validation gate, risk limit or API cap.
+# The risk engine keeps its own fail-closed freshness limits (config/risk/), independent of these values.
+version: 1
+schedules: schedules/default.yaml        # relative to the config directory; the jobs whose punctuality is checked
+database:
+  latency_warn_ms: 250
+  latency_critical_ms: 2000
+  connections_warn_fraction: 0.8          # PostgreSQL: used / max_connections
+scheduler:
+  # A job is OVERDUE when its last success is older than overdue_factor x interval + grace_seconds.
+  overdue_factor: 2.0
+  grace_seconds: 900
+  critical_factor: 6.0                    # ... and CRITICAL beyond critical_factor x interval + grace_seconds
+  backlog_warn_seconds: 1800              # oldest due PENDING task waiting longer -> no worker is picking work up
+  dead_lookback_hours: 24
+  dead_warn: 1                            # DEAD tasks within the lookback
+  dead_critical: 10
+  stuck_lease_grace_seconds: 600          # RUNNING with a lease expired this long ago -> no live worker reclaims it
+market_data:
+  # RESEARCH datasets are built from Binance MONTHLY archives (data-build / data_refresh): the newest month appears
+  # about a day after it closes, so a dataset is normally 1 to 32 days old. These levels flag a refresh that stopped
+  # working, not normal archive latency. Paper decisions use their own feed and the stricter risk-engine limits
+  # (config/risk/) and give NO TRADE on stale data; the feed is watched by exchange_connectivity below.
+  timeframes:
+    1h: {warn_age_hours: 816, critical_age_hours: 1080}     # 34 / 45 days
+    4h: {warn_age_hours: 816, critical_age_hours: 1080}
+    1d: {warn_age_hours: 840, critical_age_hours: 1104}
+  feed_lookback_hours: 6
+  feed_failures_warn: 3                   # feed_unavailable execution events within the lookback
+agents:
+  failure_streak_warn: 3                  # agent_state.failures is cumulative; only the last outcome is inspected
+budget:
+  warn_fraction: 0.8                      # LLM spend / cap (2 USD/day, 30 USD/month in config/agents/llm.yaml)
+resources:
+  disk_warn_free_fraction: 0.15
+  disk_critical_free_fraction: 0.05
+  disk_critical_free_bytes: 524288000     # 500 MB
+  memory_warn_available_fraction: 0.10
+  load_warn_per_cpu: 2.0
+notifications:
+  backlog_warn: 20                        # undelivered notifications
+alerts:
+  # Alerts compare with the last alerted status of a check. CRITICAL changes go out at once; other changes (WARN,
+  # UNKNOWN, recovery) at most once per min_interval_minutes per check; a check that stays CRITICAL is re-announced
+  # once per realert_hours. Delivery goes through the notification-only outbox (config/notifications.yaml).
+  min_interval_minutes: 30
+  realert_hours: 12
+  notify_recovery: true
+recovery:
+  # Bounded, idempotent, risk-neutral actions only. Nothing here can trade, release a kill switch, change a limit,
+  # delete data or restart a process.
+  refresh_stale_data: true                # enqueue one data_refresh when research data is stale (at most every N h)
+  refresh_min_interval_hours: 6
+  # Corrupt/tampered datasets are never rebuilt automatically (the rebuild would overwrite the evidence).
+  # Tamper evidence: if the experiment ledger or the dashboard audit chain fails verification, paper trading cannot
+  # be audited, so new paper orders are halted (HALT_NEW_ORDERS keeps protective stops). Release: owner-signed.
+  # Only a VERIFIED break (CRITICAL) halts; an unverifiable check (UNKNOWN) is alerted, not halted.
+  halt_new_orders_on: [experiment_ledger, api_audit_chain]

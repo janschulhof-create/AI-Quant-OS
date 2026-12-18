@@ -55,3 +55,8 @@ formula correct, holdout only via the ledgered path. Findings and fixes (`347afb
 ## Tests
 `tests/unit/test_degradation.py` (10), `tests/integration/test_strategy_replacement.py` (13),
 `tests/integration/test_degradation_audit.py` (2). Full suite on PostgreSQL 16 at `30a4f99`: **624 passed, 5 skipped** (3 real-data tests skipped: datasets not built in this container), ruff clean (`docs/TEST_REPORT.md`).
+
+## Merge record
+PR #25 was squash-merged into `main` as `fa240b0` on 2026-12-18 after the owner's decision card (19:23 UTC). Tested
+head commit: `b4e67c7` (required checks lint, tests, security, docker, frontend green on that head). Thresholds, risk
+limits, API caps, Full Autonomy (disabled), live trading (impossible) and live capital (0) unchanged.

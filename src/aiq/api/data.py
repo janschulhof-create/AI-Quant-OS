@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 import numpy as np
 import pandas as pd
 import yaml
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..config import Settings, load_yaml
@@ -116,13 +116,21 @@ class DashboardData:
         from ..orchestration.task_store import TaskRow
         since = self.clock() - timedelta(days=7)
         ev = _rows(s, ExecEventRow, ExecEventRow.id.desc(), limit,
-                   (ExecEventRow.severity.in_(["warning", "critical", "error"]), ExecEventRow.ts >= since))
+                   (ExecEventRow.severity.in_(["warning", "incident", "critical", "error"]), ExecEventRow.ts >= since))
         failed = [{"ts": t["updated_at"], "kind": "task_failed", "severity": "error",
                    "detail": {"task": t["kind"], "error": (t["error"] or "")[:300]}}
                   for t in _rows(s, TaskRow, TaskRow.updated_at.desc(), 20,
-                                 (TaskRow.status == "FAILED", TaskRow.updated_at >= since),
+                                 (TaskRow.status == "DEAD", TaskRow.updated_at >= since),
                                  exclude=("payload", "result"))]
         out = [{"ts": e["ts"], "kind": e["kind"], "severity": e["severity"], "detail": e["detail"]} for e in ev]
+        from ..monitoring.guardian import OK, UNKNOWN, GuardianRunRow  # §6.14: current non-OK Guardian checks
+        g = s.scalars(select(GuardianRunRow).order_by(GuardianRunRow.id.desc()).limit(1)).first() \
+            if inspect(s.get_bind()).has_table("guardian_runs") else None
+        if g is not None and _aware(g.ts) >= since:
+            out += [{"ts": _jsonable(g.ts), "kind": f"guardian:{name}",
+                     "severity": "critical" if c["status"] == "CRITICAL" else "warning",
+                     "detail": {"summary": str(c.get("summary", ""))[:300], "run": g.id}}
+                    for name, c in (g.checks or {}).items() if c.get("status") not in (OK, UNKNOWN)]
         return sorted(out + failed, key=lambda x: x["ts"] or "", reverse=True)[:limit]
 
     def llm_status(self, s: Session) -> dict:
@@ -395,7 +403,7 @@ class DashboardData:
                 select(TaskRow.kind, TaskRow.status, func.count()).group_by(TaskRow.kind, TaskRow.status))]
             upcoming = _rows(s, TaskRow, TaskRow.not_before, 30, (TaskRow.status == "PENDING",),
                              exclude=("payload", "result", "lease_token"))
-            failures = _rows(s, TaskRow, TaskRow.updated_at.desc(), 30, (TaskRow.status == "FAILED",),
+            failures = _rows(s, TaskRow, TaskRow.updated_at.desc(), 30, (TaskRow.status == "DEAD",),
                              exclude=("payload", "result", "lease_token"))
             px = self.prices(s)
             connectors = _rows(s, ConnectorHealthRow, ConnectorHealthRow.provider)
@@ -409,7 +417,12 @@ class DashboardData:
             freshness.append({"symbol": sym, "last_bar": v["bar_ts"],
                               "age_seconds": (now - ts.to_pydatetime()).total_seconds() if ts is not None else None})
         ledger_ok, ledger_n = Registry(self.sf).verify_ledger()
-        return {"health": health, "tasks": tasks, "upcoming": upcoming, "failures": failures,
+        from ..monitoring.guardian import SystemGuardian
+        g = SystemGuardian(self.sf, self.settings.config_dir, self.settings.data_dir, self.settings.reports_dir,
+                           clock=self.clock)
+        # read-only: live liveness checks (visible even when the orchestrator is down) + the last recorded full run
+        guardian = {"live": g.report(fast=True), "last_run": g.latest()}
+        return {"health": health, "guardian": guardian, "tasks": tasks, "upcoming": upcoming, "failures": failures,
                 "data_freshness": {"paper_venue": freshness, "max_age_seconds": limits},
                 "connectors": connectors, "alerts": alerts,
                 "audit": {"experiment_ledger": {"intact": ledger_ok, "records": ledger_n},

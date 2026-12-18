@@ -24,7 +24,7 @@ const TONES: Record<string, string> = {
   NORMAL: "ok", ACTIVE: "ok", ok: "ok", DONE: "ok", SUCCEEDED: "ok", PASS: "ok", CHAMPION: "ok", PAPER_TRADING: "ok",
   HALT_NEW_ORDERS: "warn", CANCEL_AND_HALT: "bad", FLATTEN: "bad", REJECTED: "bad", FAILED: "bad", RETIRED: "muted",
   PENDING: "info", RUNNING: "info", DEFERRED: "warn", warning: "warn", critical: "bad", error: "bad", denied: "bad",
-  failed: "bad", disabled: "muted",
+  failed: "bad", disabled: "muted", OK: "ok", WARN: "warn", CRITICAL: "bad", UNKNOWN: "muted", DEAD: "bad",
 };
 
 export function Badge({ v, tone }: { v: unknown; tone?: string }) {

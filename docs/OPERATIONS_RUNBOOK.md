@@ -83,3 +83,31 @@ Deployment, firewall, backups, update/rollback and emergency shutdown on a VPS: 
   owner action (fail closed).
 - **CI**: required checks `lint`, `tests`, `security`, `docker` (`.github/workflows/ci.yml`); the informational
   `market-data` job checks the public providers. Paid API tests: `real-api.yml`, manual, environment `paid-api`.
+
+## System Guardian (§6.14, 2026-12-18)
+Deterministic, no LLM. Code `src/aiq/monitoring/guardian.py`, rules `config/guardian.yaml` (operational alert levels
+only; they never change a validation gate, risk limit or API cap). Runs hourly as `system_health`, from the host as
+`aiq guardian check [--notify] [--no-recover]` (exit 2 = CRITICAL), read-only as `aiq guardian status` and on the
+dashboard. `aiq guardian history` lists the recorded runs (`guardian_runs`, append-only, migration 0012).
+
+| Check | Measures | Status rules (default) | Automatic action | Operator procedure |
+|---|---|---|---|---|
+| database | `SELECT 1` latency, schema vs Alembic head, connections | CRITICAL unreachable / schema behind / ≥ 2 s; WARN ≥ 250 ms or ≥ 80 % connections | none | `aiq db upgrade` (after a backup); check PostgreSQL container and disk |
+| orchestrator | age of the last tick of the shortest schedule (`notify_dispatch`, 5 min) | WARN > 2 × interval + 15 min; CRITICAL > 3 × that | Docker restarts an unhealthy orchestrator | `docker compose ps`, `logs orchestrator`; `docker compose up -d orchestrator` |
+| scheduled_jobs | last successful or intentionally deferred run per scheduled kind | WARN > 2 × interval + 15 min; CRITICAL > 6 × interval + 15 min | none | `aiq status`; inspect `tasks.error` of that kind |
+| task_failures | DEAD tasks (24 h), RUNNING with a lease expired > 10 min, oldest due PENDING | WARN ≥ 1 DEAD, stuck lease, backlog > 30 min; CRITICAL ≥ 10 DEAD | expired leases are reclaimed by any worker | fix the cause in `tasks.error`; the next period re-runs |
+| exchange_connectivity | `feed_unavailable` paper-feed events (6 h) | WARN ≥ 3 | paper decisions give NO TRADE (risk engine) | `aiq market-data-check`; network/egress |
+| market_data | age of the last closed bar of every research dataset, dataset hash | WARN > 34 d (1d: 35 d), CRITICAL > 45 d (monthly archives); CRITICAL on hash mismatch | one `data_refresh` per 6 h when stale; never after an integrity failure (evidence kept) | `aiq data-build`; on a hash mismatch: move the file aside, investigate, rebuild |
+| agents | last outcome per agent, agents marked RUNNING without a live task, last recorded AI availability | WARN on a failed last run, an orphan, or AI `PAUSED_AUTH`/`PAUSED_BILLING`/`PAUSED_PROVIDER` (intentional pauses are OK) | AI availability state machine probes and resumes itself | `aiq llm-check`; replace the key on the server if `PAUSED_AUTH` |
+| api_budget | LLM spend today / this month (settled + unexpired reservations) | WARN ≥ 80 % of a cap; CRITICAL above a cap (enforcement failure) | the gateway refuses requests at the cap | none at WARN; CRITICAL: set `AIQ_LLM_ENABLED=false`, investigate `llm_usage` |
+| resources | free disk (data, reports), available memory, load per CPU | WARN < 15 % disk, < 10 % memory, load > 2/CPU; CRITICAL < 5 % or < 500 MB disk | none (nothing is deleted) | prune old backups/logs; enlarge the volume |
+| experiment_ledger, api_audit_chain | hash-chain verification | CRITICAL when broken; UNKNOWN when unverifiable (alerted, no halt) | HALT_NEW_ORDERS on the paper account when broken (protective stops stay) | stop research, investigate tampering, restore from backup; owner-signed kill-switch release |
+| kill_switch | paper kill-switch mode | WARN when not NORMAL | none (release needs the owner's signature) | follow §10 of `docs/DEPLOYMENT_GUIDE.md` |
+| connectors | research/MI connector health | WARN when any is DEGRADED/DOWN | connector cool-down and failover | check egress for that host |
+| notifications | enabled, Telegram credential present, undelivered backlog | WARN when alerts cannot be delivered or ≥ 20 queued | items expire after 48 h | set `TELEGRAM_BOT_TOKEN`/`TELEGRAM_CHAT_ID` on the server (never in chat) |
+
+Alerts: compared with the last ALERTED status of each check. CRITICAL changes are queued at once; other changes
+(WARN, UNKNOWN, recovery) at most once per 30 min per check; a check that stays CRITICAL is re-announced every 12 h.
+Concurrent runs (scheduler + host cron) queue one notification. A failing recovery action is recorded in the run's
+`actions` and never prevents the record or the alerts. The Guardian never trades, releases a kill switch, changes a
+limit, threshold, cap or lifecycle state, deletes data or restarts a process.

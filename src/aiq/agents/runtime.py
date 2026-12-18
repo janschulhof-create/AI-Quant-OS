@@ -124,17 +124,13 @@ def build_handlers(settings: Settings, registry: Registry, llm: LLMGateway, tool
                                                   "report_path")})
 
     def system_health(task: TaskRow) -> HandlerResult:
-        from ..market_data.store import load_dataset
-        stale = {}
-        now = datetime.now(UTC)
-        for sym in rcfg["universe"]["symbols"]:
-            try:
-                df, _ = load_dataset(settings.data_dir, sym, "1d")
-                stale[sym] = (now - df.index.max().to_pydatetime()).days
-            except Exception as exc:  # noqa: BLE001
-                stale[sym] = f"error: {exc}"
-        return HandlerResult({"data_age_days": stale, "ledger_ok": registry.verify_ledger()[0],
-                              "llm": llm.usage_summary()})
+        """§6.14 System Guardian: deterministic checks, append-only record, alerts on change, bounded recovery."""
+        from ..monitoring.guardian import SystemGuardian
+        rep = SystemGuardian(registry.sf, settings.config_dir, settings.data_dir, settings.reports_dir).run(
+            "scheduler")
+        return HandlerResult({"overall": rep["overall"], "run_id": rep["run_id"], "alerts": rep["alerts"],
+                              "checks": {k: v["status"] for k, v in rep["checks"].items()},
+                              "actions": [a.get("action", "") + ": " + str(a.get("result", "")) for a in rep["actions"]]})
 
     def alpha_discovery(task: TaskRow) -> HandlerResult:
         from urllib.parse import urlparse
@@ -192,7 +188,7 @@ def build_runtime(settings: Settings | None = None, provider: Provider | None = 
                   fetcher=None, search=None, agents=None):
     settings = settings or Settings()
     from ..execution import paper_runtime  # noqa: F401  (registers paper/execution tables before create_all)
-    from ..monitoring import paper_auditor  # noqa: F401
+    from ..monitoring import guardian, paper_auditor  # noqa: F401
     sf = make_session_factory(settings.database_url)
     registry = Registry(sf)
     store = TaskStore(sf)

@@ -117,6 +117,21 @@ docker compose exec orchestrator /app/.venv/bin/aiq status
 | Hardening | read-only root filesystem, tmpfs `/tmp`, `cap_drop: ALL`, `no-new-privileges`, non-root uid 10001 |
 | Live trading | `AIQ_LIVE_TRADING_ENABLED=false` fixed in compose; the paper stack refuses the live environment |
 
+### Operational monitoring (System Guardian, §6.14)
+- Inside the orchestrator: the hourly `system_health` task runs every Guardian check, records an append-only
+  `guardian_runs` row, queues alerts and does the bounded recovery steps (`docs/OPERATIONS_RUNBOOK.md`).
+- Dead-man check from the HOST, outside the orchestrator, so a stopped scheduler or a dead worker is still announced
+  (as user `aiq`, `crontab -e`; `docker compose run` uses the same `.env`, so Telegram credentials apply):
+  ```
+  */15 * * * * cd ~/app && docker compose run --rm -T orchestrator /app/.venv/bin/aiq guardian check --notify --no-recover > /dev/null 2>&1
+  ```
+  Exit code 2 means CRITICAL. With the database down the command still answers and, with a Telegram credential,
+  sends one direct message (the outbox lives in the database).
+- On the owner's Windows laptop the same command can run from Task Scheduler every 15 minutes
+  (`docker compose run --rm -T orchestrator /app/.venv/bin/aiq guardian check --notify --no-recover`).
+- Dashboard: Operations → "System Guardian" shows live liveness checks (computed on each request, read-only) next
+  to the last full run; non-OK checks of the last run also appear as active alerts in the Command Center.
+
 ## 7. Secure dashboard access
 
 The professional dashboard (service `web`, login + roles, `docs/DASHBOARD_GUIDE.md`) listens on `127.0.0.1:8000`;

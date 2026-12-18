@@ -13,7 +13,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
-from sqlalchemy import JSON, DateTime, Integer, String, Text, or_, select
+from sqlalchemy import JSON, DateTime, Index, Integer, String, Text, or_, select
 from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
 
 from ..registry.db import Base, _clean, utcnow
@@ -31,6 +31,7 @@ class Status(StrEnum):
 
 class TaskRow(Base):
     __tablename__ = "tasks"
+    __table_args__ = (Index("ix_tasks_kind_created_at", "kind", "created_at"),)   # Guardian liveness queries
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     kind: Mapped[str] = mapped_column(String(64), index=True)
     idempotency_key: Mapped[str] = mapped_column(String(200), unique=True)

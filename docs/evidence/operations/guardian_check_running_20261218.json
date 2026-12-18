@@ -1,0 +1,334 @@
+{
+  "generated_at": "2026-12-18T20:09:13.882407+00:00",
+  "config_version": 1,
+  "fast": false,
+  "overall": "CRITICAL",
+  "checks": {
+    "database": {
+      "name": "database",
+      "status": "OK",
+      "summary": "reachable, 0.7 ms",
+      "facts": {
+        "dialect": "postgresql",
+        "latency_ms": 0.7,
+        "size_mb": 11.8,
+        "connections": 9,
+        "max_connections": 100,
+        "schema": "0012_guardian",
+        "schema_head": "0012_guardian"
+      }
+    },
+    "orchestrator": {
+      "name": "orchestrator",
+      "status": "OK",
+      "summary": "scheduler ticking (last 249 s ago)",
+      "facts": {
+        "last_scheduler_tick": "2026-12-18 20:05:04.668871+00:00",
+        "last_task_success": "2026-12-18 20:05:04.716552+00:00",
+        "shortest_interval_s": 300,
+        "tick_age_s": 249
+      }
+    },
+    "scheduled_jobs": {
+      "name": "scheduled_jobs",
+      "status": "OK",
+      "summary": "17 scheduled jobs on time",
+      "facts": {
+        "jobs": {
+          "data_refresh": {
+            "last_run_ok": "2026-12-18 20:03:58.412323+00:00",
+            "age_s": 315,
+            "every_s": 86400,
+            "status": "OK"
+          },
+          "research_cycle": {
+            "last_run_ok": "2026-12-18 20:03:18.564498+00:00",
+            "age_s": 355,
+            "every_s": 3600,
+            "status": "OK"
+          },
+          "strategy_monitor": {
+            "last_run_ok": "2026-12-18 20:03:27.309897+00:00",
+            "age_s": 346,
+            "every_s": 86400,
+            "status": "OK"
+          },
+          "system_health": {
+            "last_run_ok": "2026-12-18 20:03:27.565410+00:00",
+            "age_s": 346,
+            "every_s": 3600,
+            "status": "OK"
+          },
+          "ai_research_cycle": {
+            "last_run_ok": null,
+            "age_s": 355,
+            "every_s": 10800,
+            "status": "OK"
+          },
+          "connector_health": {
+            "last_run_ok": "2026-12-18 20:03:29.782661+00:00",
+            "age_s": 344,
+            "every_s": 21600,
+            "status": "OK"
+          },
+          "ml_drift_check": {
+            "last_run_ok": "2026-12-18 20:03:29.904870+00:00",
+            "age_s": 343,
+            "every_s": 86400,
+            "status": "OK"
+          },
+          "paper_step": {
+            "last_run_ok": "2026-12-18 20:03:30.055971+00:00",
+            "age_s": 343,
+            "every_s": 3600,
+            "status": "OK"
+          },
+          "paper_reconcile": {
+            "last_run_ok": "2026-12-18 20:03:30.151958+00:00",
+            "age_s": 343,
+            "every_s": 900,
+            "status": "OK"
+          },
+          "paper_audit": {
+            "last_run_ok": "2026-12-18 20:03:30.109687+00:00",
+            "age_s": 343,
+            "every_s": 86400,
+            "status": "OK"
+          },
+          "champion_challenger": {
+            "last_run_ok": "2026-12-18 20:03:30.214254+00:00",
+            "age_s": 343,
+            "every_s": 86400,
+            "status": "OK"
+          },
+          "strategy_replacement": {
+            "last_run_ok": "2026-12-18 20:03:30.215124+00:00",
+            "age_s": 343,
+            "every_s": 86400,
+            "status": "OK"
+          },
+          "periodic_reports": {
+            "last_run_ok": "2026-12-18 20:03:30.831615+00:00",
+            "age_s": 343,
+            "every_s": 3600,
+            "status": "OK"
+          },
+          "intel_collect": {
+            "last_run_ok": "2026-12-18 20:03:33.483741+00:00",
+            "age_s": 340,
+            "every_s": 3600,
+            "status": "OK"
+          },
+          "intel_conditions": {
+            "last_run_ok": "2026-12-18 20:03:33.663104+00:00",
+            "age_s": 340,
+            "every_s": 3600,
+            "status": "OK"
+          },
+          "intel_analyze": {
+            "last_run_ok": "2026-12-18 20:03:33.546061+00:00",
+            "age_s": 340,
+            "every_s": 21600,
+            "status": "OK"
+          },
+          "notify_dispatch": {
+            "last_run_ok": "2026-12-18 20:05:04.716552+00:00",
+            "age_s": 249,
+            "every_s": 300,
+            "status": "OK"
+          }
+        }
+      }
+    },
+    "task_failures": {
+      "name": "task_failures",
+      "status": "WARN",
+      "summary": "2 task(s) failed permanently (ai_research_cycle, alpha_discovery)",
+      "facts": {
+        "dead_by_kind": {
+          "ai_research_cycle": 1,
+          "alpha_discovery": 1
+        },
+        "dead_total": 2,
+        "stuck_running": 0,
+        "oldest_due_pending_s": 0
+      }
+    },
+    "exchange_connectivity": {
+      "name": "exchange_connectivity",
+      "status": "OK",
+      "summary": "0 feed failure(s) in the lookback",
+      "facts": {
+        "feed_failures": 0,
+        "lookback_hours": 6,
+        "last_error": null
+      }
+    },
+    "agents": {
+      "name": "agents",
+      "status": "WARN",
+      "summary": "last run failed: ai_research_cycle, alpha_discovery",
+      "facts": {
+        "agents": 21,
+        "last_run_failed": {
+          "alpha_discovery": "LLMUnavailable: claude-sonnet-5-5: HTTP 403: authentication/permission failed",
+          "ai_research_cycle": "LLMUnavailable: claude-haiku-5-5: HTTP 403: authentication/permission failed"
+        },
+        "orphaned_running": [],
+        "ai_status": "ACTIVE",
+        "ai_reason": "API reachable, credential present, budget available",
+        "ai_since": "2026-12-18 20:03:27.621368+00:00"
+      }
+    },
+    "kill_switch": {
+      "name": "kill_switch",
+      "status": "OK",
+      "summary": "NORMAL",
+      "facts": {
+        "scope": "paper:paper-default",
+        "mode": "NORMAL",
+        "since": null,
+        "actor": null,
+        "reason": null
+      }
+    },
+    "connectors": {
+      "name": "connectors",
+      "status": "WARN",
+      "summary": "research connectors semantic_scholar DEGRADED, coindesk DEGRADED, cointelegraph DEGRADED, decrypt DEGRADED, federal_reserve DEGRADED, ecb DEGRADED, sec DEGRADED, cftc DEGRADED, bls_calendar DEGRADED, gdelt_crypto DEGRADED, fear_greed DEGRADED, coinbase_status DEGRADED, kraken_status DEGRADED",
+      "facts": {
+        "providers": {
+          "crossref": "OK",
+          "arxiv": "OK",
+          "semantic_scholar": "DEGRADED",
+          "github": "OK",
+          "coindesk": "DEGRADED",
+          "cointelegraph": "DEGRADED",
+          "decrypt": "DEGRADED",
+          "federal_reserve": "DEGRADED",
+          "ecb": "DEGRADED",
+          "sec": "DEGRADED",
+          "cftc": "DEGRADED",
+          "bls_calendar": "DEGRADED",
+          "gdelt_crypto": "DEGRADED",
+          "fear_greed": "DEGRADED",
+          "coinbase_status": "DEGRADED",
+          "kraken_status": "DEGRADED",
+          "openalex": "OK"
+        }
+      }
+    },
+    "notifications": {
+      "name": "notifications",
+      "status": "WARN",
+      "summary": "no Telegram credential: alerts are queued, not delivered",
+      "facts": {
+        "enabled": true,
+        "credential_present": false,
+        "queued": 8
+      }
+    },
+    "api_budget": {
+      "name": "api_budget",
+      "status": "OK",
+      "summary": "today 0.00/2.0 USD, month 0.00/30.0 USD",
+      "facts": {
+        "spent_today_usd": 0.0,
+        "daily_cap_usd": 2.0,
+        "spent_month_usd": 0.0,
+        "monthly_cap_usd": 30.0,
+        "max_fraction": 0.0
+      }
+    },
+    "experiment_ledger": {
+      "name": "experiment_ledger",
+      "status": "OK",
+      "summary": "hash chain intact (276 records)",
+      "facts": {
+        "intact": true,
+        "records_or_first_bad": 276
+      }
+    },
+    "api_audit_chain": {
+      "name": "api_audit_chain",
+      "status": "OK",
+      "summary": "hash chain intact (0 records)",
+      "facts": {
+        "intact": true,
+        "records_or_first_bad": 0
+      }
+    },
+    "market_data": {
+      "name": "market_data",
+      "status": "CRITICAL",
+      "summary": "stale or missing: BTCUSDT:1h 428.2h, BTCUSDT:4h 428.2h, BTCUSDT:1d 428.2h, ETHUSDT:1h 428.2h, ETHUSDT:4h 428.2h, ETHUSDT:1d 428.2h",
+      "facts": {
+        "series": {
+          "BTCUSDT:1h": {
+            "status": "CRITICAL",
+            "last_bar_close": "2026-12-01 00:00:00+00:00",
+            "age_hours": 428.2,
+            "dataset_id": "1c6cd4275ebec677"
+          },
+          "BTCUSDT:4h": {
+            "status": "CRITICAL",
+            "last_bar_close": "2026-12-01 00:00:00+00:00",
+            "age_hours": 428.2,
+            "dataset_id": "cff815ba8bc42761"
+          },
+          "BTCUSDT:1d": {
+            "status": "CRITICAL",
+            "last_bar_close": "2026-12-01 00:00:00+00:00",
+            "age_hours": 428.2,
+            "dataset_id": "2e925ab2f7ece7ec"
+          },
+          "ETHUSDT:1h": {
+            "status": "CRITICAL",
+            "last_bar_close": "2026-12-01 00:00:00+00:00",
+            "age_hours": 428.2,
+            "dataset_id": "6d6238e9497576b1"
+          },
+          "ETHUSDT:4h": {
+            "status": "CRITICAL",
+            "last_bar_close": "2026-12-01 00:00:00+00:00",
+            "age_hours": 428.2,
+            "dataset_id": "ff688c705f0d69a9"
+          },
+          "ETHUSDT:1d": {
+            "status": "CRITICAL",
+            "last_bar_close": "2026-12-01 00:00:00+00:00",
+            "age_hours": 428.2,
+            "dataset_id": "f076828cdf0778f0"
+          }
+        }
+      }
+    },
+    "resources": {
+      "name": "resources",
+      "status": "OK",
+      "summary": "disk, memory and load within limits",
+      "facts": {
+        "disks": {
+          "data": {
+            "free_gb": 62.84,
+            "total_gb": 270.55,
+            "free_fraction": 0.232
+          }
+        },
+        "memory": {
+          "available_gb": 15.85,
+          "available_fraction": 0.939
+        },
+        "load_per_cpu": 0.02
+      }
+    }
+  },
+  "run_id": 2,
+  "actions": [
+    {
+      "action": "data_refresh",
+      "result": "rate-limited (one per 6 h)"
+    }
+  ],
+  "alerts": 0
+}

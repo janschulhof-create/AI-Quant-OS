@@ -1,8 +1,10 @@
 # PROGRESS
 
-_Last updated: 2026-12-18 (strategy degradation + replacement; next: operational monitoring)_
+_Last updated: 2026-12-18 (operational monitoring; next: backup + disaster recovery verification, VPS readiness)_
 
 ## Completed (verified by tests or runs)
+- [x] PR #25 squash-merged with owner approval (`fa240b0`, tested `b4e67c7`)
+- [x] Operational monitoring (§6.14 System Guardian): deterministic checks, append-only runs, alerts on change, bounded recovery, host dead-man check, dashboard; review (3 medium, 6 low fixed); real run on PostgreSQL detected a stopped orchestrator (`docs/evidence/OPERATIONAL_MONITORING_ACCEPTANCE.md`)
 - [x] Strategy degradation detection (CUSUM vs validated Sharpe, frozen reference) and automatic replacement of vacated paper slots through the unchanged promotion gate; adversarial review (2 high, 5 medium fixed); measured power: slow backstop (`docs/evidence/STRATEGY_DEGRADATION_ACCEPTANCE.md`)
 - [x] Portfolio optimisation: risk-budget allocation on a correlated covariance, staged capital for challengers, hard caps last; adversarial review (2 high, 2 medium fixed) (`docs/evidence/PORTFOLIO_OPTIMISATION_ACCEPTANCE.md`)
 - [x] PR #23 squash-merged with owner approval (`da101f4`); owner laptop updated to `da101f4` (backup, migration 0010, all services healthy, llm-check ACTIVE)

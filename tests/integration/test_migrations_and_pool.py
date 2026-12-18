@@ -256,3 +256,20 @@ def test_backup_and_restore_round_trip(fresh_db, tmp_path):
     assert path.exists() and (path.stat().st_mode & 0o777) == 0o600
     listing = subprocess.run(["pg_restore", "--list", str(path)], capture_output=True, text=True, check=True).stdout
     assert "kill_switch_events" in listing and "alembic_version" in listing
+
+
+def test_postgres_notification_enqueue_reports_inserts_and_guardian_runs_are_append_only(fresh_db):
+    """Regression (real run 2026-12-18): on PostgreSQL `enqueue` returned False for a new item (rowcount -1)."""
+    from aiq.config import REPO_ROOT
+    from aiq.monitoring.guardian import SystemGuardian
+    from aiq.notifications import Notifier
+    from aiq.registry.db import make_session_factory
+    sf = make_session_factory(fresh_db)
+    n = Notifier(sf, REPO_ROOT / "config", adapter=object())
+    assert n.enqueue("k1", "warning", "operations", "t", "b") is True
+    assert n.enqueue("k1", "warning", "operations", "t", "b") is False          # deduplicated
+    rep = SystemGuardian(sf, REPO_ROOT / "config", REPO_ROOT / "data").run("cli", recover=False)
+    assert rep["alerts"] >= 1                                                     # scheduler never ran: WARN
+    with sf.kw["bind"].begin() as c, pytest.raises(Exception, match="append-only"):
+        c.execute(text("UPDATE guardian_runs SET overall = 'OK'"))
+    sf.kw["bind"].dispose()

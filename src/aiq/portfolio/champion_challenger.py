@@ -420,6 +420,11 @@ class ChampionChallenger:
         sharpe = side.get("oos_sharpe")
         with self.sf.begin() as s:
             lock(s, f"champion_challenger:{c.slot}")
+            if winner is not None:   # re-checked under the slot lock: a strategy suspended meanwhile never holds it
+                st = s.get(StrategyRow, winner)
+                if st is None or st.state != State.PAPER_TRADING.value:
+                    evidence["winner_not_in_paper"] = {"strategy_id": winner, "state": st.state if st else None}
+                    winner = None
             row = s.get(ChampionRow, c.slot)
             ours = row is not None and row.strategy_id in (c.champion_id, c.challenger_id)
             if winner is None:

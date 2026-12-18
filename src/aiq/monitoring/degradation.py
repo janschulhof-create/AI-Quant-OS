@@ -14,13 +14,17 @@ h is chosen so that the in-control average run length (expected days between fal
 only estimate sigma. The protocol, mu0, mu1, k and h are frozen in an append-only reference record per strategy
 configuration the first time it is checked, so a later config edit or later data never moves the goalposts.
 
-Honest limits: daily strategy returns are fat-tailed and can be autocorrelated, so the nominal false-alarm rate is
-an approximation (winsorising makes it conservative in the tails); a Sharpe-1 strategy that drops to 0 needs months
-to be detected statistically. Fast, large losses are caught earlier by the hard auditor limits (drawdown,
-shortfall) and the risk engine. A DEGRADED verdict only SUSPENDS the paper strategy (lifecycle actor
-`performance_auditor`); it never promotes anything, changes capital, limits or thresholds.
-Returns come from the idealised backtest of the frozen configuration on post-freeze bars (same evidence kind as
-the forward contests); paper-execution quality is audited separately by the shortfall check."""
+Honest limits (measured, docs/evidence/STRATEGY_DEGRADATION_ACCEPTANCE.md): the detector is a slow backstop for edge
+decay, not an early warning. Daily Sharpe differences are small, so with Gaussian returns a lost edge (validated
+Sharpe 2 -> 0 or 1 -> 0) takes on average about 2.5 or 4.5 YEARS to alarm, while an edge that still performs as
+expected alarms falsely about once per `target_false_alarm_days`. Fat tails, autocorrelation and volatility regime
+shifts after the burn-in can shorten the false-alarm run length; the nominal value is an approximation, not a
+guarantee. Fast, large losses are caught by the hard auditor limits (drawdown, shortfall), the preregistered
+prospective looks and the risk engine. The reference is frozen at the first audit after enrolment (a config edit
+before that audit applies). A DEGRADED verdict only SUSPENDS the paper strategy (lifecycle actor
+`performance_auditor`); it never promotes anything, changes capital, limits or thresholds. Returns come from the
+idealised backtest of the frozen configuration on post-freeze bars (same evidence kind as the forward contests);
+paper-execution quality is audited separately by the shortfall check."""
 from __future__ import annotations
 
 import math
@@ -262,8 +266,8 @@ class DegradationMonitor:
                     mu0 = ref.expected_sharpe / math.sqrt(365.0)
                     path = cusum_path(z, mu0, ref.k)
                     stat, peak = float(path[-1]), float(path.max())
-                    realised = float(daily.mean() / daily.std(ddof=1) * math.sqrt(365)) if daily.std(ddof=1) > 0 \
-                        else 0.0
+                    mon = daily.iloc[p.burn_in_days:]       # the days the statistic monitors
+                    realised = float(mon.mean() / mon.std(ddof=1) * math.sqrt(365)) if mon.std(ddof=1) > 0 else 0.0
                     alarm_day = str(daily.index[p.burn_in_days + int(np.argmax(path >= ref.h))].date()) \
                         if peak >= ref.h else None
                     status = DEGRADED if peak >= ref.h else (WATCH if stat >= p.watch_fraction * ref.h else OK)

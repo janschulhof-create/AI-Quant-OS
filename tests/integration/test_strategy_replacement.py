@@ -152,3 +152,68 @@ def test_schedule_contains_the_replacement_task():
     from tests.conftest import REPO
     kinds = {s["kind"] for s in yaml.safe_load((REPO / "config/schedules/default.yaml").read_text())["schedules"]}
     assert {"paper_audit", "strategy_replacement", "champion_challenger"} <= kinds
+
+
+def test_holdout_spent_candidates_are_never_offered(env):
+    rt, loop, reg, clock, sid_a = _setup(env)
+    sid_b, _ = _validated_candidate(reg, B, oos_sharpe=3.0)
+    sid_c, _ = _validated_candidate(reg, C, oos_sharpe=2.5)
+    reg.record_holdout_access("BTCUSDT:1d", sid_b, "cfg", Actor.CRITIC, "test: spent earlier")
+    _degrade(reg, sid_a)
+    st = SlotSteward(loop, env / "config", clock=clock)
+    assert [c["strategy_id"] for c in st.candidates("BTCUSDT")] == [sid_c]
+    assert st.run()["slots"][0]["champion"] == sid_c
+
+
+def test_risk_and_owner_suspensions_are_never_retired(env):
+    rt, loop, reg, clock, sid_a = _setup(env)
+    reg.transition(sid_a, State.SUSPENDED, Actor.RISK, "kill switch / data outage (test)")
+    st = SlotSteward(loop, env / "config", clock=clock)
+    assert st.run(datetime.now(UTC) + timedelta(days=400))["retired"] == []
+    assert reg.get(sid_a).state == State.SUSPENDED.value
+
+
+def test_owner_reinstatement_gets_the_slot_back_without_a_second_strategy(env):
+    rt, loop, reg, clock, sid_a = _setup(env)
+    sid_b, _ = _validated_candidate(reg, B, oos_sharpe=3.0)
+    _degrade(reg, sid_a)
+    reg.transition(sid_a, State.PAPER_TRADING, Actor.OWNER, "owner reinstated after review (test)")
+    slot = SlotSteward(loop, env / "config", clock=clock).run()["slots"][0]
+    assert slot["result"] == "paper_strategy_reinstated" and _champion(reg) == sid_a
+    assert reg.get(sid_b).state == State.VALIDATED.value
+
+
+def test_concurrent_filler_cannot_take_an_already_claimed_slot(env, monkeypatch):
+    """Two fillers of one empty slot: the second finds the slot claimed under its lock and is not promoted."""
+    rt, loop, reg, clock, sid_a = _setup(env)
+    sid_b, cand_b = _validated_candidate(reg, B, oos_sharpe=3.0)
+    sid_c, _ = _validated_candidate(reg, C, oos_sharpe=2.5)
+    _degrade(reg, sid_a)
+    real_eval = loop.promotion_gate.evaluate
+    calls = {"n": 0}
+
+    def evaluate(c):     # while B is between its checks, the other filler (C) wins the slot
+        d = real_eval(c)
+        if c["strategy_id"] == sid_b:
+            calls["n"] += 1
+            if calls["n"] == 2:
+                with reg.sf.begin() as s:
+                    s.add(ChampionRow(slot="BTCUSDT", strategy_id=sid_c, oos_sharpe=2.5))
+        return d
+    monkeypatch.setattr(loop.promotion_gate, "evaluate", evaluate)
+    ev = loop.offer_for_paper(cand_b)
+    assert ev["event"] == "slot_filled_concurrently" and reg.get(sid_b).state == State.VALIDATED.value
+    assert _champion(reg) == sid_c
+
+
+def test_contest_never_hands_the_slot_to_a_suspended_winner(env):
+    rt, loop, reg, clock, sid_a = _setup(env)
+    sid_b, cand_b = _validated_candidate(reg, B, oos_sharpe=3.0)
+    assert loop.offer_for_paper(cand_b)["event"] == "challenger_in_contest"
+    cc = loop.champion_challenger
+    contest = cc.open_contest("BTCUSDT")
+    # the auditor suspends the champion and vacates between the decision and its application
+    _degrade(reg, sid_a)
+    cc._apply(contest, "CHAMPION_RETAINED", {})
+    assert _champion(reg) is None
+    assert reg.get(sid_b).state == State.RETIRED.value

@@ -83,10 +83,13 @@ class PaperAuditor:
         lookback = max(int(np.ceil((pd.Timestamp(now) - pd.Timestamp(_aware(r.forward_start))) / freq)), 0) + WARMUP_BARS
         try:
             df = self.e.feed.closed_bars(r.symbol, r.timeframe, now, lookback)
+            strat = ComposedStrategy(StrategySpec(**r.spec), **r.params)
         except FeedUnavailable as exc:
             return {"status": "DATA_UNAVAILABLE", "reason": str(exc)}
-        strat = ComposedStrategy(StrategySpec(**r.spec), **r.params)
-        out = self.degradation.check(r.strategy_id, r.config_hash, _aware(r.forward_start), strat, df, now)
+        except Exception as exc:  # noqa: BLE001 - one enrolment never aborts the audit of the others
+            out = {"status": "ERROR", "reason": f"{type(exc).__name__}: {str(exc)[:300]}"}
+        else:
+            out = self.degradation.check(r.strategy_id, r.config_hash, _aware(r.forward_start), strat, df, now)
         if out["status"] in ("WATCH", "ERROR") and before != out["status"]:
             self.e.svc.log_event(now, f"degradation_{out['status'].lower()}", "warning", strategy_id=r.strategy_id,
                                  statistic=out.get("statistic"), threshold=out.get("threshold"),

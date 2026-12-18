@@ -11,7 +11,7 @@ detection:
   # Out-of-control hypothesis: the edge is gone (annualised Sharpe of the forward returns <= this value).
   degraded_sharpe: 0.0
   # Expected days between false alarms for a strategy that still performs as expected (Siegmund approximation).
-  target_false_alarm_days: 1825
+  target_false_alarm_days: 3650
   burn_in_days: 30              # forward days used only to estimate volatility before the statistic starts
   z_clip: 4.0                   # winsorise standardised daily returns (fat tails, tiny early volatility)
   watch_fraction: 0.5           # statistic >= watch_fraction x threshold -> WATCH (warning, no action)

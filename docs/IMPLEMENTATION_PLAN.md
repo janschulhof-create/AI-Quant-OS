@@ -29,7 +29,7 @@ with integrity gate (fresh data verified from CI), deployment guide (`docs/evide
 6. Prospective forward validation.
 7. Complete Champion–Challenger architecture.
 8. Autonomous portfolio optimisation.
-9. Automatic strategy replacement.
+9. Automatic strategy replacement. (2026-12-18: degradation detector + replacement steward, `docs/evidence/STRATEGY_DEGRADATION_ACCEPTANCE.md`)
 10. Operational monitoring.
 11. Backup and disaster recovery (off-host copies, restore drills).
 12. Secure VPS deployment preparation (guide done; deployment needs owner authorisation).

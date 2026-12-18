@@ -1,6 +1,9 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-18. Strategy degradation + replacement (branch `claude/project-thread-shffes`, on main `93d9ec2`): `uv run pytest` on PostgreSQL 16 (migrations incl. 0011 and append-only triggers) **624 passed, 5 skipped, 0 failed** at `30a4f99`; skips: 3 real-data tests (datasets not built in this fresh container) and the 2 usual skips; new `tests/unit/test_degradation.py` (10), `tests/integration/test_strategy_replacement.py` (13), `tests/integration/test_degradation_audit.py` (2) (SYNTHETIC data / SIMULATED returns); ruff clean.
+
+## Run before that
 - Date: 2026-12-15. Portfolio optimisation (branch `claude/portfolio-optimisation`, on main `da101f4`): `uv run pytest`
   on PostgreSQL 16 + real data **602 passed, 2 skipped**; new `tests/unit/test_portfolio_optimizer.py` (8), an
   allocation test in `test_paper_hardening.py` and a staged-strategy test in `test_champion_challenger.py`

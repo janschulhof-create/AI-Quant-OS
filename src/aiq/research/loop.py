@@ -662,8 +662,26 @@ class ResearchLoop:
         gate.record(decision, c["metrics"].get("config_hash", ""))
         if not decision.eligible:
             return self._event(slot, "promotion_blocked", sid, {"failed": decision.failed, "after_holdout": True, **hm})
-        self.reg.transition(sid, State.PAPER_TRADING, Actor.CRITIC, note,
-                            {**hm, "promotion_gate": decision.as_dict()})
+        claimed = False
+        if champ is None:   # claim the empty slot under its lock first: two concurrent fillers never both win it
+            from ..execution.locks import lock
+            with self.sf.begin() as s:
+                lock(s, f"champion_challenger:{slot}")
+                if s.get(ChampionRow, slot) is None:
+                    s.add(ChampionRow(slot=slot, strategy_id=sid, oos_sharpe=sr, since=self.clock()))
+                    claimed = True
+            if not claimed:
+                return self._event(slot, "slot_filled_concurrently", sid, hm)
+        try:
+            self.reg.transition(sid, State.PAPER_TRADING, Actor.CRITIC, note,
+                                {**hm, "promotion_gate": decision.as_dict()})
+        except Exception:
+            if claimed:      # release the claim: a strategy that is not in paper trading never holds a slot
+                with self.sf.begin() as s:
+                    row = s.get(ChampionRow, slot)
+                    if row is not None and row.strategy_id == sid:
+                        s.delete(row)
+            raise
         if champ is not None:     # forward contest; the champion keeps the slot until the contest decides
             try:
                 contest = self.champion_challenger.open(
@@ -677,9 +695,12 @@ class ResearchLoop:
             return self._event(slot, "challenger_in_contest", sid, {
                 "contest": contest.id, "champion": champ.strategy_id, "scheduled_end": str(contest.scheduled_end),
                 **hm})
-        with self.sf.begin() as s:
-            s.add(ChampionRow(slot=slot, strategy_id=sid, oos_sharpe=sr, since=self.clock()))
         return self._event(slot, "promoted_to_paper", sid, {"replaced": None, **hm})
+
+    def offer_for_paper(self, c: dict) -> dict:
+        """Offer an APPROVED_FOR_PAPER candidate for a paper slot through the unchanged champion-challenger path
+        (promotion gate, one-time holdout confirmation, contest). Used by automatic replacement of vacated slots."""
+        return self._champion_challenger(c)
 
     def _frozen_config(self, sid: str) -> dict | None:
         """The champion's configuration as the paper engine froze it at enrolment (read by the contest module; research

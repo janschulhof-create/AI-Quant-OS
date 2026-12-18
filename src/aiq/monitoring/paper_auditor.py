@@ -7,8 +7,10 @@ configuration. Two result families are reported SEPARATELY and labelled:
   account actually did, incl. causal fill delay, partial fills, fees and stops);
 - `theoretical_forward_backtest`: the idealised backtest of the frozen configuration on the same forward bars.
 Neither is ever fed back into research or optimisation.
-The auditor may SUSPEND a strategy (lifecycle actor `performance_auditor`); it NEVER promotes anything to
-LIVE_CANDIDATE or live. A forward PASS only marks the strategy as eligible for an owner review."""
+It also runs the sequential degradation detector (monitoring/degradation.py) on the frozen configuration's forward
+returns. The auditor may SUSPEND a strategy (lifecycle actor `performance_auditor`); a suspended champion vacates
+its slot at once (portfolio/replacement.py fills it through the normal promotion path). It NEVER promotes anything
+to LIVE_CANDIDATE or live. A forward PASS only marks the strategy as eligible for an owner review."""
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -35,6 +37,8 @@ class PaperAuditor:
         bind = engine.sf.kw["bind"]
         Base.metadata.create_all(bind, tables=[ForwardEvidenceRow.__table__])
         install_append_only(bind, ["forward_evidence"])
+        from .degradation import DegradationMonitor
+        self.degradation = DegradationMonitor(engine.sf, engine.config_dir, costs)
 
     def _prospective(self, r: PaperEnrollmentRow, now: datetime) -> dict:
         """Pre-registered prospective decision for the enrolment's frozen configuration (see validation/prospective)."""
@@ -68,6 +72,29 @@ class PaperAuditor:
             return out
         except ProspectiveError as exc:  # e.g. a replayed (simulated) clock against a genuine registration
             return {"status": "REFUSED", "reasons": [str(exc)]}
+
+    def _degradation(self, r: PaperEnrollmentRow, now: datetime) -> dict:
+        """Sequential degradation check of the frozen configuration; WATCH is announced once per episode."""
+        before = self.degradation.last_status(r.strategy_id)
+        from ..market_data.models import TIMEFRAME_FREQ
+        from ..portfolio.champion_challenger import WARMUP_BARS
+        freq = pd.Timedelta(TIMEFRAME_FREQ[r.timeframe])
+        # the whole forward window plus warm-up, so the statistic always starts at the forward start
+        lookback = max(int(np.ceil((pd.Timestamp(now) - pd.Timestamp(_aware(r.forward_start))) / freq)), 0) + WARMUP_BARS
+        try:
+            df = self.e.feed.closed_bars(r.symbol, r.timeframe, now, lookback)
+            strat = ComposedStrategy(StrategySpec(**r.spec), **r.params)
+        except FeedUnavailable as exc:
+            return {"status": "DATA_UNAVAILABLE", "reason": str(exc)}
+        except Exception as exc:  # noqa: BLE001 - one enrolment never aborts the audit of the others
+            out = {"status": "ERROR", "reason": f"{type(exc).__name__}: {str(exc)[:300]}"}
+        else:
+            out = self.degradation.check(r.strategy_id, r.config_hash, _aware(r.forward_start), strat, df, now)
+        if out["status"] in ("WATCH", "ERROR") and before != out["status"]:
+            self.e.svc.log_event(now, f"degradation_{out['status'].lower()}", "warning", strategy_id=r.strategy_id,
+                                 statistic=out.get("statistic"), threshold=out.get("threshold"),
+                                 reason=out.get("reason"))
+        return out
 
     def _shortfall_bps(self, sid: str) -> tuple[float | None, int]:
         xs = []
@@ -135,6 +162,8 @@ class PaperAuditor:
                 res["forward_validation"] = {"status": "DATA_UNAVAILABLE", "reasons": [str(exc)],
                                              "source": "idealised backtest (data unavailable)"}
             res["theoretical_forward_backtest"] = res["forward_validation"]
+            if r.status == "ACTIVE":
+                res["degradation"] = self._degradation(r, now)
             res["prospective"] = self._prospective(r, now)
             reasons = []
             if r.status == "ACTIVE":
@@ -148,6 +177,8 @@ class PaperAuditor:
                     reasons.append("forward validation FAIL: " + "; ".join(res["forward_validation"]["reasons"]))
                 if res["prospective"].get("status") in ("FAIL", "INSUFFICIENT_EVIDENCE", "TERMINATED_SAFETY"):
                     reasons.append(f"prospective validation {res['prospective']['status']}")
+                if res["degradation"].get("status") == "DEGRADED":
+                    reasons.append(res["degradation"]["reason"])
             if reasons:
                 self.e.reg.transition(r.strategy_id, State.SUSPENDED, Actor.AUDITOR, "; ".join(reasons),
                                       {"audit": {k: v for k, v in res.items()
@@ -160,6 +191,10 @@ class PaperAuditor:
                 reg = pv.current(r.strategy_id)
                 if reg is not None:      # early termination for safety: never a successful validation
                     pv.terminate(reg, "auditor suspension: " + "; ".join(reasons))
+                from ..portfolio.replacement import vacate_champion
+                vacated = vacate_champion(self.e.sf, r.strategy_id, "auditor suspension: " + "; ".join(reasons))
+                if vacated:
+                    res["vacated_slot"] = vacated
                 res["action"] = "SUSPENDED"
                 res["reasons"] = reasons
             else:

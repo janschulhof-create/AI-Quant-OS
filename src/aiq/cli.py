@@ -131,8 +131,21 @@ def main(argv: list[str] | None = None) -> int:
     md.add_argument("--provider", action="append", default=None)
     md.add_argument("--require-fresh", action="store_true", help="exit 1 unless the first provider is fresh+valid")
     db = sub.add_parser("db", help="versioned PostgreSQL schema: current / upgrade / backup (see BACKUP_AND_RECOVERY)")
-    db.add_argument("action", choices=["current", "upgrade", "backup"])
+    db.add_argument("action", choices=["current", "upgrade", "backup", "drill", "fingerprint", "manifest",
+                                       "verify-restore", "record-backup", "record-failure", "prune"],
+                    help="backup: fingerprint + pg_dump + manifest (recorded); drill: backup, restore into a scratch "
+                         "database, verify, drop (recorded); fingerprint/manifest/verify-restore: the drill steps for "
+                         "infrastructure/vps/dr_drill.sh (JSON on stdin/stdout); prune: retention")
     db.add_argument("--out", default=None, help="backup directory (default data/backups)")
+    db.add_argument("--dump", default=None, help="drill: restore this dump (needs <dump>.manifest.json)")
+    db.add_argument("--keep-scratch", action="store_true", help="drill: keep the scratch database for inspection")
+    db.add_argument("--database", default=None, help="verify-restore: name of the restored scratch database")
+    db.add_argument("--sha256", default=None, help="manifest: SHA-256 of the dump")
+    db.add_argument("--bytes", type=int, default=None, help="manifest: size of the dump")
+    db.add_argument("--file", default=None, help="manifest: file name of the dump")
+    db.add_argument("--stage", default=None, help="record-failure: the failed step of dr_drill.sh")
+    db.add_argument("--keep-daily", type=int, default=7)
+    db.add_argument("--keep-weekly", type=int, default=4)
     a = ap.parse_args(argv)
     # Secrets: gitignored .env (never overrides real environment variables), then redact secrets in every log line.
     from .agents.credentials import install_log_redaction, load_dotenv
@@ -182,8 +195,8 @@ def main(argv: list[str] | None = None) -> int:
         elif a.action == "upgrade":
             print(json.dumps(dbmigrate.upgrade(eng)))
         else:
-            out = Path(a.out) if a.out else s.data_dir / "backups"
-            print(json.dumps({"backup": str(dbmigrate.backup(s.database_url, out))}))
+            eng.dispose()
+            return _dr_cli(s, a)
         eng.dispose()
     elif a.cmd == "report":
         from datetime import UTC, datetime
@@ -414,6 +427,58 @@ def main(argv: list[str] | None = None) -> int:
         hits = scan_for_secrets([REPO_ROOT / f for f in files if (REPO_ROOT / f).is_file()])
         print(json.dumps({"files_scanned": len(files), "hits": hits}, indent=2))
         return 3 if hits else 0
+    return 0
+
+
+def _dr_cli(s: Settings, a) -> int:
+    """Backups and restore drills (docs/BACKUP_AND_RECOVERY.md). Exit 0 OK, 2 verification failed."""
+    import sys
+
+    from . import dr
+    out = Path(a.out) if a.out else s.data_dir / "backups"
+    if a.action == "backup":
+        b = dr.verified_backup(s.database_url, out)
+        print(json.dumps({"backup": str(b["path"]), "manifest": str(b["manifest"]), "sha256": b["sha256"],
+                          "bytes": b["bytes"], "schema_revision": b["fingerprint"]["schema_revision"]}))
+        return 0
+    if a.action == "drill":
+        rep = dr.drill(s.database_url, out, dump=Path(a.dump) if a.dump else None, keep_scratch=a.keep_scratch)
+        print(json.dumps(rep, indent=2, default=str))
+        return 0 if rep.get("ok") else 2
+    if a.action == "fingerprint":
+        print(json.dumps(dr.fingerprint(s.database_url)))
+        return 0
+    if a.action == "manifest":            # fingerprint JSON on stdin (taken BEFORE the dump) -> manifest JSON
+        fp = json.loads(sys.stdin.read())
+        if not (a.sha256 and a.file and a.bytes is not None):
+            raise SystemExit("manifest needs --sha256, --bytes and --file")
+        print(json.dumps({"backup_file": a.file, "sha256": a.sha256, "bytes": a.bytes, "fingerprint": fp}, indent=2))
+        return 0
+    if a.action == "record-backup":       # manifest JSON on stdin, AFTER it was written: BACKUP OK event
+        man = json.loads(sys.stdin.read())
+        dr.record(s.database_url, dr.BACKUP, "OK", sha=man["sha256"], size=man["bytes"],
+                  revision=man["fingerprint"].get("schema_revision"), detail={"file": man["backup_file"]})
+        return 0
+    if a.action == "record-failure":      # a drill or backup stage failed in dr_drill.sh: recorded FAILED
+        kind = dr.DRILL if a.stage in ("createdb", "restore", "verify") else dr.BACKUP
+        dr.record(s.database_url, kind, "FAILED", detail={"stage": a.stage, "file": a.file, "runner": "dr_drill.sh",
+                                                          "problems": [f"stage {a.stage} failed"]})
+        return 0
+    if a.action == "verify-restore":      # manifest JSON on stdin; verifies the scratch database, records the drill
+        if not a.database or not a.database.startswith(dr.SCRATCH_PREFIX):
+            raise SystemExit(f"--database must name a scratch database ({dr.SCRATCH_PREFIX}...)")
+        man = json.loads(sys.stdin.read())
+        try:
+            v = dr.verify_restore(dr._scratch_url(s.database_url, a.database), man["fingerprint"])
+        except Exception as exc:  # noqa: BLE001 - a failed verification is a recorded result
+            v = {"ok": False, "problems": [f"{type(exc).__name__}: {str(exc)[:200]}"]}
+        dr.record(s.database_url, dr.DRILL, "OK" if v["ok"] else "FAILED", sha=man.get("sha256"),
+                  size=man.get("bytes"), revision=man["fingerprint"].get("schema_revision"),
+                  detail={"backup_file": man.get("backup_file"), "scratch_database": a.database,
+                          "problems": v.get("problems", []), "runner": "dr_drill.sh"})
+        print(json.dumps(v, indent=2, default=str))
+        return 0 if v["ok"] else 2
+    print(json.dumps({"removed": dr.prune(out, a.keep_daily, a.keep_weekly)}))
     return 0
 
 

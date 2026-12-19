@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.0 — 2026-12-19 (backup and disaster recovery)
+- PR #26 squash `30d3eec`: System Guardian (merge record in `docs/evidence/OPERATIONAL_MONITORING_ACCEPTANCE.md`).
+- Verified backups (pre-dump fingerprint + SHA-256 manifest) and automated restore drills into scratch databases
+  with schema, row, trigger, hash-chain-head and kill-switch verification (`src/aiq/dr.py`, `aiq db
+  backup|drill|prune`, `infrastructure/vps/dr_drill.sh`); append-only `dr_events` (migration 0013); Guardian check
+  `backups` (`config/guardian.yaml` v2). Review: 2 medium, 6 low fixed.
+
 ## 0.15.0 — 2026-12-18 (operational monitoring)
 - PR #25 squash `fa240b0`: strategy degradation detection and automatic replacement (merge record added to
   `docs/evidence/STRATEGY_DEGRADATION_ACCEPTANCE.md`).

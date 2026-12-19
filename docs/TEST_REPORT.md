@@ -1,6 +1,9 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-19. Backup + disaster recovery (branch `claude/backup-dr-verification`, on main `30d3eec`): `uv run pytest` on PostgreSQL 16 (migrations incl. 0013) + real datasets **656 passed, 2 skipped, 0 failed** (skips: the 2 opt-in real Claude API tests); new `tests/integration/test_dr_drill.py` (7), 2 Guardian/retention tests (SYNTHETIC records); ruff, bandit, shellcheck clean. Real drills: `docs/evidence/BACKUP_DR_ACCEPTANCE.md`.
+
+## Run before that
 - Date: 2026-12-18. Operational monitoring / System Guardian (branch `claude/project-thread-v9cbuf`, on main `fa240b0`): `uv run pytest` on PostgreSQL 16 (migrations incl. 0012) + real datasets **647 passed, 2 skipped, 0 failed** (skips: the 2 opt-in real Claude API tests); new `tests/unit/test_system_guardian.py` (18, SYNTHETIC data), a dashboard test and a PostgreSQL outbox/append-only regression test; ruff, bandit, frontend tsc + build clean. Real Guardian run on PostgreSQL: `docs/evidence/OPERATIONAL_MONITORING_ACCEPTANCE.md`.
 
 ## Run before that

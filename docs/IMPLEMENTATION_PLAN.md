@@ -31,7 +31,7 @@ with integrity gate (fresh data verified from CI), deployment guide (`docs/evide
 8. Autonomous portfolio optimisation.
 9. Automatic strategy replacement. (2026-12-18: degradation detector + replacement steward, `docs/evidence/STRATEGY_DEGRADATION_ACCEPTANCE.md`)
 10. Operational monitoring. (2026-12-18: System Guardian, `docs/evidence/OPERATIONAL_MONITORING_ACCEPTANCE.md`)
-11. Backup and disaster recovery (off-host copies, restore drills).
+11. Backup and disaster recovery (off-host copies, restore drills). (2026-12-19: verified backups + automated drills, `docs/evidence/BACKUP_DR_ACCEPTANCE.md`)
 12. Secure VPS deployment preparation (guide done; deployment needs owner authorisation).
 Repository: branch protection on `main` with required checks lint/tests/security/docker (strict), no force pushes
 or deletion: being configured through the owner's own gh session (this environment's proxy refuses settings writes).

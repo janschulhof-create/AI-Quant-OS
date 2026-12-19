@@ -1,7 +1,7 @@
 # §6.14 System Guardian: deterministic operational health checks, alerts and bounded recovery (no LLM).
 # Thresholds here are OPERATIONAL alert levels only; they never change a validation gate, risk limit or API cap.
 # The risk engine keeps its own fail-closed freshness limits (config/risk/), independent of these values.
-version: 1
+version: 2                               # v2 (2026-12-19): backups / restore drills check
 schedules: schedules/default.yaml        # relative to the config directory; the jobs whose punctuality is checked
 database:
   latency_warn_ms: 250
@@ -38,6 +38,11 @@ resources:
   disk_critical_free_bytes: 524288000     # 500 MB
   memory_warn_available_fraction: 0.10
   load_warn_per_cpu: 2.0
+backups:
+  # dr_events: BACKUP (aiq db backup / dr_drill.sh) and DRILL (restore into a scratch database + verification)
+  backup_warn_hours: 26
+  backup_critical_hours: 72
+  drill_warn_days: 35                     # monthly restore drill (docs/BACKUP_AND_RECOVERY.md)
 notifications:
   backlog_warn: 20                        # undelivered notifications
 alerts:

@@ -57,7 +57,7 @@ def _seed(sf):
                                        positions={}, prices={}, by_strategy={}))
         s.add(UsageRow(agent="critic", model="claude-opus-5-5", status="ok", input_tokens=100, output_tokens=50,
                        cost_usd=0.01, latency_ms=900, request_hash="h" * 64, request_id="msg_secret"))
-        s.add(TaskRow(id="t-1", kind="ai_research_cycle", idempotency_key="t-1", status="FAILED", payload={},
+        s.add(TaskRow(id="t-1", kind="ai_research_cycle", idempotency_key="t-1", status="DEAD", payload={},
                       error="boom"))
 
 
@@ -405,3 +405,26 @@ def test_agents_can_never_hold_account_or_owner_tools():
     from aiq.agents.tool_gateway import HARD_DENY
     for tool in ("auth.login", "users.add", "owner.sign", "secrets.read", "risk.release_kill_switch"):
         assert any(fnmatch.fnmatch(tool, p) for p in HARD_DENY), tool
+
+
+def test_operations_shows_guardian_live_checks_and_last_run_alerts(env):
+    """§6.14: live (fast, read-only) checks are visible even with the orchestrator down; the last recorded run's
+    non-OK checks are active alerts; permanently failed (DEAD) tasks appear under failures. SYNTHETIC rows."""
+    from aiq.monitoring.guardian import GuardianRunRow
+    _seed(env["sf"])
+    with env["sf"].begin() as s:
+        s.add(GuardianRunRow(ts=datetime.now(UTC), source="scheduler", config_version=1, overall="CRITICAL",
+                             checks={"market_data": {"name": "market_data", "status": "CRITICAL",
+                                                     "summary": "stale: BTCUSDT:1d 300h", "facts": {}}},
+                             actions=[]))
+    c = env["client"]
+    h = _login(c, "vera")
+    ops = c.get("/api/operations", headers=h).json()
+    live = ops["guardian"]["live"]
+    assert live["fast"] is True and "market_data" not in live["checks"] and "experiment_ledger" not in live["checks"]
+    assert live["checks"]["orchestrator"]["status"] == "WARN"          # scheduler never ran against this database
+    assert ops["guardian"]["last_run"]["overall"] == "CRITICAL"
+    assert any(f["kind"] == "ai_research_cycle" for f in ops["failures"])
+    alerts = c.get("/api/command-center", headers=h).json()["alerts"]
+    assert any(a["kind"] == "guardian:market_data" and a["severity"] == "critical" for a in alerts)
+    assert any(a["kind"] == "task_failed" for a in alerts)

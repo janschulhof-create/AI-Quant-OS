@@ -9,6 +9,12 @@ export default function Operations() {
   if (!d) return <Loading error={error} loading={loading} />;
   const A = d.audit;
   const maxAge = d.data_freshness.max_age_seconds || {};
+  const G = d.guardian || {};
+  const live = G.live?.checks || {};
+  const last = G.last_run;
+  // live (fast) checks override the recorded run for the checks they cover; the rest come from the last full run
+  const merged: Record<string, any> = { ...(last?.checks || {}), ...live };
+  const guardianRows = Object.values(merged).map((c: any) => ({ ...c, origin: c.name in live ? "live" : "last run" }));
   return (
     <>
       <h1>Operations</h1>
@@ -20,6 +26,16 @@ export default function Operations() {
         <Stat label="Holdout accesses" value={num(A.holdout_accesses, 0)} sub="ledgered; 0 during research" />
       </div>
       <div className="grid">
+        <Card title="System Guardian (§6.14)" span={3}>
+          <p className="muted" style={{ fontSize: 12 }}>
+            Live: <Badge v={G.live?.overall} /> · last full run: <Badge v={last?.overall} /> {last ? `${ts(last.ts)} (${last.source})` : "never"}
+            {last?.actions?.length ? ` · recovery: ${last.actions.map((a: any) => `${a.action} ${a.result}`).join(", ")}` : ""}
+          </p>
+          <Table rows={guardianRows} cols={[
+            { key: "name", label: "Check" }, { key: "status", label: "Status", render: (r) => <Badge v={r.status} /> },
+            { key: "summary", label: "Summary", render: (r) => short(r.summary, 160) }, { key: "origin", label: "Source" },
+          ]} />
+        </Card>
         <Card title="Market data freshness (paper venue)">
           <Table rows={d.data_freshness.paper_venue} empty="No bars matched yet." cols={[
             { key: "symbol", label: "Symbol" }, { key: "last_bar", label: "Last bar", render: (r) => ts(r.last_bar) },

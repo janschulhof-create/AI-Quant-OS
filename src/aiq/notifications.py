@@ -240,8 +240,10 @@ class Notifier:
         if not rows:
             return 0
         ins = pg_insert if s.get_bind().dialect.name == "postgresql" else sqlite_insert
-        res = s.execute(ins(NotificationRow).values(rows).on_conflict_do_nothing(index_elements=["dedupe_key"]))
-        return max(0, res.rowcount or 0)
+        # RETURNING, not rowcount: psycopg reports rowcount -1 for this statement, which counted every insert as 0
+        res = s.execute(ins(NotificationRow).values(rows).on_conflict_do_nothing(index_elements=["dedupe_key"])
+                        .returning(NotificationRow.id))
+        return len(res.all())
 
     def enqueue(self, dedupe_key: str, severity: str, category: str, title: str, body: str,
                 source: dict | None = None) -> bool:

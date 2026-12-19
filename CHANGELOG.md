@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.15.0 — 2026-12-18 (operational monitoring)
+- PR #25 squash `fa240b0`: strategy degradation detection and automatic replacement (merge record added to
+  `docs/evidence/STRATEGY_DEGRADATION_ACCEPTANCE.md`).
+- §6.14 System Guardian (`monitoring/guardian.py`, `config/guardian.yaml` v1, migration 0012 `guardian_runs` +
+  index `tasks(kind, created_at)`): deterministic health checks, append-only run records, alerts on change through
+  the notification outbox, bounded recovery; `aiq guardian check|status|history`; dashboard Operations section and
+  Command Center alerts. The hourly `system_health` task now runs the Guardian.
+- Fixed: the dashboard never listed failed tasks (queried a non-existent `FAILED` status; failed tasks are `DEAD`),
+  and execution `incident` events were missing from the active alerts. `roles.sql` now also protects the
+  degradation tables.
+
 ## 0.14.0 — 2026-12-15 (portfolio optimisation)
 - PR #23 squash `da101f4`: Champion–Challenger forward contests; owner laptop updated to `da101f4` (migration 0010).
 - §6.10 risk-budget portfolio optimiser (`portfolio/optimizer.py`, `config/portfolio.yaml` v1, `config/paper.yaml`

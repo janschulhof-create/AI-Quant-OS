@@ -42,7 +42,10 @@ REVOKE UPDATE, DELETE, TRUNCATE ON
     ml_evaluations,
     ml_events,
     research_adoptions,
-    capital_flows
+    capital_flows,
+    degradation_references,
+    degradation_checks,
+    guardian_runs
 FROM aiq_runtime;
 
 -- The migration bookkeeping belongs to the owner role only.

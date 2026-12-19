@@ -1,6 +1,9 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-18. Operational monitoring / System Guardian (branch `claude/project-thread-v9cbuf`, on main `fa240b0`): `uv run pytest` on PostgreSQL 16 (migrations incl. 0012) + real datasets **647 passed, 2 skipped, 0 failed** (skips: the 2 opt-in real Claude API tests); new `tests/unit/test_system_guardian.py` (18, SYNTHETIC data), a dashboard test and a PostgreSQL outbox/append-only regression test; ruff, bandit, frontend tsc + build clean. Real Guardian run on PostgreSQL: `docs/evidence/OPERATIONAL_MONITORING_ACCEPTANCE.md`.
+
+## Run before that
 - Date: 2026-12-18. Strategy degradation + replacement (branch `claude/project-thread-shffes`, on main `93d9ec2`): `uv run pytest` on PostgreSQL 16 (migrations incl. 0011 and append-only triggers) **624 passed, 5 skipped, 0 failed** at `30a4f99`; skips: 3 real-data tests (datasets not built in this fresh container) and the 2 usual skips; new `tests/unit/test_degradation.py` (10), `tests/integration/test_strategy_replacement.py` (13), `tests/integration/test_degradation_audit.py` (2) (SYNTHETIC data / SIMULATED returns); ruff clean.
 
 ## Run before that

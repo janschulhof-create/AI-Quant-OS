@@ -13,7 +13,7 @@ MODEL_MODULES = (
     "aiq.security.owner_auth", "aiq.validation.evidence", "aiq.machine_learning.registry",
     "aiq.research.adoption", "aiq.api.auth", "aiq.intelligence.models", "aiq.research.provenance",
     "aiq.validation.prospective", "aiq.notifications", "aiq.portfolio.champion_challenger",
-    "aiq.monitoring.degradation",
+    "aiq.monitoring.degradation", "aiq.monitoring.guardian",
 )
 
 

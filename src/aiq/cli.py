@@ -119,6 +119,13 @@ def main(argv: list[str] | None = None) -> int:
                                        "heartbeat fresh (exit 0 healthy, 1 unhealthy)")
     hc.add_argument("--orchestrator", action="store_true", help="also require a fresh orchestrator heartbeat")
     hc.add_argument("--max-age", type=float, default=180.0, help="heartbeat max age in seconds")
+    gd = sub.add_parser("guardian", help="§6.14 System Guardian: check (record + alert + recover) | status (read-only)"
+                                         " | history; exit 0 OK/WARN, 2 CRITICAL")
+    gd.add_argument("action", choices=["check", "status", "history"])
+    gd.add_argument("--notify", action="store_true", help="check: also deliver queued notifications (host cron "
+                                                          "dead-man path, works while the orchestrator is down)")
+    gd.add_argument("--no-recover", action="store_true", help="check: record and alert only")
+    gd.add_argument("--limit", type=int, default=24)
     md = sub.add_parser("market-data-check", help="per-provider availability, freshness and integrity of public market "
                                                   "data for every configured symbol/timeframe (JSON)")
     md.add_argument("--provider", action="append", default=None)
@@ -362,6 +369,8 @@ def main(argv: list[str] | None = None) -> int:
         return _provenance_cli(s, a)
     elif a.cmd == "notify":
         return _notify_cli(s, a)
+    elif a.cmd == "guardian":
+        return _guardian_cli(s, a)
     elif a.cmd in ("dashboard", "cost-report"):
         from .agents.runtime import build_runtime
         from .monitoring.dashboard import render_html, serve, snapshot
@@ -406,6 +415,59 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"files_scanned": len(files), "hits": hits}, indent=2))
         return 3 if hits else 0
     return 0
+
+
+def _guardian_cli(s: Settings, a) -> int:
+    from .monitoring.guardian import CRITICAL, GuardianRunRow, SystemGuardian
+    from .registry.db import make_session_factory
+    try:
+        sf = make_session_factory(s.database_url)
+        g = SystemGuardian(sf, s.config_dir, s.data_dir, s.reports_dir)
+        if a.action != "check":
+            return _guardian_read(sf, g, a, GuardianRunRow)
+        rep = g.run("cli", recover=not a.no_recover)
+    except Exception as exc:  # noqa: BLE001 - the database itself is down: the outbox lives there too
+        rep = {"overall": CRITICAL, "checks": {"database": {"status": CRITICAL,
+                                                           "summary": "Guardian could not run (database unreachable?): "
+                                                                      f"{type(exc).__name__}"}}}
+        if a.action == "check" and a.notify:     # dead-man path: deliver directly, no outbox
+            from .notifications import TelegramAdapter, telegram_credentials
+            creds = telegram_credentials()
+            rep["delivery"] = "NO_CREDENTIAL"
+            if creds is not None:
+                ad = TelegramAdapter(creds)
+                try:
+                    ad.send(f"AI Quant OS System Guardian CRITICAL: could not run ({type(exc).__name__}; database "
+                            "unreachable?). Nothing can be recorded or alerted through the outbox until it recovers.")
+                    rep["delivery"] = "SENT"
+                except Exception as dexc:  # noqa: BLE001
+                    rep["delivery"] = f"FAILED: {type(dexc).__name__}"
+                finally:
+                    ad.close()
+        print(json.dumps(rep, indent=2, default=str))
+        return 2
+    if a.notify:
+        from .notifications import Notifier
+        with Notifier(sf, s.config_dir) as n:
+            rep["delivery"] = {"queued": n.collect(), **n.dispatch()}
+    print(json.dumps(rep, indent=2, default=str))
+    return 2 if rep["overall"] == CRITICAL else 0
+
+
+def _guardian_read(sf, g, a, GuardianRunRow) -> int:  # noqa: N803 - model class passed in
+    from sqlalchemy import select
+
+    from .monitoring.guardian import CRITICAL
+    if a.action == "history":
+        with sf() as ss:
+            rows = ss.scalars(select(GuardianRunRow).order_by(GuardianRunRow.id.desc()).limit(a.limit)).all()
+            print(json.dumps([{"id": r.id, "ts": str(r.ts), "source": r.source, "overall": r.overall,
+                               "not_ok": {k: v["status"] for k, v in r.checks.items() if v["status"] != "OK"},
+                               "actions": r.actions} for r in rows], indent=2, default=str))
+        return 0
+    rep = g.report()
+    print(json.dumps(rep, indent=2, default=str))
+    return 2 if rep["overall"] == CRITICAL else 0
 
 
 def _notify_cli(s: Settings, a) -> int:

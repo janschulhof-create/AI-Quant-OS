@@ -1,8 +1,9 @@
 # Deployment guide: AI Quant OS on a clean Linux VPS (paper trading and research only)
 
-Status: 2026-12-14. Scripted path: `infrastructure/vps/bootstrap.sh` (host preparation, §2–3, as root, once) and
-`infrastructure/vps/deploy.sh <tested commit>` (install or update, §4–6 and §9, as `aiq`). The manual steps below
-are what the scripts do.
+Status: 2026-12-19. Scripted path: `infrastructure/vps/bootstrap.sh` (host preparation, §2–3, as root, once),
+`infrastructure/vps/deploy.sh <tested commit>` (install or update, §4–6, §8 and §9, as `aiq`: verified pre-update
+backup, migrations, start, host schedule via `install_cron.sh`, a restore drill, readiness audit) and
+`infrastructure/vps/preflight.sh` (read-only readiness audit, §14). The manual steps below are what the scripts do.
 - This package is **prepared and tested on an isolated staging environment** (the GitHub Actions `docker` job, see "Staging verification").
 - It has **not been deployed to the owner's server**. Deployment requires the owner's authorisation.
 - Real-money trading is impossible in this configuration: there is no live venue, `AIQ_LIVE_TRADING_ENABLED=false`, Full Autonomy Mode is `disabled`, and the mandate is 0 USD.
@@ -123,12 +124,12 @@ docker compose exec orchestrator /app/.venv/bin/aiq status
 - Dead-man check from the HOST, outside the orchestrator, so a stopped scheduler or a dead worker is still announced
   (as user `aiq`, `crontab -e`; `docker compose run` uses the same `.env`, so Telegram credentials apply):
   ```
-  */15 * * * * cd ~/app && docker compose run --rm -T orchestrator /app/.venv/bin/aiq guardian check --notify --no-recover > /dev/null 2>&1
+  */15 * * * * umask 077; cd ~/app && docker compose run --rm --no-deps -T orchestrator /app/.venv/bin/aiq guardian check --notify --no-recover > ~/app/backups/guardian_last.log 2>&1
   ```
   Exit code 2 means CRITICAL. With the database down the command still answers and, with a Telegram credential,
   sends one direct message (the outbox lives in the database).
 - On the owner's Windows laptop the same command can run from Task Scheduler every 15 minutes
-  (`docker compose run --rm -T orchestrator /app/.venv/bin/aiq guardian check --notify --no-recover`).
+  (`docker compose run --rm --no-deps -T orchestrator /app/.venv/bin/aiq guardian check --notify --no-recover`).
 - Dashboard: Operations → "System Guardian" shows live liveness checks (computed on each request, read-only) next
   to the last full run; non-OK checks of the last run also appear as active alerts in the Command Center.
 
@@ -154,18 +155,26 @@ URL. Do not publish either port through a reverse proxy without TLS and authenti
 
 ## 8. Backups and restore
 
-- As user `aiq`, via `crontab -e`: a verified backup daily and a full restore drill on the 1st of each month
-  (`infrastructure/vps/dr_drill.sh`; recorded in `dr_events`, checked by the System Guardian):
+- `deploy.sh` installs the host schedule with `infrastructure/vps/install_cron.sh [--offhost DIR]`: one managed
+  block in the `aiq` crontab (idempotent, other lines kept, `--remove` deletes it) with the Guardian dead-man check
+  (§6), a verified backup daily and a full restore drill on the 1st of each month (`infrastructure/vps/dr_drill.sh`;
+  recorded in `dr_events`, checked by the System Guardian). It refuses to run while unmanaged copies of these lines
+  exist, so no job runs twice. Equivalent manual lines:
   ```
-  15 3 * * * bash ~/app/infrastructure/vps/dr_drill.sh >> ~/app/backups/dr.log 2>&1
-  45 3 1 * * bash ~/app/infrastructure/vps/dr_drill.sh --drill >> ~/app/backups/dr.log 2>&1
+  15 3 * * * umask 077; bash ~/app/infrastructure/vps/dr_drill.sh >> ~/app/backups/dr.log 2>&1
+  45 3 1 * * umask 077; bash ~/app/infrastructure/vps/dr_drill.sh --drill >> ~/app/backups/dr.log 2>&1
   ```
-  Set `AIQ_OFFHOST_DIR` in the crontab to a mounted off-host target to copy and re-verify each dump.
+  `install_cron.sh --offhost /mnt/backup-target` (or `AIQ_OFFHOST_DIR` when running `deploy.sh`) copies and
+  re-verifies each dump on a mounted off-host target.
 - Copy `backups/` off the host, encrypted. Examples: `restic` or `borg` to object storage you control. A backup on the same disk is not disaster recovery.
 - Also back up `.env`, `secrets/` (encrypted) and `data/models`. Market data can be rebuilt with `aiq data-build`.
 - The monthly drill restores into a scratch database and verifies it; a real recovery follows `docs/BACKUP_AND_RECOVERY.md` (restore into a new database, `aiq verify-ledger`, `aiq paper reconcile`, owner-signed kill-switch release).
 
 ## 9. Update and rollback
+
+Scripted: `bash ~/app/infrastructure/vps/deploy.sh <new tested commit>`. It stops the update when the pre-update
+dump is empty or unreadable (`pg_restore --list`), writes a SHA-256 sidecar, and after the start runs a full restore
+drill of the upgraded database (non-zero exit if it fails) and the readiness audit (§14). Manual equivalent:
 
 ```bash
 cd ~/app && docker compose exec -T postgres pg_dump -U aiq -Fc aiq > backups/pre_update.dump   # always first
@@ -229,3 +238,33 @@ For evaluation on the owner's own computer (verified 2026-12-14 on Windows 11 wi
   (`restart: unless-stopped`). Daily data refresh and scheduled research resume on the next schedule.
 - Without an Anthropic key the AI agents stay paused (0 USD); deterministic research, paper trading and monitoring run.
 
+
+## 14. Readiness audit (`preflight.sh`)
+
+Read-only check of a deployment host before (and during) 24/7 operation. It changes nothing and prints setting
+names only, never values. Run as `aiq`; the firewall and sshd checks need root, so run it once with `sudo` too:
+
+```bash
+bash ~/app/infrastructure/vps/preflight.sh --json ~/aiq_preflight.json   # exit 1 when any check FAILs
+sudo AIQ_APP_DIR=/home/aiq/app bash /home/aiq/app/infrastructure/vps/preflight.sh
+```
+
+| Check | FAIL when |
+|---|---|
+| `docker` | engine or compose plugin missing / unreachable |
+| `firewall` | ufw missing, inactive or not default-deny inbound (UNKNOWN without root) |
+| `ssh` | password or keyboard-interactive login enabled, or root login `yes`, evaluated for a remote login of `aiq` and of root so `Match` blocks apply (UNKNOWN without root) |
+| `clock` | not NTP-synchronised (WARN when not UTC: cron times assume UTC) |
+| `public_listeners` | any TCP/UDP listener outside loopback except SSH, or any container port published on `0.0.0.0`/`[::]` (`AIQ_PREFLIGHT_ALLOWED_PORTS="22 443"` for a TLS proxy) |
+| `compose_ports` | a published container port not bound to 127.0.0.1 (Docker ports bypass ufw) |
+| `memory`, `disk` | below 2 GB RAM / 5 GB free (WARN below 4 GB / 20 GB) |
+| `checkout` | not a checkout, or tracked files modified (configuration drift from the tested commit) |
+| `env_file` | `.env` missing, not mode 600, or without the required settings |
+| `no_exchange_credentials` | exchange-like credential names in `.env` (also `export`ed or indented), in `secrets/` or in the effective compose environment (live trading must stay impossible) |
+| `secret_permissions` | `secrets/` or `backups/` (or a file in them) accessible to group/others |
+| `live_trading_disabled` | `config/autonomy.yaml` not `live_venue_available: false`, `full_autonomy_mode: disabled`, `max_capital_usd: 0` |
+| `services` | a compose service missing, not running or unhealthy, `migrate` not exited 0, or the daemon unreachable (WARN before the first start) |
+| `schedule` | Guardian dead-man (`*/15`), daily backup or monthly drill missing from the crontab of the checkout owner (`install_cron.sh`; commented lines do not count) |
+| `offhost_backup` | the configured target does not exist (WARN: none configured, or on the same filesystem as the app) |
+
+Also WARN: OS other than Ubuntu 24.04 / Debian 12, not running as `aiq`, unattended upgrades disabled.

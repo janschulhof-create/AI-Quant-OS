@@ -131,7 +131,8 @@ jobs:
       - name: Compose startup with health checks (throwaway credentials, AI disabled)
         run: |
           umask 077
-          printf 'AIQ_POSTGRES_PASSWORD=%s\nAIQ_LLM_ENABLED=false\nAIQ_IMAGE_TAG=ci\n' "$(openssl rand -hex 24)" > .env
+          printf 'AIQ_POSTGRES_PASSWORD=%s\nAIQ_DASHBOARD_TOKEN=%s\nAIQ_LLM_ENABLED=false\nAIQ_IMAGE_TAG=ci\n' \
+            "$(openssl rand -hex 24)" "$(openssl rand -hex 32)" > .env
           mkdir -p data reports && sudo chown 10001 data reports
           docker compose up -d --no-build --wait --wait-timeout 300 postgres dashboard web orchestrator
           docker compose ps
@@ -146,6 +147,23 @@ jobs:
         run: |
           docker compose run --rm --no-deps -e AIQ_LIVE_TRADING_ENABLED=true orchestrator /app/.venv/bin/aiq status && exit 1 || echo "refused as expected"
           docker compose run --rm --no-deps orchestrator /app/.venv/bin/aiq autonomy status
+      - name: Backup and restore drill on the staging stack (infrastructure/vps/dr_drill.sh)
+        run: |
+          AIQ_APP_DIR="$PWD" bash infrastructure/vps/dr_drill.sh --drill
+          docker compose run --rm --no-deps -T orchestrator /app/.venv/bin/aiq guardian status | grep -i backups || true
+      - name: Readiness audit on the staging host (infrastructure/vps/preflight.sh)
+        run: |
+          AIQ_APP_DIR="$PWD" bash infrastructure/vps/preflight.sh --json preflight.json || true
+          python3 -I -c '
+          import json, sys
+          checks = {c["name"]: c["status"] for c in json.load(open("preflight.json"))["checks"]}
+          must = ["docker", "compose_ports", "services", "env_file", "no_exchange_credentials", "secret_permissions",
+                  "live_trading_disabled", "checkout"]
+          bad = {n: checks.get(n) for n in must if checks.get(n) != "PASS"}
+          # hosted runners are smaller than the recommended server: WARN is acceptable there, FAIL is not
+          bad.update({n: checks.get(n) for n in ("memory", "disk") if checks.get(n) not in ("PASS", "WARN")})
+          sys.exit(f"readiness checks not PASS: {bad}" if bad else 0)
+          '
       - name: Logs on failure
         if: failure()
         run: docker compose logs --no-color --tail 200

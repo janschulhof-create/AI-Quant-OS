@@ -18,7 +18,7 @@ cd "$APP"
 umask 077
 mkdir -p backups && chmod 700 backups
 DC=(docker compose)
-AIQ=("${DC[@]}" run --rm -T -e AIQ_DB_AUTO_MIGRATE=0 orchestrator /app/.venv/bin/aiq)
+AIQ=("${DC[@]}" run --rm --no-deps -T -e AIQ_DB_AUTO_MIGRATE=0 orchestrator /app/.venv/bin/aiq)
 TS="$(date -u +%Y%m%dT%H%M%SZ)"
 DUMP="backups/aiq_${TS}.dump"
 FP="backups/aiq_${TS}.fingerprint.json"

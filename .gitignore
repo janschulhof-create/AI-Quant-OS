@@ -15,3 +15,8 @@ reports/cycles/
 secrets/
 *.key
 reports/ml/
+
+# deployment host artefacts (never commit dumps or local overrides)
+backups/
+preflight.json
+docker-compose.override.yml

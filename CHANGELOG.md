@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.17.0 — 2026-12-19 (VPS deployment readiness)
+- PR #27 squash `032a463`: verified backups and restore drills (merge record in `docs/evidence/BACKUP_DR_ACCEPTANCE.md`).
+- Read-only host readiness audit `infrastructure/vps/preflight.sh`, managed host schedule `install_cron.sh`
+  (Guardian dead-man, daily verified backup, monthly drill); `deploy.sh` stops on an unverifiable pre-update dump and
+  drills + audits after every update; `dr_drill.sh --no-deps`; CI `docker` job runs the drill and the audit on the
+  staging stack. Review: 2 high, 7 medium, 9 low fixed.
+
 ## 0.16.0 — 2026-12-19 (backup and disaster recovery)
 - PR #26 squash `30d3eec`: System Guardian (merge record in `docs/evidence/OPERATIONAL_MONITORING_ACCEPTANCE.md`).
 - Verified backups (pre-dump fingerprint + SHA-256 manifest) and automated restore drills into scratch databases

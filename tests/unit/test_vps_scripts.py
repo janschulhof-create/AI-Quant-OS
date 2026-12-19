@@ -57,6 +57,8 @@ def host(tmp_path: Path) -> dict:
         "LISTEN 0 4096 127.0.0.1:8000 0.0.0.0:*\nLISTEN 0 4096 0.0.0.0:22 0.0.0.0:*\n"
         "LISTEN 0 4096 [::]:22 [::]:*\nLISTEN 0 4096 127.0.0.53%lo:53 0.0.0.0:*\nLISTEN 0 4096 [::1]:5432 [::]:*\n"
     )
+    # DHCP client sockets exist on every cloud VM (found by the CI staging run): not a service
+    (state / "ss_udp").write_text("UNCONN 0 0 10.0.130.3%eth0:68 0.0.0.0:*\nUNCONN 0 0 127.0.0.1:323 0.0.0.0:*\n")
     (state / "compose.json").write_text(json.dumps(GOOD_COMPOSE))
     (state / "ps").write_text(
         "postgres|running|healthy|0\norchestrator|running|healthy|0\nweb|running|healthy|0\nmigrate|exited||0\n"
@@ -65,7 +67,7 @@ def host(tmp_path: Path) -> dict:
     s = f'S="{state}"\n'
     _shim(bin_ / "ufw", s + 'cat "$S/ufw"\n')
     _shim(bin_ / "sshd", s + 'cat "$S/sshd"\n')
-    _shim(bin_ / "ss", s + 'cat "$S/ss"\n')
+    _shim(bin_ / "ss", s + 'case "$1" in -Hlun) cat "$S/ss_udp" 2>/dev/null;; *) cat "$S/ss";; esac\n')
     _shim(bin_ / "sudo", '[ "$1" = -n ] && shift; exec "$@"\n')
     _shim(
         bin_ / "timedatectl",
@@ -138,6 +140,7 @@ def test_every_weakness_is_reported_as_fail_without_printing_secret_values(host)
     (st / "sshd").write_text("passwordauthentication yes\npermitrootlogin yes\n")
     (st / "ntp").write_text("no\n")
     (st / "ss").write_text("LISTEN 0 4096 0.0.0.0:8000 0.0.0.0:*\nLISTEN 0 4096 *:5432 *:*\n")
+    (st / "ss_udp").write_text("UNCONN 0 0 0.0.0.0:51820 0.0.0.0:*\n")
     bad = json.loads(json.dumps(GOOD_COMPOSE))
     bad["services"]["web"]["ports"][0]["host_ip"] = "0.0.0.0"  # noqa: S104 (test data)
     del bad["services"]["postgres"]["ports"][0]["host_ip"]
@@ -167,6 +170,7 @@ def test_every_weakness_is_reported_as_fail_without_printing_secret_values(host)
     ):
         assert checks[name]["status"] == "FAIL", (name, checks[name])
     assert "0.0.0.0:8000" in checks["public_listeners"]["detail"] and "*:5432" in checks["public_listeners"]["detail"]
+    assert "0.0.0.0:51820" in checks["public_listeners"]["detail"]  # UDP is checked too
     assert "web:8000" in checks["compose_ports"]["detail"] and "postgres:5432" in checks["compose_ports"]["detail"]
     assert "BINANCE_API_KEY" in checks["no_exchange_credentials"]["detail"]
     assert "secrets/anthropic_api_key" in checks["secret_permissions"]["detail"]

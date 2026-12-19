@@ -1,8 +1,10 @@
 # PROGRESS
 
-_Last updated: 2026-12-19 (backup + disaster recovery verification; next: VPS readiness)_
+_Last updated: 2026-12-19 (VPS deployment readiness; remaining deployment steps need owner authorisation)_
 
 ## Completed (verified by tests or runs)
+- [x] PR #27 squash-merged with owner approval (`032a463`, tested `8c1d7be`)
+- [x] VPS readiness: read-only host audit (`preflight.sh`), managed schedule (`install_cron.sh`), verified pre-update backup + post-update drill in `deploy.sh`, staging drill + audit in CI; review (2 high, 7 medium, 9 low fixed) (`docs/evidence/VPS_READINESS_ACCEPTANCE.md`). Pending: owner authorises a VPS (cost), off-host target
 - [x] PR #26 squash-merged with owner approval (`30d3eec`, tested `935c20e`)
 - [x] Backup + DR: verified backups and automated restore drills (scratch DB, chain-head verification, recorded); Docker host script; Guardian check; review (2 medium, 6 low fixed); real drills OK (`docs/evidence/BACKUP_DR_ACCEPTANCE.md`). Pending on the deployment: cron entries, off-host target
 - [x] PR #25 squash-merged with owner approval (`fa240b0`, tested `b4e67c7`)

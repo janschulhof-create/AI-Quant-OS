@@ -64,3 +64,10 @@ Full suite on PostgreSQL 16 + real datasets: **656 passed, 2 skipped** (`docs/TE
   choosing and paying for storage is the owner's decision.
 - Full-host recovery (new machine from `.env`, `secrets/`, latest dump) is documented in
   `docs/DEPLOYMENT_GUIDE.md` and `docs/BACKUP_AND_RECOVERY.md`; it is exercised for real only with the VPS step.
+
+## Merge record
+PR #27 was squash-merged into `main` as `032a463` on 2026-12-19 after the owner's decision card (07:55 UTC). Tested
+head commit: `8c1d7be` (required checks lint, tests, security, docker, frontend green on that head; no conflicts).
+Thresholds, risk limits, API caps, Full Autonomy (disabled), live trading (impossible) and live capital (0)
+unchanged. Follow-up in the VPS readiness PR: `dr_drill.sh` runs its orchestrator commands with `--no-deps`, so a
+cron run or drill never starts the `migrate` one-shot.

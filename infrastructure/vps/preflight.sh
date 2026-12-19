@@ -76,7 +76,8 @@ if have timedatectl && NTP="$(timedatectl show -p NTPSynchronized --value 2>/dev
 else check clock UNKNOWN "timedatectl unavailable"; fi
 
 # public listeners: Docker-published ports bypass ufw, so nothing but SSH (and an explicit TLS proxy) may listen
-if have ss && LST="$(ss -Hltn 2>/dev/null; ss -Hlun 2>/dev/null)"; then
+# UDP 68/546 are the DHCP(v6) CLIENT sockets of the host's own network configuration, not services
+if have ss && LST="$(ss -Hltn 2>/dev/null; ss -Hlun 2>/dev/null | awk '{n = split($4, a, ":"); if (a[n] != 68 && a[n] != 546) print}')"; then
   PUBLIC=""
   while read -r _ _ _ LOCAL _; do
     [ -n "${LOCAL:-}" ] || continue

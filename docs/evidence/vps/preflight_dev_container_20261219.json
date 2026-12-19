@@ -1,0 +1,101 @@
+{
+    "generated_at": "2026-12-19T07:57:53Z",
+    "fails": 4,
+    "checks": [
+        {
+            "name": "os",
+            "status": "PASS",
+            "detail": "ubuntu 24.04"
+        },
+        {
+            "name": "service_user",
+            "status": "WARN",
+            "detail": "running as root; the stack is meant to run as the unprivileged user aiq"
+        },
+        {
+            "name": "docker",
+            "status": "FAIL",
+            "detail": "docker engine or compose plugin missing or not reachable for root"
+        },
+        {
+            "name": "firewall",
+            "status": "FAIL",
+            "detail": "ufw not installed (bootstrap.sh)"
+        },
+        {
+            "name": "ssh",
+            "status": "UNKNOWN",
+            "detail": "sshd not installed on this host"
+        },
+        {
+            "name": "security_updates",
+            "status": "WARN",
+            "detail": "unattended security upgrades not enabled (bootstrap.sh)"
+        },
+        {
+            "name": "clock",
+            "status": "UNKNOWN",
+            "detail": "timedatectl unavailable"
+        },
+        {
+            "name": "public_listeners",
+            "status": "UNKNOWN",
+            "detail": "ss unavailable"
+        },
+        {
+            "name": "memory",
+            "status": "PASS",
+            "detail": "16087 MB"
+        },
+        {
+            "name": "disk",
+            "status": "PASS",
+            "detail": "58 GB free"
+        },
+        {
+            "name": "checkout",
+            "status": "PASS",
+            "detail": "dbc6d3a, tracked files unmodified"
+        },
+        {
+            "name": "env_file",
+            "status": "PASS",
+            "detail": ".env mode 600, required settings present"
+        },
+        {
+            "name": "secret_permissions",
+            "status": "PASS",
+            "detail": "secrets/ and backups/ private to the owner"
+        },
+        {
+            "name": "live_trading_disabled",
+            "status": "PASS",
+            "detail": "live_venue_available=false, full_autonomy_mode=disabled, max_capital_usd=0"
+        },
+        {
+            "name": "compose_ports",
+            "status": "PASS",
+            "detail": "all published ports bound to 127.0.0.1"
+        },
+        {
+            "name": "services",
+            "status": "FAIL",
+            "detail": "docker daemon not reachable"
+        },
+        {
+            "name": "no_exchange_credentials",
+            "status": "PASS",
+            "detail": "no exchange credential names in .env, secrets/ or the compose environment"
+        },
+        {
+            "name": "schedule",
+            "status": "FAIL",
+            "detail": "missing cron jobs for root: guardian-dead-man(*/15) daily-backup monthly-drill (install_cron.sh)"
+        },
+        {
+            "name": "offhost_backup",
+            "status": "WARN",
+            "detail": "no off-host backup target (install_cron.sh --offhost DIR); a same-disk backup is not DR"
+        }
+    ]
+}

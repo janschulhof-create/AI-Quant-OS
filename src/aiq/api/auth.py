@@ -158,6 +158,18 @@ class ClientThrottle:
         return True
 
 
+def verify_audit_chain(sf: sessionmaker[Session]) -> tuple[bool, int]:
+    """Recompute the dashboard audit hash chain. Read-only (no table creation): usable on a restored copy."""
+    prev, n = GENESIS, 0
+    with sf() as s:
+        for r in s.scalars(select(ApiAuditRow).order_by(ApiAuditRow.id)):
+            if r.prev_hash != prev or r.record_hash != _record_hash(prev, _aware(r.ts), r.username, r.action,
+                                                                   r.outcome, r.detail):
+                return False, n
+            prev, n = r.record_hash, n + 1
+    return True, n
+
+
 class AuthService:
     def __init__(self, sf: sessionmaker[Session], clock=lambda: datetime.now(UTC)):
         self.sf, self.clock = sf, clock
@@ -320,11 +332,4 @@ class AuthService:
                                                             .limit(limit))]
 
     def verify_audit(self) -> tuple[bool, int]:
-        prev, n = GENESIS, 0
-        with self.sf() as s:
-            for r in s.scalars(select(ApiAuditRow).order_by(ApiAuditRow.id)):
-                if r.prev_hash != prev or r.record_hash != _record_hash(prev, _aware(r.ts), r.username, r.action,
-                                                                       r.outcome, r.detail):
-                    return False, n
-                prev, n = r.record_hash, n + 1
-        return True, n
+        return verify_audit_chain(self.sf)

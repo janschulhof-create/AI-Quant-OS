@@ -1,8 +1,10 @@
 # PROGRESS
 
-_Last updated: 2026-12-18 (operational monitoring; next: backup + disaster recovery verification, VPS readiness)_
+_Last updated: 2026-12-19 (backup + disaster recovery verification; next: VPS readiness)_
 
 ## Completed (verified by tests or runs)
+- [x] PR #26 squash-merged with owner approval (`30d3eec`, tested `935c20e`)
+- [x] Backup + DR: verified backups and automated restore drills (scratch DB, chain-head verification, recorded); Docker host script; Guardian check; review (2 medium, 6 low fixed); real drills OK (`docs/evidence/BACKUP_DR_ACCEPTANCE.md`). Pending on the deployment: cron entries, off-host target
 - [x] PR #25 squash-merged with owner approval (`fa240b0`, tested `b4e67c7`)
 - [x] Operational monitoring (§6.14 System Guardian): deterministic checks, append-only runs, alerts on change, bounded recovery, host dead-man check, dashboard; review (3 medium, 6 low fixed); real run on PostgreSQL detected a stopped orchestrator (`docs/evidence/OPERATIONAL_MONITORING_ACCEPTANCE.md`)
 - [x] Strategy degradation detection (CUSUM vs validated Sharpe, frozen reference) and automatic replacement of vacated paper slots through the unchanged promotion gate; adversarial review (2 high, 5 medium fixed); measured power: slow backstop (`docs/evidence/STRATEGY_DEGRADATION_ACCEPTANCE.md`)

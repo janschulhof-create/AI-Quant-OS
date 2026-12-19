@@ -36,21 +36,44 @@ the owner (tested in `test_postgres_database_role_cannot_rewrite_append_only_log
 
 ## Backups
 
-* `aiq db backup [--out DIR]` runs `pg_dump --format=custom` (a consistent snapshot; services may keep running).
-  The password reaches `pg_dump` through the environment, never the command line; the file is written as
-  `.partial` and renamed when complete, with mode 0600 in a 0700 directory.
-* Run it **before every upgrade** and at least daily (cron on the host or a scheduled task). Keep at least 7 daily
-  and 4 weekly copies; copy them off the host (encrypted) — a backup on the same disk is not disaster recovery.
-* Docker: `docker compose exec postgres pg_dump -U aiq -Fc aiq > aiq_$(date -u +%Y%m%dT%H%M%SZ).dump`.
-* Verify a backup: `pg_restore --list FILE` must list `alembic_version`, `experiments`, `kill_switch_events`
-  (tested in `test_backup_and_restore_round_trip`), and a periodic test restore into a scratch database.
+* `aiq db backup [--out DIR]` takes a FINGERPRINT of the live database (schema revision, row counts, hash-chain heads
+  of the experiment ledger and the dashboard audit log, append-only triggers, kill-switch modes), then runs
+  `pg_dump --format=custom` (a consistent snapshot; services may keep running), and writes
+  `<dump>.manifest.json` with the fingerprint and the dump's SHA-256. The password reaches `pg_dump` through the
+  environment, never the command line; files are written as `.partial` and renamed, mode 0600 in a 0700 directory.
+  Every backup is recorded as a `BACKUP` event in the append-only `dr_events` table (migration 0013).
+* Docker hosts (VPS, owner laptop): `bash infrastructure/vps/dr_drill.sh` does the same with `pg_dump` inside the
+  postgres container (client = server version) and the fingerprint/manifest in the orchestrator image.
+  `AIQ_OFFHOST_DIR=/mnt/target` also copies dump + manifest there and re-checks the SHA-256.
+* Run it **before every upgrade** and at least daily; keep 7 daily and 4 weekly copies (`aiq db prune
+  --keep-daily 7 --keep-weekly 4`; the script keeps 35 days on the host). Copy them off the host, encrypted (e.g.
+  `restic` to storage you control): a backup on the same disk is not disaster recovery.
+* A backup is only TRUSTED after a restore drill (below). The System Guardian check `backups` is WARN without a
+  backup in 26 h or a verified drill in 35 days, CRITICAL without a backup in 72 h or after a failed drill.
+
+## Restore drill (verification)
+
+`aiq db drill [--out DIR] [--dump FILE]` (hosts with PostgreSQL client tools) or
+`bash infrastructure/vps/dr_drill.sh --drill` (Docker hosts), monthly and after every upgrade:
+1. backup as above (or `--dump` an existing one; its SHA-256 must match its manifest);
+2. restore into a NEW scratch database `aiq_drill_<UTC>_<random>` with `pg_restore --exit-on-error` (never into an
+   existing database);
+3. verify against the pre-dump fingerprint: same schema revision; all tables present; every append-only table at
+   least as large as before the dump; the same append-only triggers; experiment ledger and dashboard audit hash
+   chains intact AND still containing the pre-dump head records (the restored history is the live history);
+4. drop the scratch database (only names with the `aiq_drill_` prefix can be dropped) and record a `DRILL` event
+   (`OK` / `FAILED` with the problems) in the live database. Exit code 2 on a failed verification.
+The report measures the restore duration (RTO of the database step) and the dump age (RPO at drill time). The live
+database is only read and appended to; a drill never migrates it.
 
 ## Restore
 
 1. Engage the kill switch (`aiq kill-switch engage --mode HALT_NEW_ORDERS`) and stop the orchestrator and dashboard.
-2. Restore into a **new** database: `createdb aiq_restored && pg_restore --no-owner -d aiq_restored FILE`.
-3. `AIQ_DATABASE_URL=... aiq verify-ledger` must report the ledger intact; `aiq db current` must show a known
-   revision.
+2. Check the file: `sha256sum FILE` must equal `sha256` in `FILE.manifest.json`. Restore into a **new** database:
+   `createdb aiq_restored && pg_restore --no-owner --exit-on-error -d aiq_restored FILE`.
+3. `AIQ_DATABASE_URL=<restored url> aiq verify-ledger` must report the ledger intact, `aiq db current` a known
+   revision, and the row counts of the append-only tables must be at least those in the manifest fingerprint
+   (the monthly drill has already proven this procedure on the same kind of file).
 4. Point `AIQ_DATABASE_URL` at the restored database, start the services, and run `aiq paper reconcile`: venue and
    ledger state are compared and every difference becomes an incident (the paper venue state lives in the same
    database, so a restore rolls both back together; with a real venue the exchange is the source of truth for open

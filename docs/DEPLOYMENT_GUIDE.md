@@ -154,13 +154,16 @@ URL. Do not publish either port through a reverse proxy without TLS and authenti
 
 ## 8. Backups and restore
 
-- Daily, as user `aiq`, via `crontab -e`:
+- As user `aiq`, via `crontab -e`: a verified backup daily and a full restore drill on the 1st of each month
+  (`infrastructure/vps/dr_drill.sh`; recorded in `dr_events`, checked by the System Guardian):
   ```
-  15 3 * * * cd ~/app && docker compose exec -T postgres pg_dump -U aiq -Fc aiq > backups/aiq_$(date -u +\%Y\%m\%dT\%H\%M\%SZ).dump && find backups -name '*.dump' -mtime +14 -delete
+  15 3 * * * bash ~/app/infrastructure/vps/dr_drill.sh >> ~/app/backups/dr.log 2>&1
+  45 3 1 * * bash ~/app/infrastructure/vps/dr_drill.sh --drill >> ~/app/backups/dr.log 2>&1
   ```
+  Set `AIQ_OFFHOST_DIR` in the crontab to a mounted off-host target to copy and re-verify each dump.
 - Copy `backups/` off the host, encrypted. Examples: `restic` or `borg` to object storage you control. A backup on the same disk is not disaster recovery.
 - Also back up `.env`, `secrets/` (encrypted) and `data/models`. Market data can be rebuilt with `aiq data-build`.
-- Test a restore every month. The full procedure is in `docs/BACKUP_AND_RECOVERY.md` (restore into a new database, `aiq verify-ledger`, `aiq paper reconcile`, owner-signed kill-switch release).
+- The monthly drill restores into a scratch database and verifies it; a real recovery follows `docs/BACKUP_AND_RECOVERY.md` (restore into a new database, `aiq verify-ledger`, `aiq paper reconcile`, owner-signed kill-switch release).
 
 ## 9. Update and rollback
 

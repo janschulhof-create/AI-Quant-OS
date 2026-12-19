@@ -104,6 +104,7 @@ dashboard. `aiq guardian history` lists the recorded runs (`guardian_runs`, appe
 | experiment_ledger, api_audit_chain | hash-chain verification | CRITICAL when broken; UNKNOWN when unverifiable (alerted, no halt) | HALT_NEW_ORDERS on the paper account when broken (protective stops stay) | stop research, investigate tampering, restore from backup; owner-signed kill-switch release |
 | kill_switch | paper kill-switch mode | WARN when not NORMAL | none (release needs the owner's signature) | follow §10 of `docs/DEPLOYMENT_GUIDE.md` |
 | connectors | research/MI connector health | WARN when any is DEGRADED/DOWN | connector cool-down and failover | check egress for that host |
+| backups | last recorded backup and restore drill (`dr_events`) | WARN no backup in 26 h or no verified drill in 35 d; CRITICAL no backup in 72 h or last drill FAILED | none | `bash infrastructure/vps/dr_drill.sh [--drill]`; on a failed drill read its `problems` in `dr_events.detail` |
 | notifications | enabled, Telegram credential present, undelivered backlog | WARN when alerts cannot be delivered or ≥ 20 queued | items expire after 48 h | set `TELEGRAM_BOT_TOKEN`/`TELEGRAM_CHAT_ID` on the server (never in chat) |
 
 Alerts: compared with the last ALERTED status of each check. CRITICAL changes are queued at once; other changes

@@ -62,8 +62,13 @@ def env(tmp_path):
 
 
 def healthy_tasks(sf, now, kinds=None):
-    """Every scheduled job succeeded recently and the scheduler ticked a minute ago."""
+    """Every scheduled job succeeded recently and the scheduler ticked a minute ago; a recent backup and drill."""
     import yaml
+
+    from aiq.dr import DrEventRow
+    with sf.begin() as s:
+        for kind in ("BACKUP", "DRILL"):
+            s.add(DrEventRow(ts=now - timedelta(hours=2), kind=kind, status="OK", detail={}))
     sch = yaml.safe_load((REPO_ROOT / "config" / "schedules" / "default.yaml").read_text())["schedules"]
     with sf.begin() as s:
         for x in sch:
@@ -327,3 +332,46 @@ def test_cli_reports_an_unreachable_database_as_critical(monkeypatch, capsys, tm
     assert cli.main(["guardian", "check", "--notify"]) == 2
     out = json.loads(capsys.readouterr().out)
     assert out["overall"] == CRITICAL and out["delivery"] == "NO_CREDENTIAL" and "x@" not in json.dumps(out)
+
+
+def test_backups_check_requires_recent_backup_and_verified_drill(env):
+    from aiq.dr import DrEventRow
+    healthy_tasks(env["sf"], NOW, kinds=set())
+    with env["sf"].begin() as s:
+        s.execute(text("DELETE FROM dr_events"))
+    g = env["g"]
+    assert g.report()["checks"]["backups"]["status"] == WARN                     # nothing recorded
+    with env["sf"].begin() as s:
+        s.add(DrEventRow(ts=NOW - timedelta(hours=3), kind="BACKUP", status="OK", detail={}))
+    c = g.report()["checks"]["backups"]
+    assert c["status"] == WARN and "no verified restore drill" in c["summary"]
+    with env["sf"].begin() as s:
+        s.add(DrEventRow(ts=NOW - timedelta(hours=2), kind="DRILL", status="OK", detail={}))
+    assert g.report()["checks"]["backups"]["status"] == OK
+    env["clock"].t = NOW + timedelta(hours=80)
+    assert g.report()["checks"]["backups"]["status"] == CRITICAL                 # backup 83 h old
+    env["clock"].t = NOW
+    with env["sf"].begin() as s:
+        s.add(DrEventRow(ts=NOW - timedelta(hours=1), kind="DRILL", status="FAILED",
+                         detail={"problems": ["experiment_ledger_head_preserved: record 3 differs or missing"]}))
+    c = g.report()["checks"]["backups"]
+    assert c["status"] == CRITICAL and "FAILED" in c["summary"]
+
+
+def test_backup_retention_keeps_daily_and_weekly_copies_and_never_other_files(tmp_path):
+    """SYNTHETIC files: 60 daily dumps; keep 7 daily + 4 weekly, never the newest, never foreign files."""
+    from aiq.dr import prune
+    d = tmp_path / "bk"
+    d.mkdir()
+    for i in range(60):
+        ts = NOW - timedelta(days=i)
+        (d / f"aiq_{ts:%Y%m%dT%H%M%SZ}.dump").write_bytes(b"x")
+        (d / f"aiq_{ts:%Y%m%dT%H%M%SZ}.dump.manifest.json").write_text("{}")
+    (d / "notes.txt").write_text("keep me")
+    (d / "aiq_manual.dump").write_bytes(b"keep")
+    removed = prune(d, keep_daily=7, keep_weekly=4, now=NOW)
+    left = sorted(p.name for p in d.glob("aiq_2*.dump"))
+    assert len(left) <= 7 + 4 and len(left) >= 8 and f"aiq_{NOW:%Y%m%dT%H%M%SZ}.dump" in left
+    assert len(removed) == 60 - len(left)
+    assert (d / "notes.txt").exists() and (d / "aiq_manual.dump").exists()
+    assert not any((d / (r + ".manifest.json")).exists() for r in removed)

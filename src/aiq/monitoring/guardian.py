@@ -430,8 +430,8 @@ class SystemGuardian:
             out.append(Check("experiment_ledger", UNKNOWN, f"unverifiable: {type(exc).__name__}"))
         if self._has(s, "api_audit"):
             try:
-                from ..api.auth import AuthService
-                ok, n = AuthService(self.sf).verify_audit()
+                from ..api.auth import verify_audit_chain
+                ok, n = verify_audit_chain(self.sf)
                 out.append(Check("api_audit_chain", OK if ok else CRITICAL,
                                  f"hash chain intact ({n} records)" if ok else f"hash chain BROKEN at record {n}",
                                  {"intact": ok, "records_or_first_bad": n}))
@@ -466,6 +466,41 @@ class SystemGuardian:
                          facts)
         return Check("connectors", OK, f"{len(rows)} research connectors OK", facts)
 
+    def check_backups(self, s: Session) -> Check:
+        """Recorded backups and restore drills (`dr_events`, written by `aiq db backup|drill` and dr_drill.sh). A
+        backup only counts as recoverable once a drill restored and verified one."""
+        c = self.cfg.get("backups", {})
+        if not self._has(s, "dr_events"):
+            return Check("backups", WARN, "no backup records (migration 0013 missing)")
+        from ..dr import BACKUP, DRILL, DrEventRow
+        now = self.clock()
+
+        def last(kind, status=None):
+            q = select(DrEventRow).where(DrEventRow.kind == kind)
+            if status:
+                q = q.where(DrEventRow.status == status)
+            return s.scalars(q.order_by(DrEventRow.id.desc()).limit(1)).first()
+        b, d, d_ok = last(BACKUP, "OK"), last(DRILL), last(DRILL, "OK")
+        age_b = (now - _aware(b.ts)).total_seconds() / 3600 if b else None
+        age_d = (now - _aware(d_ok.ts)).total_seconds() / 86400 if d_ok else None
+        facts = {"last_backup": str(b.ts) if b else None, "backup_age_hours": round(age_b, 1) if b else None,
+                 "last_drill": str(d.ts) if d else None, "last_drill_status": d.status if d else None,
+                 "last_ok_drill_age_days": round(age_d, 1) if d_ok else None}
+        if d is not None and d.status != "OK":
+            return Check("backups", CRITICAL, f"last restore drill FAILED ({str(d.ts)[:16]}): "
+                         + "; ".join((d.detail or {}).get("problems", [])[:2])[:200], facts)
+        if b is None:
+            return Check("backups", WARN, "no recorded backup (run infrastructure/vps/dr_drill.sh or aiq db drill)",
+                         facts)
+        if age_b > float(c.get("backup_critical_hours", 72)):
+            return Check("backups", CRITICAL, f"last backup {age_b:.0f} h ago", facts)
+        if age_b > float(c.get("backup_warn_hours", 26)):
+            return Check("backups", WARN, f"last backup {age_b:.0f} h ago", facts)
+        if d_ok is None or age_d > float(c.get("drill_warn_days", 35)):
+            return Check("backups", WARN, "no verified restore drill in the last "
+                         f"{c.get('drill_warn_days', 35)} days", facts)
+        return Check("backups", OK, f"backup {age_b:.0f} h ago, verified restore {age_d:.0f} d ago", facts)
+
     def check_notifications(self, s: Session) -> Check:
         if not self._has(s, "notification_outbox"):
             return Check("notifications", UNKNOWN, "notification tables missing")
@@ -496,7 +531,7 @@ class SystemGuardian:
                              ("task_failures", self.check_tasks), ("exchange_connectivity", self.check_feed),
                              ("agents", self.check_agents), ("kill_switch", self.check_kill_switch),
                              ("connectors", self.check_connectors), ("notifications", self.check_notifications),
-                             ("api_budget", self.check_budget)):
+                             ("api_budget", self.check_budget), ("backups", self.check_backups)):
                 if fast and name == "notifications":
                     continue        # credentials live in the orchestrator's environment, not the API's
                 checks.append(self._safe(name, lambda fn=fn: fn(s)))

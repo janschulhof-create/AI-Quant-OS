@@ -79,3 +79,9 @@ frontend type check + build clean.
 - The host cron / Task Scheduler entry (`docs/DEPLOYMENT_GUIDE.md` → "Operational monitoring") has to be installed
   on the deployment; the laptop is not updated yet (still before migration 0011).
 - Hosted error tracking (e.g. Sentry) is not connected: it would be a new external service (owner approval).
+
+## Merge record
+PR #26 was squash-merged into `main` as `30d3eec` on 2026-12-19 after the owner's decision card (07:19 UTC). Tested
+head commit: `935c20e` (required checks lint, tests, security, docker, frontend green on that head; no conflicts).
+Thresholds, risk limits, API caps, Full Autonomy (disabled), live trading (impossible) and live capital (0)
+unchanged.

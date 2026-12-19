@@ -1,0 +1,52 @@
+{
+  "started_at": "2026-12-19T07:34:10.549746+00:00",
+  "backup_file": "aiq_20261219T073410Z.dump",
+  "sha256": "a97e7c85bd8db227eff65f12ebf6734b5d2ba9549011f3d63641288368652ec6",
+  "bytes": 248245,
+  "rpo_seconds_at_drill": 0,
+  "scratch_database": "aiq_drill_20261219073410_3fb78a",
+  "restore_seconds": 0.38,
+  "scratch_dropped": true,
+  "verification": {
+    "ok": true,
+    "checks": {
+      "schema_revision": {
+        "ok": true,
+        "detail": "restored 0013_dr_events, source 0013_dr_events"
+      },
+      "tables_present": {
+        "ok": true,
+        "detail": "65 tables"
+      },
+      "append_only_rows_complete": {
+        "ok": true,
+        "detail": "30 append-only tables"
+      },
+      "append_only_triggers": {
+        "ok": true,
+        "detail": "29"
+      },
+      "experiment_ledger_intact": {
+        "ok": true,
+        "detail": "276 records"
+      },
+      "api_audit_intact": {
+        "ok": true,
+        "detail": "0 records"
+      },
+      "experiment_ledger_head_preserved": {
+        "ok": true,
+        "detail": "record 276 hash matches"
+      }
+    },
+    "problems": [],
+    "restored_fingerprint": {
+      "schema_revision": "0013_dr_events",
+      "tables": 65,
+      "rows": 499
+    }
+  },
+  "ok": true,
+  "total_seconds": 0.75,
+  "event_id": 10
+}

@@ -505,13 +505,13 @@ class AIResearchEngine:
                 try:
                     iso = {**w.isolation, "net_probe": w.net_probe}
                     s = SandboxedStrategy(w)
+                    la = check_lookahead(s, dev_df)
+                    if not la["passed"]:
+                        raise SandboxError(f"look-ahead check failed: {la['violations'][:2]}")
                     e = s.target_exposure(dev_df).loc[dev_w.start:]
                     tim = float((e > 0).mean())
                     if tim < 0.01 or tim > 0.99:
                         raise SandboxError(f"degenerate signal: time in market {tim:.1%} on development data")
-                    la = check_lookahead(s, dev_df)
-                    if not la["passed"]:
-                        raise SandboxError(f"look-ahead check failed: {la['violations'][:2]}")
                 finally:
                     w.close()
             except (SandboxViolation, SandboxError) as exc:

@@ -15,6 +15,8 @@ Layers (defence in depth; any layer alone should stop a typical attack):
    achieved is recorded with every result (Docker's default profile does not allow it).
 The worker is persistent for one evaluation: data and code are loaded once, then exposures for (params, prefix
 length) requests are computed. Outputs are validated (finite, in [0, 1], aligned index).
+Each request gets its own process, which inherits no memory of other requests. Not closed: a hostile strategy could
+still signal a few bits between requests through its run time (it can read the clock).
 """
 from __future__ import annotations
 
@@ -179,13 +181,14 @@ class SandboxWorker:
                           "network_namespace": self.network_isolated, "static_check": True}
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                      cwd=self.dir, env=env, preexec_fn=limits, text=True)
+        self.cpu_seconds, self.cpu_used = cpu_seconds, 0.0
         hello = self._read()
         if hello.get("unavailable"):
             self.close()
-            raise SandboxUnavailable(f"sandbox isolation unavailable: {hello.get('error')}")
+            raise SandboxUnavailable(f"sandbox isolation unavailable: {str(hello.get('error'))[:2000]}")
         if hello.get("ok") is not True or hello.get("seccomp") is not True:
             self.close()
-            raise SandboxError(f"sandbox failed to start: {hello.get('error')}")
+            raise SandboxError(f"sandbox failed to start: {str(hello.get('error'))[:2000]}")
         self.isolation["seccomp"] = True
         self.net_probe = hello.get("net_probe")
 
@@ -201,7 +204,9 @@ class SandboxWorker:
             self.close()
             raise SandboxError(f"sandbox exited (code {self.proc.poll()}): {err}")
         try:
-            out = json.loads(line)
+            cpu, reply = line.split(" ", 1)
+            self.cpu_used += float(cpu)
+            out = json.loads(reply)
         except (ValueError, RecursionError) as exc:
             self.close()
             raise SandboxError("malformed sandbox reply") from exc
@@ -211,6 +216,10 @@ class SandboxWorker:
         return out
 
     def exposure(self, params: dict, n_rows: int) -> np.ndarray:
+        # Counted here and not in the worker, where it would tell one request about the ones before. A request may
+        # exceed the rest of the budget, but never the request timeout.
+        if self.cpu_used >= self.cpu_seconds:
+            raise SandboxError("CPU budget exhausted")
         n, ix = int(n_rows), self.full.index
         req = {"params": params, "n": n, "columns": SANDBOX_COLUMNS, "unit": ix.unit, "tz": ix.tz is not None,
                "index_name": ix.name, "index": base64.b64encode(self._index[:n].tobytes()).decode(),
@@ -223,7 +232,7 @@ class SandboxWorker:
             raise SandboxError("sandbox exited") from exc
         out = self._read()
         if not out.get("ok"):
-            raise SandboxError(f"strategy error: {out.get('error')}")
+            raise SandboxError(f"strategy error: {str(out.get('error'))[:2000]}")
         try:
             v = np.asarray(out["values"], dtype=float)
         except (KeyError, TypeError, ValueError, OverflowError) as exc:

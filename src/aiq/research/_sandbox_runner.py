@@ -1,9 +1,12 @@
 """Sandbox worker process (runs isolated; see sandbox.py). Protocol: one JSON request per stdin line (parameters and
-only the bars this request may see), one JSON response per stdout line. Never imports aiq, never reads the
+only the bars this request may see), one line per
+answer: CPU seconds used, a space, a JSON object. Never imports aiq, never reads the
 environment for secrets.
 
-Strategy code never runs in this process itself, only in forked children that first install a kernel filter (seccomp)
-they cannot remove: even native code gets no files, sockets, processes or signals. It needs no privileges."""
+Three levels of processes. This one (the template) has the libraries loaded and never sees a request or an answer. For
+each request it forks a supervisor (trusted code only), which reads the request and forks the strategy process. Strategy
+code therefore never inherits memory that held another request or its answer. The strategy process first installs a kernel filter
+(seccomp) it cannot remove: even native code gets no files, sockets, processes or signals. It needs no privileges."""
 import json
 import os
 import sys
@@ -159,7 +162,8 @@ def _kernel_filter():
     args = {"openat": (-100, null, 0), "socket": (2, 1, 0), "clone": (0x10000,), "kill": (parent, 0),
             "process_vm_readv": (parent,)}                      # CLONE_THREAD alone is invalid
     probes = {name: (nr[col], *args.get(name, ()), *[0] * 6)[:7] for name, nr in PROBES.items()}
-    probes["mmap executable"] = (NO_EXEC_MEMORY["mmap"][col], 0, 4096, 5, 0x22, -1, 0)
+    probes["mmap executable"] = (mem[0], 0, 4096, 5, 0x22, -1, 0)
+    probes["mprotect executable"] = (mem[1], 0, 4096, 5, 0, 0, 0)
 
     def install() -> None:
         # PR_SET_NO_NEW_PRIVS (lets an unprivileged process install a filter), then PR_SET_SECCOMP / MODE_FILTER
@@ -185,34 +189,27 @@ def _frame(req: dict) -> pd.DataFrame:
 MAX_REPLY = 64 << 20
 
 
-def _load(code):
-    """Execute the strategy module (inside a strategy process) and return its signal function."""
+def _load(source: str):
+    """Compile and execute the strategy module (inside a strategy process) and return its signal function."""
     safe = {k: getattr(builtins, k) for k in SAFE if hasattr(builtins, k)}
     safe["__import__"] = _import
     g = {"__builtins__": safe, "__name__": "strategy"}
-    exec(code, g)  # noqa: S102  # nosec B102 - AST-checked code, isolated process
+    exec(compile(source, "strategy.py", "exec"), g)  # noqa: S102  # nosec B102 - AST-checked code, isolated process
     return g["signal"]
 
 
-def _answer(code, line: str) -> dict:
+def _answer(source: str, line: str) -> dict:
     req = json.loads(line)
     part = _frame(req)
-    s = _load(code)(part, **req["params"])
+    s = _load(source)(part, **req["params"])
     s = pd.Series(s, index=part.index) if not isinstance(s, pd.Series) else s.reindex(part.index)
     v = s.astype(float).replace([np.inf, -np.inf], np.nan).fillna(0.0).clip(0.0, 1.0).to_numpy()
     return {"ok": True, "values": [round(float(x), 10) for x in v]}
 
 
 def _isolated(work, install, devnull: int) -> str:
-    """Run `work` in a forked child under the kernel filter and return its one-line JSON reply. One child per request:
-    strategy code cannot carry state from one request to the next. A module-level cache filled from the full history
-    would otherwise hand future values to the shorter prefixes of the look-ahead check and pass it. The child holds
-    nothing but its reply pipe: it can neither read later requests nor write to the real output. The CPU budget stays
-    a total over all requests."""
-    used = sum(resource.getrusage(resource.RUSAGE_CHILDREN)[:2])
-    soft, hard = resource.getrlimit(resource.RLIMIT_CPU)
-    if soft != resource.RLIM_INFINITY and used >= soft:
-        return json.dumps({"ok": False, "error": "CPU budget exhausted"})
+    """Run `work` in a forked strategy process under the kernel filter and return its one-line reply (untrusted text).
+    The process holds nothing but its reply pipe: it can neither read later requests nor write to the real output."""
     r, w = os.pipe()
     pid = os.fork()
     if pid == 0:
@@ -221,8 +218,6 @@ def _isolated(work, install, devnull: int) -> str:
                 os.dup2(devnull, fd)
             os.dup2(w, 3)
             os.closerange(4, 64)                                # RLIMIT_NOFILE is 64
-            if soft != resource.RLIM_INFINITY:
-                resource.setrlimit(resource.RLIMIT_CPU, (max(1, int(soft - used)), hard))
             try:
                 install()
                 reply = work()
@@ -246,36 +241,62 @@ def _isolated(work, install, devnull: int) -> str:
     return reply
 
 
-def main(workdir: str) -> None:
-    out = sys.stdout
+def _supervised(step) -> bool:
+    """Run `step` in a forked supervisor. Only its exit status comes back to the template."""
+    pid = os.fork()
+    if pid == 0:
+        status = 1
+        try:
+            status = 0 if step() else 1
+        finally:
+            os._exit(status)
+    return os.waitpid(pid, 0)[1] == 0
 
-    def say(line: str) -> None:
-        out.write(line + "\n")
-        out.flush()
+
+def _say(reply: str) -> None:
+    cpu = sum(resource.getrusage(resource.RUSAGE_CHILDREN)[:2])     # of this supervisor's strategy process
+    sys.stdout.write(f"{cpu:.6f} {reply}\n")
+    sys.stdout.flush()
+
+
+def main(workdir: str) -> None:
     try:
         devnull = os.open(os.devnull, os.O_RDWR)
         install = _kernel_filter()
-        code = compile(open(os.path.join(workdir, "code.py")).read(), "strategy.py", "exec")
+        source = open(os.path.join(workdir, "code.py")).read()
         warnings.simplefilter("ignore")
         _lock_down()
-        # first without any strategy code, so this answer can be trusted
-        check = json.loads(_isolated(lambda: {"ok": True}, install, devnull))
-        if not check["ok"]:
-            raise KernelFilterError(check["error"])
     except BaseException as exc:  # noqa: BLE001
-        say(json.dumps({"ok": False, "unavailable": True, "error": f"{type(exc).__name__}: {exc}"[:2000]}))
+        _say(json.dumps({"ok": False, "unavailable": True, "error": f"{type(exc).__name__}: {exc}"[:2000]}))
         return
 
     def load() -> dict:
-        _load(code)
+        _load(source)
         return {"ok": True}
-    loaded = _isolated(load, install, devnull)
-    if loaded != json.dumps({"ok": True}):
-        say(loaded)
-        return
-    say(json.dumps({"ok": True, "seccomp": True, "net_probe": "network blocked (seccomp, EPERM)"}))
-    for line in sys.stdin:
-        say(_isolated(lambda line=line: _answer(code, line), install, devnull))
+
+    def start() -> bool:
+        # first without any strategy code, so this answer can be trusted
+        check = json.loads(_isolated(lambda: {"ok": True}, install, devnull))
+        if not check["ok"]:
+            _say(json.dumps({"ok": False, "unavailable": True, "error": check["error"]}))
+            return False
+        loaded = json.loads(_isolated(load, install, devnull))
+        if loaded != {"ok": True}:                              # pass on the error text only, never other fields
+            error = loaded.get("error") if isinstance(loaded, dict) else None
+            _say(json.dumps({"ok": False, "error": str(error or "malformed reply from the strategy process")[:2000]}))
+            return False
+        _say(json.dumps({"ok": True, "seccomp": True, "net_probe": "network blocked (seccomp, EPERM)"}))
+        return True
+
+    def serve() -> bool:
+        line = sys.stdin.readline()
+        if not line:
+            return False
+        _say(_isolated(lambda: _answer(source, line), install, devnull))
+        return True
+    if _supervised(start):
+        while _supervised(serve):
+            pass
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ real result. Thresholds, risk limits, API caps, the holdout and the live-trading
 | 5 | Medium | `strategy_monitor` crashed on the first VALIDATED AI strategy, so no strategy was re-validated | Reproduced | Fixed: AI strategies are counted as skipped; one failure no longer blocks the others and still fails the task visibly |
 | 6 | Medium | The orchestrator waited for a whole batch; one long research task stopped paper trading, scheduling and the health heartbeat | Reproduced | Fixed: slots refill continuously, plus one slot reserved for time-critical kinds |
 | 7 | Medium | Timed-out Claude calls were recorded as 0 USD although the provider may bill them, so the 2 / 30 USD caps could be exceeded | Reproduced (18 requests, 0 USD recorded); actual billing of a timed-out call was not tested | Fixed: worst case is charged and each retry needs a new reservation |
-| 8 | Medium | A strategy the owner reinstates from SUSPENDED keeps an inactive enrolment: it never trades but gets the champion slot back | Reproduced | **Open**: see below |
+| 8 | Medium | A strategy the owner reinstates from SUSPENDED keeps an inactive enrolment: it never trades but gets the champion slot back | Reproduced | Fixed in a follow-up PR: see below |
 | 9 | Medium | A rejected kill-switch release set the in-memory mode to NORMAL until the next refresh; the durable state stayed engaged | Reproduced | Fixed: memory changes only after the verified release committed |
 | 10 | Medium | The monitor's deflated Sharpe ignored the validation-reuse context the original verdict uses | Code reading; regression test | Fixed: the stricter context decides (never weaker than before) |
 
@@ -34,11 +34,24 @@ A separate adversarial reviewer (read-only) attacked the first version of the fi
 The generated strategies of the recorded real runs were all REJECTED, and no AI strategy can go above VALIDATED.
 No use of A by a recorded strategy is known; the stored code was not re-audited here.
 
-## Open: reinstating a suspended strategy (#8)
-An auditor suspension terminates the prospective registration, and frozen enrolment fields cannot change. Simply
-setting the enrolment back to ACTIVE would be suspended again at the next audit. Recommended: a reinstatement opens a
-new enrolment and a new prospective registration from zero, with a new (stricter) alpha. That changes the paper schema
-and the meaning of an owner action, so it is a separate change.
+## Reinstating a suspended strategy (#8)
+Fixed after PR #29 was merged (tested head `3304f4b`, squash `76e6e58`, owner approval on the decision card of
+2026-12-23, all required checks green).
+
+- `SUSPENDED -> PAPER_TRADING` now needs an owner-signed token (`lifecycle.owner_transition`); before, the `OWNER` label
+  or the critic was enough. `aiq reinstate <strategy>` claims the free slot, or refuses when the slot is taken, has an
+  open contest or the paper-strategy limit is reached.
+- The paper engine first closes what is left of the old position. It then records a new forward period
+  (`paper_reinstatements`, append-only, migration 0014) and opens a new prospective registration from zero with a new,
+  smaller alpha. The frozen configuration, the original enrolment and the old verdict do not change.
+- Auditor limits, forward validation, degradation and autonomy evidence use only the new period, so old losses do not
+  suspend the strategy again.
+- Found while testing this: a strategy suspended with an unfilled buy and no position kept that order open for good
+  (it could still fill once another strategy traded the symbol). The engine now cancels it in the next step.
+- An enrolment the engine switched off itself (configuration mismatch) is not revived.
+
+Known gap, not changed here: a strategy moved back from LIVE_CANDIDATE to PAPER_TRADING also keeps an inactive
+enrolment. Nothing can reach LIVE_CANDIDATE without a prospective PASS, and none exists.
 
 ## Limits
 - AI strategies stay at most VALIDATED and are not re-validated periodically (`ai_skipped` reports how many).
@@ -54,3 +67,4 @@ Every other advisory still fails the check. Remove the exception when a fixed re
 ## Tests
 `tests/integration/test_review_regressions.py`. Of the first 24 tests, 20 fail on `98f8e31` (the rest are controls);
 the later ones cover the second round.
+`tests/integration/test_reinstatement.py` covers #8 (SQLite and PostgreSQL).

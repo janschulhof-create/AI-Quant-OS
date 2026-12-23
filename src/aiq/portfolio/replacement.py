@@ -8,7 +8,8 @@ slot's strategy of record. The steward (scheduled `strategy_replacement`, daily)
    `retire_suspended_after_days` (SUSPENDED is a review state, not a parking place; a retired strategy can never be
    reinstated). Risk-guardian / owner suspensions and suspensions out of live-path states are never retired here;
 2. a vacated slot whose former strategy the owner reinstated to PAPER_TRADING gets it back as champion (never a
-   second, uncontested paper strategy on the symbol);
+   second, uncontested paper strategy on the symbol). `reinstate` (owner-signed, `aiq reinstate`) claims the slot
+   itself and refuses when it is taken; the paper engine then opens a new forward period from zero;
 3. fills every vacated slot without an open contest with the best remaining candidate for that symbol: a
    VALIDATED strategy with an APPROVED_FOR_PAPER verdict and an unspent one-time holdout check, offered through the
    SAME path as a new candidate (`ResearchLoop.offer_for_paper`: deterministic promotion gate, one-time ledgered
@@ -33,6 +34,10 @@ from ..registry.lifecycle import Actor, State
 
 VACATED = "champion_vacated"
 REPLACED = "replacement_promoted"
+
+
+class ReinstatementRefused(PermissionError):
+    pass
 
 
 def _aware(d: datetime) -> datetime:
@@ -96,6 +101,56 @@ class SlotSteward:
             except Exception as exc:  # noqa: BLE001 - one strategy never blocks the others
                 out["errors"].append({"strategy_id": sid, "error": f"{type(exc).__name__}: {exc}"[:300]})
         return out
+
+    # ---- owner reinstatement -------------------------------------------------------------------------------
+    def reinstate(self, strategy_id: str, owner_token: str, verifier, reason: str,
+                  version_id: int | None = None) -> dict:
+        """Owner-signed SUSPENDED -> PAPER_TRADING. Claims the free slot first (like a promotion) and releases it if
+        the transition is refused. The paper engine closes what is left of the old position, then starts a new
+        forward period and a new prospective registration."""
+        from ..execution.paper_engine import PaperEnrollmentRow
+        from ..registry.db import Registry
+        from ..research.loop import ChampionEventRow, ChampionRow
+        with self.sf() as s:
+            row, enr = s.get(StrategyRow, strategy_id), s.get(PaperEnrollmentRow, strategy_id)
+            n_paper = len(list(s.scalars(select(StrategyRow.id).where(
+                StrategyRow.state == State.PAPER_TRADING.value))))
+        if row is None or row.state != State.SUSPENDED.value:
+            raise ReinstatementRefused(f"{strategy_id} is not SUSPENDED")
+        if enr is None:
+            raise ReinstatementRefused(f"{strategy_id} has no paper enrolment to reinstate")
+        limit = self.loop.promotion_gate.policy.max_paper_strategies
+        if n_paper >= limit:
+            raise ReinstatementRefused(f"{n_paper} strategies already in PAPER_TRADING (max {limit})")
+        slot = enr.symbol
+        if self.loop.champion_challenger.open_contest(slot) is not None:
+            raise ReinstatementRefused(f"slot {slot} has an open contest")
+        others = [x for x in self.paper_strategies(slot) if x != strategy_id]
+        with self.sf.begin() as s:
+            lock(s, f"champion_challenger:{slot}")
+            champ = s.get(ChampionRow, slot)
+            if others or (champ is not None and champ.strategy_id != strategy_id):
+                raise ReinstatementRefused(f"slot {slot} is held by {champ.strategy_id if champ else others[0]}")
+            claimed = champ is None
+            if claimed:
+                s.add(ChampionRow(slot=slot, strategy_id=strategy_id, oos_sharpe=self._oos(strategy_id),
+                                  since=self.clock()))
+        try:
+            Registry(self.sf, verifier=verifier).transition(strategy_id, State.PAPER_TRADING, Actor.OWNER, reason,
+                                                            version_id=version_id, owner_token=owner_token)
+        except Exception:
+            if claimed:
+                with self.sf.begin() as s:
+                    lock(s, f"champion_challenger:{slot}")
+                    champ = s.get(ChampionRow, slot)
+                    if champ is not None and champ.strategy_id == strategy_id:
+                        s.delete(champ)
+            raise
+        with self.sf.begin() as s:
+            s.add(ChampionEventRow(slot=slot, event="champion_reinstated", strategy_id=strategy_id,
+                                   detail={"reason": reason[:500]}))
+        return {"strategy_id": strategy_id, "state": State.PAPER_TRADING.value, "slot": slot,
+                "next": "the next paper step opens a new forward period; prospective validation restarts from zero"}
 
     # ---- 2. fill vacated slots -----------------------------------------------------------------------------
     def vacant_slots(self) -> list[str]:

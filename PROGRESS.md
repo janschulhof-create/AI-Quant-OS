@@ -3,7 +3,7 @@
 _Last updated: 2026-12-23 (full-code review and fixes)_
 
 ## Completed (verified by tests or runs)
-- [x] Full-code review of `98f8e31`: 3 high and 7 medium findings, 9 fixed with regression tests (`docs/evidence/CODE_REVIEW_2026-12-23.md`). Open: reinstating a suspended paper strategy (#8)
+- [x] Full-code review of `98f8e31`: 3 high and 7 medium findings, all fixed with regression tests (`docs/evidence/CODE_REVIEW_2026-12-23.md`); #8 (reinstating a suspended paper strategy: owner-signed, new period from zero, migration 0014) in the follow-up PR
 - [x] PR #28 squash-merged with owner approval (`98f8e31`, tested `e6e1265`)
 - [x] PR #27 squash-merged with owner approval (`032a463`, tested `8c1d7be`)
 - [x] VPS readiness: read-only host audit (`preflight.sh`), managed schedule (`install_cron.sh`), verified pre-update backup + post-update drill in `deploy.sh`, staging drill + audit in CI; review (2 high, 7 medium, 9 low fixed) (`docs/evidence/VPS_READINESS_ACCEPTANCE.md`). Pending: owner authorises a VPS (cost), off-host target

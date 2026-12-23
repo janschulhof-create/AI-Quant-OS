@@ -88,6 +88,12 @@ def main(argv: list[str] | None = None) -> int:
     cc.add_argument("slot", nargs="?")
     dg = sub.add_parser("degradation", help="latest strategy degradation checks; `replace` runs the replacement step")
     dg.add_argument("action", nargs="?", choices=["status", "replace"], default="status")
+    ri = sub.add_parser("reinstate", help="return a SUSPENDED strategy to paper trading (owner-signed; restarts its "
+                                          "prospective validation from zero)")
+    ri.add_argument("strategy_id")
+    ri.add_argument("--version-id", type=int, default=None)
+    ri.add_argument("--token-file", default=None, help="owner-signed lifecycle.owner_transition authorisation")
+    ri.add_argument("--reason", default="")
     pp = sub.add_parser("promotion", help="paper-promotion gate decisions from the ledger (read-only)")
     pp.add_argument("strategy_id", nargs="?")
     sub.add_parser("secret-scan", help="scan git-tracked files for secret-shaped strings (exit 3 if any)")
@@ -369,6 +375,26 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         from .monitoring.degradation import latest_checks
         print(json.dumps(latest_checks(make_session_factory(s.database_url)), indent=2, default=str))
+        return 0
+    elif a.cmd == "reinstate":
+        from .agents.runtime import build_runtime
+        from .portfolio.replacement import ReinstatementRefused, SlotSteward
+        from .registry.lifecycle import TransitionError
+        from .security.owner_auth import OwnerAuthError, OwnerVerifier
+        if not a.token_file:
+            scope = {"strategy_id": a.strategy_id, "version_id": a.version_id, "target": "PAPER_TRADING"}
+            print("reinstate requires --token-file with an owner-signed lifecycle.owner_transition authorisation for "
+                  f"scope {json.dumps(scope)}")
+            return 2
+        loop = build_runtime(s)["loop"]
+        try:
+            out = SlotSteward(loop, s.config_dir).reinstate(
+                a.strategy_id, Path(a.token_file).read_text(), OwnerVerifier(s.config_dir, loop.sf),
+                a.reason or "owner reinstatement", a.version_id)
+        except (ReinstatementRefused, TransitionError, OwnerAuthError, KeyError) as exc:
+            print(f"refused: {exc}")
+            return 3
+        print(json.dumps(out, indent=2, default=str))
         return 0
     elif a.cmd == "promotion":
         from .registry.db import make_session_factory
@@ -689,7 +715,7 @@ def _paper_cli(s: Settings, a) -> int:
         out = {"simulated": True, "kill_switch": p["kill"].refresh().value, "cash": book["cash"],
                "positions": book["positions"], "realized_pnl": book["realized_pnl"], "fees": book["fees"],
                "enrollments": [{"strategy_id": e.strategy_id, "status": e.status, "symbol": e.symbol,
-                                "timeframe": e.timeframe, "forward_start": str(e.forward_start),
+                                "timeframe": e.timeframe, "forward_start": str(e.period_start), "period": e.period,
                                 "last_decision": e.last_decision} for e in p["engine"].enrollments()],
                "open_orders": [{"coid": o.client_order_id, "side": o.side, "type": o.type, "qty": o.quantity,
                                 "status": o.status} for o in p["service"].orders({"NEW", "PARTIALLY_FILLED"})],

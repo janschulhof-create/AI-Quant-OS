@@ -21,7 +21,7 @@ export default function Paper() {
             { key: "strategy_id", label: "Strategy" }, { key: "symbol", label: "Symbol" }, { key: "timeframe", label: "TF" },
             { key: "status", label: "Status", render: (r) => <Badge v={r.status} /> },
             { key: "weight", label: "Weight", align: "right", render: (r) => num(r.weight, 3) },
-            { key: "forward_start", label: "Forward since", render: (r) => ts(r.forward_start) },
+            { key: "period_start", label: "Forward since", render: (r) => ts(r.period_start) },
             { key: "last_decision_ts", label: "Last decision", render: (r) => ts(r.last_decision_ts) },
             { key: "status_reason", label: "Reason", render: (r) => short(r.status_reason, 60) },
           ]} />

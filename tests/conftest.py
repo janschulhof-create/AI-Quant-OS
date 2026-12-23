@@ -90,3 +90,13 @@ class OwnerKit:
 @pytest.fixture
 def owner(tmp_path):
     return OwnerKit(tmp_path)
+
+
+def signed_reinstatement(reg, owner, strategy_id: str, reason: str = "owner reinstated after review (test)") -> None:
+    """SUSPENDED -> PAPER_TRADING with a TEST owner's signature."""
+    from aiq.registry.db import Registry
+    from aiq.registry.lifecycle import Actor, State
+    Registry(reg.sf, verifier=owner.verifier(reg.sf)).transition(
+        strategy_id, State.PAPER_TRADING, Actor.OWNER, reason,
+        owner_token=owner.token("lifecycle.owner_transition",
+                                {"strategy_id": strategy_id, "version_id": None, "target": "PAPER_TRADING"}))

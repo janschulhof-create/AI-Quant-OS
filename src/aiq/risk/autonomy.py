@@ -360,7 +360,7 @@ class AutonomyMode:
 
     def _evidence(self, s: Session, cfg: AutonomyConfig, strategy_id: str, version_id: int,
                   reasons: list[str]) -> dict:
-        from ..execution.paper_engine import PaperEnrollmentRow
+        from ..execution.paper_engine import PaperEnrollmentRow, forward_period
         ev: dict = {"strategy_id": strategy_id, "version_id": version_id}
         row = s.get(StrategyRow, strategy_id)
         ver = s.get(StrategyVersionRow, version_id)
@@ -384,10 +384,11 @@ class AutonomyMode:
         if enr is None or enr.config_hash != ver.config_hash:
             reasons.append("no paper enrolment of this exact frozen configuration")
             return ev
-        ev.update(symbol=enr.symbol, forward_start=_iso(enr.forward_start))
+        _, fstart, _ = forward_period(s, enr)      # a reinstated strategy starts from zero
+        ev.update(symbol=enr.symbol, forward_start=_iso(fstart))
         if enr.symbol not in cfg.mandate.symbols:
             reasons.append(f"symbol {enr.symbol} outside the mandate")
-        if validated is not None and _utc(enr.forward_start) <= _utc(validated.ts):
+        if validated is not None and _utc(fstart) <= _utc(validated.ts):
             reasons.append("forward period is not prospective (starts before the validation decision)")
         fe = s.scalars(select(ForwardEvidenceRow).where(
             ForwardEvidenceRow.strategy_id == strategy_id, ForwardEvidenceRow.config_hash == ver.config_hash,
@@ -397,7 +398,7 @@ class AutonomyMode:
             return ev
         ev["forward_evidence_id"] = fe.id
         ev["forward_days"] = fe.forward_days
-        if _utc(fe.forward_start) != _utc(enr.forward_start):
+        if _utc(fe.forward_start) != _utc(fstart):
             reasons.append("forward evidence does not match the enrolment's forward start")
         if fe.forward_days < cfg.mandate.min_forward_days_per_stage:
             reasons.append(f"forward evidence {fe.forward_days} d < {cfg.mandate.min_forward_days_per_stage} d")

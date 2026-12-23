@@ -11,7 +11,7 @@ Platforma provede **akce vyhrazené vlastníkovi** jen s podepsaným jednorázov
 |---|---|
 | `autonomy.authorize` | autorizaci režimu Full Autonomy pro jeden konkrétní mandát (§26) |
 | `live.authorize` | živé nasazení jedné přesné verze strategie (fáze 7) |
-| `lifecycle.owner_transition` | přechody životního cyklu vyhrazené vlastníkovi (LIVE_APPROVED, ACTIVE) |
+| `lifecycle.owner_transition` | přechody životního cyklu vyhrazené vlastníkovi (LIVE_CANDIDATE, LIVE_APPROVED, ACTIVE) a návrat pozastavené strategie do paper tradingu |
 | `kill_switch.release` | uvolnění kill switche paper tradingu |
 | `kill_switch.cancel_all_protective` | výjimečné zrušení všech příkazů včetně ochranných stopů |
 | `ml.activate_production` | aktivaci ML modelu pro produkční použití |

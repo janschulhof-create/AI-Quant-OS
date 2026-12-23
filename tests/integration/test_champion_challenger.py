@@ -23,6 +23,7 @@ from aiq.portfolio.champion_challenger import (
 from aiq.registry.lifecycle import Actor, State
 from aiq.research.loop import ChampionRow
 from aiq.research.spec import ComposedStrategy, Entry, Exit, StrategySpec
+from tests.conftest import signed_reinstatement
 from tests.integration.test_research_loop import Clock, _rt, _validated_candidate, _write_dataset, make_env
 
 
@@ -251,7 +252,7 @@ def test_loop_opens_a_contest_instead_of_replacing_the_champion(env):
     assert reg.holdout_access_count("BTCUSDT:1d") == before
 
 
-def test_loop_checks_contest_preconditions_before_the_holdout(env, monkeypatch):
+def test_loop_checks_contest_preconditions_before_the_holdout(env, monkeypatch, owner):
     _write_dataset(env / "data", "BTCUSDT", "1d", seed=3, drift=0.004, vol=0.01)  # SYNTHETIC trend
     rt = _rt(Clock())
     loop, reg = rt["loop"], rt["registry"]
@@ -262,7 +263,7 @@ def test_loop_checks_contest_preconditions_before_the_holdout(env, monkeypatch):
     sid2, c2 = _validated_candidate(reg, tsmom, oos_sharpe=3.0)
     before = reg.holdout_access_count("BTCUSDT:1d")
     assert loop._champion_challenger(c2)["event"] == "champion_not_in_paper"
-    reg.transition(sid1, State.PAPER_TRADING, Actor.OWNER, "test: reinstated")
+    signed_reinstatement(reg, owner, sid1)
     monkeypatch.setattr(loop.champion_challenger, "protocol", lambda: (_ for _ in ()).throw(ValueError("bad")))
     assert loop._champion_challenger(c2)["event"] == "contest_unavailable"
     assert reg.holdout_access_count("BTCUSDT:1d") == before            # neither consumed the holdout

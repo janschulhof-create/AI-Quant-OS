@@ -12,7 +12,7 @@
 ## Owner authorisation boundary (2026-12-13)
 - Owner-only actions require an Ed25519-signed, scoped, expiring, single-use token (`src/aiq/security/owner_auth.py`):
   autonomy.authorize, live.authorize (scope binds the mandate hash), lifecycle.owner_transition (LIVE_CANDIDATE,
-  LIVE_APPROVED, ACTIVE), kill_switch.release, kill_switch.cancel_all_protective, ml.activate_production.
+  LIVE_APPROVED, ACTIVE, and SUSPENDED -> PAPER_TRADING), kill_switch.release, kill_switch.cancel_all_protective, ml.activate_production.
 - Only public keys are stored (`config/owner_keys.yaml`, empty = fail closed). `aiq owner keygen` refuses to write
   the private key inside the repository or data directory. Signing happens on the owner's machine.
 - Labels are not proof: `Actor.OWNER` without a valid token is rejected; `--i-am-the-owner` was removed. Agents and

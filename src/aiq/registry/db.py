@@ -283,7 +283,10 @@ class Registry:
                 raise KeyError(strategy_id)
             current = State(row.state)
             check_transition(current, target, actor)
-            if actor is Actor.OWNER and target in OWNER_SIGNED_TARGETS:
+            reinstating = current is State.SUSPENDED and target is State.PAPER_TRADING
+            if reinstating and actor is not Actor.OWNER:
+                raise TransitionError("only the owner may reinstate a suspended strategy")
+            if actor is Actor.OWNER and (target in OWNER_SIGNED_TARGETS or reinstating):
                 # Actor.OWNER is a claim, not proof: require an owner-signed token for this exact transition.
                 if self.verifier is None or owner_token is None:
                     raise TransitionError(f"owner transition to {target} requires a signed owner authorisation")

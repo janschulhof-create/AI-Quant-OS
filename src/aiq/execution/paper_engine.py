@@ -102,7 +102,8 @@ def forward_period(s: Session, e: PaperEnrollmentRow) -> tuple[datetime, datetim
 
 
 def pending_reinstatement(s: Session, strategy_id: str) -> TransitionRow | None:
-    """The latest owner-signed SUSPENDED -> PAPER_TRADING transition if no forward period was opened for it yet."""
+    """The latest owner SUSPENDED -> PAPER_TRADING transition (signed since migration 0014) if no forward period was
+    opened for it yet."""
     t = s.scalars(select(TransitionRow).where(
         TransitionRow.strategy_id == strategy_id, TransitionRow.from_state == State.SUSPENDED.value,
         TransitionRow.to_state == State.PAPER_TRADING.value, TransitionRow.actor == Actor.OWNER.value)

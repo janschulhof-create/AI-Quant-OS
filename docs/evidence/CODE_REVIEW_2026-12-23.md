@@ -64,6 +64,13 @@ fixed with tests, except where noted:
 | Low | A configuration change during a suspension used up an extra alpha | No new registration while the enrolment is inactive (no separate test) |
 | Low | The PostgreSQL test passed only once per database | It uses its own database |
 
+A second review closed all eight and found 1 medium and 4 low defects in the fixes. Fixed with tests: the steward took
+the slot from a champion the owner or risk guardian had only paused (medium); an audit between the reinstatement and
+the next paper step suspended the strategy again; a carried-over remainder counted as profit. Fixed without a separate
+test: the slot release now re-checks the state under the lock. Accepted: the registry itself checks only that a signed
+version belongs to the strategy (`aiq reinstate` requires the enrolled one), and an owner reinstatement recorded before
+signatures were required also starts over.
+
 Known gap, not changed here: a strategy moved back from LIVE_CANDIDATE to PAPER_TRADING also keeps an inactive
 enrolment. Nothing can reach LIVE_CANDIDATE without a prospective PASS, and none exists.
 

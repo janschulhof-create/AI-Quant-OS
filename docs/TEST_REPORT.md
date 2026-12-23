@@ -1,7 +1,7 @@
 # TEST_REPORT
 
 ## Latest run
-- Date: 2026-12-23. Reinstatement of suspended paper strategies (branch `claude/project-thread-p0dgku`, on main `76e6e58`): `uv run pytest` on PostgreSQL 16 in three parallel parts: **719 passed, 5 skipped, 0 failed** (skips: 3 real-data tests without datasets here, 2 opt-in real Claude API tests). New `tests/integration/test_reinstatement.py` (SYNTHETIC data).
+- Date: 2026-12-23. Reinstatement of suspended paper strategies (branch `claude/project-thread-p0dgku`, on main `76e6e58`): `uv run pytest` on PostgreSQL 16 in three parallel parts: **722 passed, 5 skipped, 0 failed** (one test-clock mistake fixed and its file re-run) (skips: 3 real-data tests without datasets here, 2 opt-in real Claude API tests). New `tests/integration/test_reinstatement.py` (SYNTHETIC data).
 - Date: 2026-12-23. Full-code review fixes (branch `claude/project-thread-p0dgku`, on main `98f8e31`): `uv run pytest` on PostgreSQL 16, run as three parallel parts on separate databases, **0 failed**; skips are the 3 real-data tests (datasets not built in this container) and the 2 opt-in real Claude API tests. 697 passed, 5 skipped. New `tests/integration/test_review_regressions.py` (SYNTHETIC data); ruff clean. Findings: `docs/evidence/CODE_REVIEW_2026-12-23.md`.
 
 ## Run before that

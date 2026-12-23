@@ -103,15 +103,34 @@ class SlotSteward:
         return out
 
     def release_orphaned_slots(self, now: datetime) -> list[str]:
-        """Vacate slots whose champion is not trading (e.g. a crash between claiming a slot and the transition). A
-        claim younger than an hour may still be in progress."""
-        from ..research.loop import ChampionRow
+        """Free slots claimed for a strategy that never started trading (crash between claiming the slot and the
+        transition) or whose champion ended for good. A champion suspended AFTER it took the slot (risk guardian,
+        owner) keeps it. A claim younger than an hour may still be in progress."""
+        from ..research.loop import ChampionEventRow, ChampionRow
         with self.sf() as s:
-            idle = [r.strategy_id for r in s.scalars(select(ChampionRow))
-                    if now - _aware(r.since) > timedelta(hours=1)
-                    and (st := s.get(StrategyRow, r.strategy_id)) is not None
-                    and st.state in (State.SUSPENDED.value, State.RETIRED.value, State.REJECTED.value)]
-        return [slot for sid in idle if (slot := vacate_champion(self.sf, sid, "champion is not in paper trading"))]
+            slots = [r.slot for r in s.scalars(select(ChampionRow).order_by(ChampionRow.slot))]
+        out = []
+        for slot in slots:
+            with self.sf.begin() as s:
+                lock(s, f"champion_challenger:{slot}")
+                champ = s.get(ChampionRow, slot)
+                if champ is None or now - _aware(champ.since) <= timedelta(hours=1):
+                    continue
+                st = s.get(StrategyRow, champ.strategy_id, with_for_update=True)   # no transition meanwhile
+                ended = st is not None and st.state in (State.RETIRED.value, State.REJECTED.value)
+                if not ended:
+                    if st is None or st.state != State.SUSPENDED.value:
+                        continue
+                    suspended = s.scalars(select(TransitionRow).where(
+                        TransitionRow.strategy_id == st.id, TransitionRow.to_state == State.SUSPENDED.value)
+                        .order_by(TransitionRow.id.desc())).first()
+                    if suspended is None or _aware(suspended.ts) >= _aware(champ.since):
+                        continue
+                s.add(ChampionEventRow(slot=slot, event=VACATED, strategy_id=champ.strategy_id,
+                                       detail={"reason": "slot claimed by a strategy that is not trading"}))
+                s.delete(champ)
+                out.append(slot)
+        return out
 
     # ---- owner reinstatement -------------------------------------------------------------------------------
     def enrolled_version(self, strategy_id: str) -> int | None:
@@ -267,8 +286,12 @@ class SlotSteward:
         now = now or self.clock()
         pol = self.policy()
         ret = self.retire_stale(now, pol.retire_suspended_after_days)
-        released = self.release_orphaned_slots(now)
-        slots = []
+        slots: list[dict] = []
+        try:
+            released = self.release_orphaned_slots(now)
+        except Exception as exc:  # noqa: BLE001 - never blocks filling the vacated slots
+            released = []
+            slots.append({"slot": None, "result": "error", "error": f"{type(exc).__name__}: {exc}"[:300]})
         for slot in self.vacant_slots():
             try:
                 slots.append(self.fill(slot, pol.max_attempts_per_slot))

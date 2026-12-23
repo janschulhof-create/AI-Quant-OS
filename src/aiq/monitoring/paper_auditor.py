@@ -21,7 +21,7 @@ from sqlalchemy import select
 
 from ..backtesting.costs import CostModel
 from ..backtesting.metrics import max_drawdown
-from ..execution.paper_engine import PaperEnrollmentRow, PaperTradingEngine, _aware
+from ..execution.paper_engine import PaperEnrollmentRow, PaperTradingEngine, _aware, pending_reinstatement
 from ..market_data.live_feed import FeedUnavailable
 from ..portfolio.tracker import PortfolioSnapshotRow
 from ..registry.lifecycle import Actor, State
@@ -122,9 +122,12 @@ class PaperAuditor:
                                         + r.by_strategy.get(sid, {}).get("value", 0.0)) for r in rows}, dtype=float)
         if since is None or pnl.empty:
             return pnl
-        # the old position is closed when a period starts, so its result is exactly the cash flow of earlier fills
-        base = sum((-1 if f.side == "buy" else 1) * f.price * f.qty - f.fee
-                   for f in self.e.tracker.fills(sid) if _aware(f.ts) < since)
+        # the old position is closed when a period starts: its result is the cash flow of the earlier fills plus the
+        # value of a remainder too small to sell (at its last fill price)
+        old = [f for f in self.e.tracker.fills(sid) if _aware(f.ts) < since]
+        base = sum((-1 if f.side == "buy" else 1) * f.price * f.qty - f.fee for f in old)
+        if old:
+            base += sum((1 if f.side == "buy" else -1) * f.qty for f in old) * old[-1].price
         return pnl[pnl.index >= since] - base
 
     def _paper_execution(self, sid: str, weight: float, since: datetime | None = None) -> dict:
@@ -156,6 +159,9 @@ class PaperAuditor:
                               "max_drawdown": float(max_drawdown(eq)), "snapshots": len(eq),
                               "since": str(eq.index[0])}
         for r in self.e.enrollments():
+            with self.e.sf() as s:
+                if r.status == "ACTIVE" and pending_reinstatement(s, r.strategy_id) is not None:
+                    r.status = "REINSTATING"       # detached copy: not judged until its new period has started
             res: dict = {"status": r.status, "config_hash": r.config_hash, "forward_start": str(r.period_start),
                          "period": r.period}
             since = r.period_since if r.period > 1 else None     # a reinstated strategy is judged on its new period

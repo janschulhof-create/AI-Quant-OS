@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
@@ -270,6 +270,7 @@ def test_a_remainder_too_small_to_sell_does_not_block_the_reinstatement(tmp_path
         rep = eng.step(bar_close(df, i))
     assert _enrolment(p, sid).status == "ACTIVE" and rep["kill_switch"] == "NORMAL"
     assert not [e for e in p["service"].events() if e["severity"] == "incident"]
+    assert abs(_auditor(p)._strategy_pnl(sid, _enrolment(p, sid).period_since).iloc[0]) < 0.2   # not ~3 USD
 
 
 @pytest.mark.parametrize("backend", ["sqlite", "postgresql"])
@@ -303,6 +304,15 @@ def test_period_result_starts_at_zero_without_a_snapshot_after_the_close(paper, 
         s.execute(text("DELETE FROM portfolio_snapshots WHERE ts < :t AND ts > :u"),
                   {"t": str(bar_close(df, BACK_AT).replace(tzinfo=None)), "u": str(bar_close(df, 310).replace(tzinfo=None))})
     assert aud._strategy_pnl(sid, e.period_since).iloc[0] == pytest.approx(before.iloc[0])
+
+
+def test_audit_before_the_first_step_does_not_suspend_again(paper, owner):
+    p, df, sid = paper
+    p["reg"].transition(sid, State.SUSPENDED, Actor.RISK, "test")
+    signed_reinstatement(p["reg"], owner, sid)
+    out = _auditor(p).audit(bar_close(df, SUSPEND_AT))["strategies"][sid]
+    assert out["action"] == "none" and out["status"] == "REINSTATING" and not out["eligible_for_owner_review"]
+    assert p["reg"].get(sid).state == State.PAPER_TRADING.value
 
 
 # ---- slot handling (steward) ---------------------------------------------------------------------------------------
@@ -347,6 +357,7 @@ def test_steward_refuses_when_the_slot_was_refilled(slot_env, owner):
 
 def test_a_crashed_claim_is_released_by_the_steward(slot_env, owner, monkeypatch):
     st, _, reg, sid = slot_env
+    st.clock = lambda: datetime.now(UTC)        # the claim is made after the suspension (the test clock stands still)
 
     class Crash(BaseException):
         pass
@@ -358,6 +369,17 @@ def test_a_crashed_claim_is_released_by_the_steward(slot_env, owner, monkeypatch
     now = st.clock()
     assert st.run(now)["released"] == [] and _champion(reg) == sid         # may still be in progress
     assert st.run(now + timedelta(hours=2))["released"] == ["BTCUSDT"] and _champion(reg) is None
+
+
+@pytest.mark.parametrize("actor", [Actor.RISK, Actor.OWNER])
+def test_a_paused_champion_keeps_its_slot(tmp_path, monkeypatch, actor):
+    env = make_env(tmp_path, monkeypatch)
+    _, loop, reg, clock, sid = _setup(env)
+    sid_b, _ = _validated_candidate(reg, B, oos_sharpe=3.0)
+    reg.transition(sid, State.SUSPENDED, actor, "temporary pause (test)")
+    out = SlotSteward(loop, env / "config", clock=clock).run(clock() + timedelta(days=2))
+    assert out["released"] == [] and out["slots"] == [] and _champion(reg) == sid
+    assert reg.get(sid_b).state == State.VALIDATED.value
 
 
 def test_the_enrolled_registry_version_must_be_signed(slot_env, owner):

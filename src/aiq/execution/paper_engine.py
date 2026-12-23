@@ -29,15 +29,15 @@ from datetime import UTC, datetime
 
 import numpy as np
 import pandas as pd
-from sqlalchemy import JSON, DateTime, Float, String, Text, event, inspect, select
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text, event, inspect, select
 from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
 
 from ..config import load_yaml
 from ..market_data.live_feed import BarFeed, FeedUnavailable
 from ..market_data.models import TIMEFRAME_FREQ
 from ..portfolio.allocator import inverse_vol_weights
-from ..registry.db import Base, Registry, StrategyRow, utcnow
-from ..registry.lifecycle import State
+from ..registry.db import Base, Registry, StrategyRow, TransitionRow, utcnow
+from ..registry.lifecycle import Actor, State
 from ..research.loop import CandidateRow
 from ..research.spec import ComposedStrategy, StrategySpec
 from ..risk.engine import MarketState, Mode, OrderIntent
@@ -68,6 +68,49 @@ class PaperEnrollmentRow(Base):
     stop_level: Mapped[float | None] = mapped_column(Float, nullable=True)
     weight: Mapped[float] = mapped_column(Float, default=0.0)
     last_decision: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class PaperReinstatementRow(Base):
+    """A new forward period of an existing enrolment after an owner-signed reinstatement (append-only). The frozen
+    configuration and the original enrolment never change; everything that measures forward performance starts at the
+    latest period (`forward_period`)."""
+    __tablename__ = "paper_reinstatements"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    strategy_id: Mapped[str] = mapped_column(ForeignKey("paper_enrollments.strategy_id"), index=True)
+    transition_id: Mapped[int] = mapped_column(ForeignKey("lifecycle_transitions.id"), unique=True)
+    prospective_registration_id: Mapped[int] = mapped_column(Integer)
+    config_hash: Mapped[str] = mapped_column(String(64))
+    reinstated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    forward_start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    previous_status: Mapped[str] = mapped_column(String(16))
+    previous_reason: Mapped[str] = mapped_column(Text, default="")
+
+
+@event.listens_for(PaperReinstatementRow, "before_update")
+@event.listens_for(PaperReinstatementRow, "before_delete")
+def _reinstatements_append_only(*_):
+    raise PermissionError("paper reinstatements are append-only")
+
+
+def forward_period(s: Session, e: PaperEnrollmentRow) -> tuple[datetime, datetime, int]:
+    """(start of the period, first forward bar, period number) of the enrolment's CURRENT forward period."""
+    rows = list(s.scalars(select(PaperReinstatementRow).where(PaperReinstatementRow.strategy_id == e.strategy_id)
+                          .order_by(PaperReinstatementRow.id)))
+    if not rows:
+        return _aware(e.enrolled_at), _aware(e.forward_start), 1
+    return _aware(rows[-1].reinstated_at), _aware(rows[-1].forward_start), len(rows) + 1
+
+
+def pending_reinstatement(s: Session, strategy_id: str) -> TransitionRow | None:
+    """The latest owner SUSPENDED -> PAPER_TRADING transition (signed since migration 0014) if no forward period was
+    opened for it yet."""
+    t = s.scalars(select(TransitionRow).where(
+        TransitionRow.strategy_id == strategy_id, TransitionRow.from_state == State.SUSPENDED.value,
+        TransitionRow.to_state == State.PAPER_TRADING.value, TransitionRow.actor == Actor.OWNER.value)
+        .order_by(TransitionRow.id.desc())).first()
+    if t is None or s.scalar(select(PaperReinstatementRow.id).where(PaperReinstatementRow.transition_id == t.id)):
+        return None
+    return t
 
 
 FROZEN_FIELDS = ("config_hash", "spec", "params", "symbol", "timeframe", "version", "forward_start", "strategy_id",
@@ -123,6 +166,8 @@ def ensure_paper_schema(sf: sessionmaker[Session]) -> None:
                 con.exec_driver_sql(stmt)
         elif eng.dialect.name == "sqlite":
             con.exec_driver_sql(_SQLITE_TRIGGER)
+    from ..registry.db import install_append_only
+    install_append_only(eng, [PaperReinstatementRow.__tablename__])
 
 
 def decision_key(kind: str, *parts: object) -> str:
@@ -195,6 +240,8 @@ class PaperTradingEngine:
         with self.sf() as s:
             q = select(PaperEnrollmentRow).where(PaperEnrollmentRow.account == self.account)
             rows = list(s.scalars(q.order_by(PaperEnrollmentRow.enrolled_at)))
+            for r in rows:      # plain attributes (not columns): the current forward period
+                r.period_since, r.period_start, r.period = forward_period(s, r)
         return [r for r in rows if statuses is None or r.status in statuses]
 
     def _set(self, sid: str, **fields) -> None:
@@ -206,7 +253,7 @@ class PaperTradingEngine:
     def sync_enrollments(self, now: datetime) -> dict:
         """Enrol PAPER_TRADING strategies produced by the research loop; mirror registry state changes."""
         enrolled = {r.strategy_id: r for r in self.enrollments()}
-        out = {"enrolled": [], "deactivated": []}
+        out: dict = {"enrolled": [], "deactivated": [], "reinstated": [], "reinstatement_waiting": {}}
         with self.sf() as s:
             paper = list(s.scalars(select(StrategyRow).where(StrategyRow.state == State.PAPER_TRADING.value)))
             states = {r.id: r.state for r in s.scalars(select(StrategyRow).where(
@@ -215,6 +262,7 @@ class PaperTradingEngine:
                 CandidateRow.strategy_id.in_([p.id for p in paper] or [""])))}
         for p in paper:
             if p.id in enrolled:
+                self._reinstate(enrolled[p.id], now, out)
                 continue
             c = cands.get(p.id)
             if c is None or not c.metrics or "params" not in c.metrics:
@@ -229,6 +277,63 @@ class PaperTradingEngine:
                 self._set(sid, status=st or "MISSING", status_reason=f"registry state {st}")
                 out["deactivated"].append(sid)
         return out
+
+    def _reinstate(self, e: PaperEnrollmentRow, now: datetime, out: dict) -> None:
+        """Open a new forward period after an owner-signed SUSPENDED -> PAPER_TRADING transition: same frozen
+        configuration, prospective validation from zero with a new alpha. The old position is closed first (only a
+        remainder too small to sell is carried over). An
+        enrolment the engine itself deactivated (e.g. configuration mismatch) has no such transition and stays off."""
+        with self.sf.begin() as s:
+            if pending_reinstatement(s, e.strategy_id) is None:
+                return
+            row = s.get(PaperEnrollmentRow, e.strategy_id, with_for_update=True)
+            t = pending_reinstatement(s, e.strategy_id)       # again under the lock: a concurrent step may have won
+            if t is None:
+                return
+            if row.status == "ACTIVE":   # suspended and reinstated between two steps: wind down first, then start over
+                row.status, row.status_reason = "SUSPENDED", "suspended; owner reinstatement pending"
+        rules = self.svc.rules[e.symbol]
+        held = self._held(e.strategy_id, e.symbol)
+        sellable = rules.floor_qty(held)
+        working = self.svc.open_order_for(e.strategy_id, e.symbol)
+        # a remainder below the exchange minimum can't be sold: it is carried over together with its stop
+        dust = held > 0 and (sellable < rules.min_qty
+                             or sellable * (self.venue.last_price(e.symbol) or np.inf) < rules.min_notional)
+        if dust:
+            working = [o for o in working if o.type != OrderType.STOP_MARKET.value]
+        if (held > 0 and not dust) or working:
+            out["reinstatement_waiting"][e.strategy_id] = "the suspended position or its orders are not closed yet"
+            return
+        from ..validation.prospective import ProspectiveValidator, advancing_clock, composed_manifest
+        try:
+            if self._config_hash(e) != e.config_hash:
+                raise PermissionError("frozen configuration hash mismatch")
+            reg = ProspectiveValidator(self.sf, clock=advancing_clock(now)).register(
+                composed_manifest(e.strategy_id, e.spec, e.params, self.config_dir, config_hash=e.config_hash),
+                restart={"transition_id": t.id, "reason": t.reason[:500]})
+        except Exception as exc:  # noqa: BLE001 - stays inactive (fail closed); never blocks the other strategies
+            why = f"{type(exc).__name__}: {str(exc)[:300]}"
+            out["reinstatement_waiting"][e.strategy_id] = why
+            self.svc.log_event(now, "paper_reinstatement_failed", "incident", strategy_id=e.strategy_id, reason=why)
+            return
+        start = max(next_bar_open(now, e.timeframe), _aware(reg.start))
+        with self.sf.begin() as s:
+            row = s.get(PaperEnrollmentRow, e.strategy_id, with_for_update=True)
+            st = s.get(StrategyRow, e.strategy_id)
+            cur = pending_reinstatement(s, e.strategy_id)
+            if cur is None or cur.id != t.id or st.state != State.PAPER_TRADING.value:
+                return                                   # a concurrent step or a new suspension was first
+            s.add(PaperReinstatementRow(
+                strategy_id=e.strategy_id, transition_id=t.id, prospective_registration_id=reg.id,
+                config_hash=e.config_hash, reinstated_at=now, forward_start=start, previous_status=row.status,
+                previous_reason=row.status_reason))
+            row.status, row.status_reason = "ACTIVE", f"reinstated by the owner (transition {t.id})"
+            if not dust:
+                row.last_bar_ts, row.stop_level = None, None     # bars of the suspension are never matched
+        self.svc.log_event(now, "paper_reinstated", strategy_id=e.strategy_id, transition=t.id,
+                           forward_start=start.isoformat(), prospective_registration=reg.id,
+                           prospective_version=reg.version, alpha_budget=reg.alpha_budget, carried_over=held)
+        out["reinstated"].append(e.strategy_id)
 
     # ---- helpers ---------------------------------------------------------------------------------------------
     def _bars(self, symbol: str, timeframe: str, now: datetime) -> pd.DataFrame:
@@ -493,7 +598,8 @@ class PaperTradingEngine:
                         "enrollments": self.sync_enrollments(now), "frozen_mismatch": self.verify_frozen(now),
                         "decisions": {}, "no_trade": {}}
         report["sync"] = self.svc.sync(now)
-        rows = [r for r in self.enrollments() if r.status == "ACTIVE" or abs(self._held(r.strategy_id, r.symbol)) > 0]
+        rows = [r for r in self.enrollments() if r.status == "ACTIVE" or abs(self._held(r.strategy_id, r.symbol)) > 0
+                or self.svc.open_order_for(r.strategy_id, r.symbol)]
         frames: dict[tuple[str, str], pd.DataFrame] = {}
         for key in sorted({(r.symbol, r.timeframe) for r in rows}):
             try:
@@ -507,7 +613,8 @@ class PaperTradingEngine:
         order = sorted(frames, key=lambda k: pd.Timedelta(TIMEFRAME_FREQ[k[1]]))
         for key in order:
             df = frames[key]
-            starts = [_aware(r.forward_start) for r in rows if (r.symbol, r.timeframe) == key]
+            starts = [_aware(r.forward_start) if r.last_bar_ts else r.period_start for r in rows
+                      if (r.symbol, r.timeframe) == key]
             cursors = [_aware(r.last_bar_ts) for r in rows if (r.symbol, r.timeframe) == key and r.last_bar_ts]
             lo = max([min(starts)] + ([max(cursors) + pd.Timedelta(TIMEFRAME_FREQ[key[1]])] if cursors else []))
             new = df[df.index >= pd.Timestamp(lo)].iloc[: int(self.cfg["feed"]["max_catchup_bars"])]
@@ -523,6 +630,12 @@ class PaperTradingEngine:
                     if (r.symbol, r.timeframe) == key:
                         self._set(r.strategy_id, last_bar_ts=new.index[-1].to_pydatetime())
         report["sync_after_match"] = self.svc.sync(now)
+        # an order of a deactivated strategy was live during the matched bars; it must not open a position later
+        for r in rows:
+            if r.status != "ACTIVE":
+                for o in self.svc.open_order_for(r.strategy_id, r.symbol):
+                    if o.side == "buy":
+                        self.svc.cancel(o.client_order_id, now, f"enrolment {r.status}: no new positions")
         # emergency actions AFTER matching the bars that closed by `now` (orders and stops were live during those
         # bars; cancelling first would rewrite history). They need no new bar or signal: run on every step.
         mode = self.risk.kill.refresh() if hasattr(self.risk.kill, "refresh") else self.risk.kill.mode

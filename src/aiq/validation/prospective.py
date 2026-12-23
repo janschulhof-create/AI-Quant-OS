@@ -296,14 +296,19 @@ class ProspectiveValidator:
         return _final_of(list(s.scalars(select(ProspectiveDecisionRow).where(
             ProspectiveDecisionRow.registration_id == reg_id).order_by(ProspectiveDecisionRow.id))))
 
-    def register(self, manifest: dict) -> ProspectiveRegistrationRow:
+    def register(self, manifest: dict, restart: dict | None = None) -> ProspectiveRegistrationRow:
         """Freeze now. Same manifest as the open registration -> that registration (idempotent). A different
         manifest -> the open one is invalidated (material modification) and version + 1 starts from zero with a
-        new alpha. After a terminal verdict the verdict stays; a new version is a new, separately charged test."""
+        new alpha. After a terminal verdict the verdict stays; a new version is a new, separately charged test.
+
+        `restart` ({"transition_id": ..., "reason": ...}) is an owner-signed reinstatement of a suspended strategy: it
+        opens version + 1 from zero with a new alpha even for an unchanged manifest. The earlier registration keeps
+        its verdict; one still open (or passed) is closed as TERMINATED first. Idempotent per transition."""
         digest = canonical_digest(manifest)
         now, simulated = self._now()
         start = first_bar_open_after(now, manifest["timeframe"])
-        stored = {**json.loads(json.dumps(manifest, default=str)), "_schedule": schedule(start, manifest["protocol"])}
+        stored = {**json.loads(json.dumps(manifest, default=str)), "_schedule": schedule(start, manifest["protocol"]),
+                  **({"_restart": restart} if restart else {})}
         with self.sf.begin() as s:
             lock(s, "prospective:registrations")       # serialises family indices and versions (lock order:
             cur = s.scalars(select(ProspectiveRegistrationRow).where(   # global first, then per registration)
@@ -317,11 +322,22 @@ class ProspectiveValidator:
                                       for k in ("family_alpha", "alpha_spending")] != spend:
                 raise ProspectiveError("family_alpha / alpha_spending differ from the family's first registration: the "
                                        "error-spending sequence can't change within one registration family")
-            if cur is not None and cur.manifest_digest == digest and self._final_in(s, cur.id) != INVALIDATED:
+            if restart is not None:
+                done = cur is not None and (cur.manifest.get("_restart") or {}).get("transition_id") == \
+                    restart["transition_id"]
+                if done:                                # crash after the registration: reuse it, never charge twice
+                    s.expunge(cur)
+                    return cur
+                if cur is not None and self._final_in(s, cur.id) in (None, PASS):
+                    s.add(ProspectiveDecisionRow(registration_id=cur.id, look=None, ts=now, status=TERMINATED,
+                                                 detail={"reason": "suspended; restarted by an owner reinstatement",
+                                                         "restart": restart, "clock_simulated": simulated}))
+                    s.flush()
+            elif cur is not None and cur.manifest_digest == digest and self._final_in(s, cur.id) != INVALIDATED:
                 s.expunge(cur)
                 return cur
             if cur is not None and self._final_in(s, cur.id) is None:
-                changed = sorted(k for k in (set(cur.manifest) | set(manifest)) - {"_schedule"}
+                changed = sorted(k for k in (set(cur.manifest) | set(manifest)) - {"_schedule", "_restart"}
                                  if canonical_digest(cur.manifest.get(k)) != canonical_digest(manifest.get(k)))
                 s.add(ProspectiveDecisionRow(registration_id=cur.id, look=None, ts=now, status=INVALIDATED,
                                              detail={"reason": "material modification", "changed": changed,
@@ -581,6 +597,22 @@ def _eligible(s: Session, reg: ProspectiveRegistrationRow) -> tuple[bool, str]:
     return True, f"prospective PASS (registration {reg.id}, version {reg.version})"
 
 
+def close_for_restart(s: Session, strategy_id: str) -> None:
+    """Close the strategy's open or passed registration as TERMINATED inside the caller's transaction (owner
+    reinstatement of a suspended strategy). No table or no registration: nothing to close."""
+    from sqlalchemy import inspect as sa_inspect
+    if not sa_inspect(s.connection()).has_table(ProspectiveRegistrationRow.__tablename__):
+        return
+    reg = s.scalars(select(ProspectiveRegistrationRow).where(ProspectiveRegistrationRow.strategy_id == strategy_id)
+                    .order_by(ProspectiveRegistrationRow.version.desc())).first()
+    if reg is None:
+        return
+    lock(s, f"prospective:{reg.id}")
+    if ProspectiveValidator._final_in(s, reg.id) in (None, PASS):
+        s.add(ProspectiveDecisionRow(registration_id=reg.id, look=None, ts=utcnow(), status=TERMINATED,
+                                     detail={"reason": "suspended strategy reinstated by the owner: starts over"}))
+
+
 def prospective_status(s: Session, strategy_id: str) -> str:
     """Verdict of the strategy's current (latest) registration: PASS, FAIL, INSUFFICIENT_EVIDENCE, TERMINATED_SAFETY,
     INVALIDATED_MODIFIED, IN_PROGRESS or NOT_REGISTERED."""
@@ -638,7 +670,7 @@ def rebuild_manifest(reg_manifest: dict, config_dir: Path) -> dict:
     """The manifest the frozen strategy would have if frozen NOW: same strategy fields, current evaluation code (for
     composed strategies), current paper/risk/protocol configuration. Differs from the frozen one after any change of
     engine, costs, risk policy, sizing, acceptance criteria or protocol."""
-    m = {k: v for k, v in reg_manifest.items() if k != "_schedule"}
+    m = {k: v for k, v in reg_manifest.items() if k not in ("_schedule", "_restart")}
     rb = m.get("rebuild")
     if not isinstance(rb, dict):
         raise ProspectiveError("manifest can't be rebuilt (no rebuild information): fail closed")

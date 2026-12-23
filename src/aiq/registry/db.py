@@ -283,13 +283,23 @@ class Registry:
                 raise KeyError(strategy_id)
             current = State(row.state)
             check_transition(current, target, actor)
-            if actor is Actor.OWNER and target in OWNER_SIGNED_TARGETS:
+            reinstating = current is State.SUSPENDED and target is State.PAPER_TRADING
+            if reinstating and actor is not Actor.OWNER:
+                raise TransitionError("only the owner may reinstate a suspended strategy")
+            if actor is Actor.OWNER and (target in OWNER_SIGNED_TARGETS or reinstating):
                 # Actor.OWNER is a claim, not proof: require an owner-signed token for this exact transition.
                 if self.verifier is None or owner_token is None:
                     raise TransitionError(f"owner transition to {target} requires a signed owner authorisation")
                 self.verifier.verify(owner_token, "lifecycle.owner_transition",
                                      {"strategy_id": strategy_id, "version_id": version_id, "target": target.value},
                                      session=s)
+            if reinstating:
+                ver = s.get(StrategyVersionRow, version_id) if version_id is not None else None
+                if version_id is not None and (ver is None or ver.strategy_id != strategy_id):
+                    raise TransitionError("the signed registry version does not belong to this strategy")
+                # same transaction: an earlier PASS is never usable once the strategy starts over
+                from ..validation.prospective import close_for_restart
+                close_for_restart(s, strategy_id)
             if target in (State.LIVE_CANDIDATE, State.LIVE_APPROVED, State.ACTIVE):
                 _require_prospective_pass(s, strategy_id, version_id)
             if target in (State.LIVE_APPROVED, State.ACTIVE):

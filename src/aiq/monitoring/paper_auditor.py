@@ -21,7 +21,7 @@ from sqlalchemy import select
 
 from ..backtesting.costs import CostModel
 from ..backtesting.metrics import max_drawdown
-from ..execution.paper_engine import PaperEnrollmentRow, PaperTradingEngine, _aware
+from ..execution.paper_engine import PaperEnrollmentRow, PaperTradingEngine, _aware, pending_reinstatement
 from ..market_data.live_feed import FeedUnavailable
 from ..portfolio.tracker import PortfolioSnapshotRow
 from ..registry.lifecycle import Actor, State
@@ -46,7 +46,7 @@ class PaperAuditor:
         from ..market_data.models import TIMEFRAME_FREQ
         from ..portfolio.champion_challenger import WARMUP_BARS
         freq = pd.Timedelta(TIMEFRAME_FREQ[r.timeframe])
-        bars = int(np.ceil((pd.Timestamp(now) - pd.Timestamp(_aware(r.forward_start))) / freq))
+        bars = int(np.ceil((pd.Timestamp(now) - pd.Timestamp(r.period_start)) / freq))
         return self.e.feed.closed_bars(r.symbol, r.timeframe, now, max(bars, 0) + WARMUP_BARS)
 
     def _prospective(self, r: PaperEnrollmentRow, now: datetime) -> dict:
@@ -73,7 +73,7 @@ class PaperAuditor:
             kw = {"running_manifest": running, "validation_max_drawdown": r.validation_max_drawdown}
             out = pv.evaluate(reg, strat, df, self.costs, **kw)
             stale_pass = out.get("status") == PASS and canonical_digest(running) != reg.manifest_digest
-            if out.get("status") == "INVALIDATED_MODIFIED" or stale_pass:
+            if r.status == "ACTIVE" and (out.get("status") == "INVALIDATED_MODIFIED" or stale_pass):
                 # material modification (also after a PASS: engine, costs, risk policy...): new version from zero.
                 # A FAIL / INSUFFICIENT / TERMINATED verdict is never restarted automatically.
                 new = pv.register(running)
@@ -93,16 +93,16 @@ class PaperAuditor:
         except Exception as exc:  # noqa: BLE001 - one enrolment never aborts the audit of the others
             out = {"status": "ERROR", "reason": f"{type(exc).__name__}: {str(exc)[:300]}"}
         else:
-            out = self.degradation.check(r.strategy_id, r.config_hash, _aware(r.forward_start), strat, df, now)
+            out = self.degradation.check(r.strategy_id, r.config_hash, r.period_start, strat, df, now)
         if out["status"] in ("WATCH", "ERROR") and before != out["status"]:
             self.e.svc.log_event(now, f"degradation_{out['status'].lower()}", "warning", strategy_id=r.strategy_id,
                                  statistic=out.get("statistic"), threshold=out.get("threshold"),
                                  reason=out.get("reason"))
         return out
 
-    def _shortfall_bps(self, sid: str) -> tuple[float | None, int]:
+    def _shortfall_bps(self, sid: str, since: datetime | None = None) -> tuple[float | None, int]:
         xs = []
-        for f in self.e.tracker.fills(sid):
+        for f in self._fills(sid, since):
             o = self.e.svc.order(f.client_order_id)
             if o is None or o.purpose != "rebalance" or not f.decision_price:
                 continue
@@ -110,16 +110,29 @@ class PaperAuditor:
             xs.append(sign * (f.price / f.decision_price - 1) * 1e4)
         return (float(np.mean(xs)) if xs else None), len(xs)
 
-    def _strategy_pnl(self, sid: str) -> pd.Series:
+    def _fills(self, sid: str, since: datetime | None) -> list:
+        return [f for f in self.e.tracker.fills(sid) if since is None or _aware(f.ts) >= since]
+
+    def _strategy_pnl(self, sid: str, since: datetime | None = None) -> pd.Series:
+        """Cumulative paper P&L; with `since`, only of the forward period that began then (starting at zero)."""
         with self.e.sf() as s:
             rows = list(s.scalars(select(PortfolioSnapshotRow).where(PortfolioSnapshotRow.account == self.e.account)
                                   .order_by(PortfolioSnapshotRow.ts)))
-        return pd.Series({r.ts: (r.by_strategy.get(sid, {}).get("cash_flow", 0.0)
-                                 + r.by_strategy.get(sid, {}).get("value", 0.0)) for r in rows}, dtype=float)
+        pnl = pd.Series({_aware(r.ts): (r.by_strategy.get(sid, {}).get("cash_flow", 0.0)
+                                        + r.by_strategy.get(sid, {}).get("value", 0.0)) for r in rows}, dtype=float)
+        if since is None or pnl.empty:
+            return pnl
+        # the old position is closed when a period starts: its result is the cash flow of the earlier fills plus the
+        # value of a remainder too small to sell (at its last fill price)
+        old = [f for f in self.e.tracker.fills(sid) if _aware(f.ts) < since]
+        base = sum((-1 if f.side == "buy" else 1) * f.price * f.qty - f.fee for f in old)
+        if old:
+            base += sum((1 if f.side == "buy" else -1) * f.qty for f in old) * old[-1].price
+        return pnl[pnl.index >= since] - base
 
-    def _paper_execution(self, sid: str, weight: float) -> dict:
-        pnl = self._strategy_pnl(sid)
-        fills = self.e.tracker.fills(sid)
+    def _paper_execution(self, sid: str, weight: float, since: datetime | None = None) -> dict:
+        pnl = self._strategy_pnl(sid, since)
+        fills = self._fills(sid, since)
         capital = max(weight, 1e-9) * self.e.tracker.initial_cash
         out: dict = {"source": "paper fills and portfolio snapshots (SIMULATED execution)", "fills": len(fills),
                      "fees": float(sum(f.fee for f in fills)), "snapshots": int(len(pnl))}
@@ -146,20 +159,25 @@ class PaperAuditor:
                               "max_drawdown": float(max_drawdown(eq)), "snapshots": len(eq),
                               "since": str(eq.index[0])}
         for r in self.e.enrollments():
-            res: dict = {"status": r.status, "config_hash": r.config_hash, "forward_start": str(r.forward_start)}
-            sf_bps, n = self._shortfall_bps(r.strategy_id)
+            with self.e.sf() as s:
+                if r.status == "ACTIVE" and pending_reinstatement(s, r.strategy_id) is not None:
+                    r.status = "REINSTATING"       # detached copy: not judged until its new period has started
+            res: dict = {"status": r.status, "config_hash": r.config_hash, "forward_start": str(r.period_start),
+                         "period": r.period}
+            since = r.period_since if r.period > 1 else None     # a reinstated strategy is judged on its new period
+            sf_bps, n = self._shortfall_bps(r.strategy_id, since)
             res["shortfall"] = {"mean_bps": sf_bps, "fills": n, "assumed_bps": assumed}
-            pnl = self._strategy_pnl(r.strategy_id)
+            pnl = self._strategy_pnl(r.strategy_id, since)
             capital = max(r.weight, 1e-9) * self.e.tracker.initial_cash
             dd_pct = float(((pnl.cummax() - pnl).max() / capital) * 100) if len(pnl) and r.weight > 0 else 0.0
             res["paper_pnl"] = float(pnl.iloc[-1]) if len(pnl) else 0.0
             res["paper_drawdown_pct_of_allocation"] = dd_pct
-            res["paper_execution"] = self._paper_execution(r.strategy_id, r.weight)
+            res["paper_execution"] = self._paper_execution(r.strategy_id, r.weight, since)
             try:
                 df = self._window(r, now)
                 strat = ComposedStrategy(StrategySpec(**r.spec), **r.params)
                 res["forward_validation"] = forward_validate(
-                    strat, df, r.timeframe, pd.Timestamp(_aware(r.forward_start)),
+                    strat, df, r.timeframe, pd.Timestamp(r.period_start),
                     self.cfg["forward_validation"], self.costs, validation_max_drawdown=r.validation_max_drawdown,
                     now=pd.Timestamp(now))
             except FeedUnavailable as exc:
@@ -204,13 +222,14 @@ class PaperAuditor:
             else:
                 res["action"] = "none"
             # mandatory prospective validation: the pre-registered decision, not the rolling forward check, decides
-            res["eligible_for_owner_review"] = (res["forward_validation"].get("status") == "PASS" and not reasons
+            res["eligible_for_owner_review"] = (r.status == "ACTIVE" and not reasons
+                                                and res["forward_validation"].get("status") == "PASS"
                                                 and res["prospective"].get("status") == "PASS")
             out["strategies"][r.strategy_id] = res
             fv = res["forward_validation"]
             with self.e.sf.begin() as s:     # trusted, append-only evidence for promotion guards (§26)
                 s.add(ForwardEvidenceRow(
-                    ts=now, strategy_id=r.strategy_id, config_hash=r.config_hash, forward_start=_aware(r.forward_start),
+                    ts=now, strategy_id=r.strategy_id, config_hash=r.config_hash, forward_start=r.period_start,
                     forward_days=float(fv.get("forward_days") or 0.0), status=str(fv.get("status")),
                     eligible=bool(res["eligible_for_owner_review"]), kind="paper_forward", source="paper_auditor",
                     report={"paper_execution": res["paper_execution"], "metrics": fv.get("metrics"),

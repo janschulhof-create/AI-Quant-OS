@@ -51,7 +51,7 @@ CLOCK_SKEW = timedelta(minutes=5)
 OWNER_ACTIONS = frozenset({
     "autonomy.authorize",          # §26 Full Autonomy Mode authorisation for one mandate binding
     "live.authorize",              # live authorisation of one exact strategy version (Phase 7)
-    "lifecycle.owner_transition",  # owner-only lifecycle transitions (LIVE_APPROVED, ACTIVE)
+    "lifecycle.owner_transition",  # owner-only lifecycle transitions (live path, reinstatement)
     "kill_switch.release",         # release the paper kill switch
     "kill_switch.cancel_all_protective",   # exceptional cancel-all that also removes protective stops
     "ml.activate_production",      # activate an ML model for a production (non-research) consumer

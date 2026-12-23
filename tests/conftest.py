@@ -42,6 +42,25 @@ def pg_url():
     return url
 
 
+@pytest.fixture
+def fresh_db(pg_url):
+    """A brand-new, empty PostgreSQL database (dropped afterwards)."""
+    import uuid
+
+    from sqlalchemy import create_engine, text
+    name = f"aiq_mig_{uuid.uuid4().hex[:10]}"
+    admin = create_engine(pg_url, isolation_level="AUTOCOMMIT")
+    with admin.connect() as c:
+        c.execute(text(f'CREATE DATABASE "{name}"'))
+    url = pg_url.rsplit("/", 1)[0] + "/" + name
+    yield url
+    with admin.connect() as c:
+        c.execute(text(f"""SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='{name}'
+                           AND pid <> pg_backend_pid()"""))
+        c.execute(text(f'DROP DATABASE IF EXISTS "{name}"'))
+    admin.dispose()
+
+
 @pytest.fixture(autouse=True)
 def _no_real_llm_or_network(request, monkeypatch):
     """Tests never spend money or depend on the network unless marked `real_llm` / `network`.
@@ -90,3 +109,13 @@ class OwnerKit:
 @pytest.fixture
 def owner(tmp_path):
     return OwnerKit(tmp_path)
+
+
+def signed_reinstatement(reg, owner, strategy_id: str, reason: str = "owner reinstated after review (test)") -> None:
+    """SUSPENDED -> PAPER_TRADING with a TEST owner's signature."""
+    from aiq.registry.db import Registry
+    from aiq.registry.lifecycle import Actor, State
+    Registry(reg.sf, verifier=owner.verifier(reg.sf)).transition(
+        strategy_id, State.PAPER_TRADING, Actor.OWNER, reason,
+        owner_token=owner.token("lifecycle.owner_transition",
+                                {"strategy_id": strategy_id, "version_id": None, "target": "PAPER_TRADING"}))

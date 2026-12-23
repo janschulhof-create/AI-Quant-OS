@@ -111,6 +111,9 @@ exits for every position. Removing protective stops (exceptional cancel-all) nee
   update of config hash, spec, params, symbol, timeframe, version or forward start. Every step recomputes the config
   hash; a mismatch suspends the enrolment with an incident. Every risk-increasing order re-checks enrolment ACTIVE,
   registry state PAPER_TRADING and the config hash at submission time.
+- Reinstatement: a SUSPENDED strategy returns to paper trading only with an owner-signed token (`aiq reinstate`). The
+  engine closes the old position first (a remainder too small to sell is carried over), then opens a new forward period (`paper_reinstatements`) and a new prospective
+  registration from zero with a smaller alpha. All forward measurements use the latest period only.
 - The auditor reports `paper_execution` (from the paper fill ledger and snapshots) and
   `theoretical_forward_backtest` (idealised backtest of the frozen config on the same forward bars) separately.
   Missing bars in the forward window are reported (`data.missing_bars`, `gaps`, `delay_seconds`); a window with
@@ -134,6 +137,7 @@ uv run aiq paper step             # one engine step now (the orchestrator does t
 uv run aiq paper status           # cash, positions, enrolments, open orders, recent incidents
 uv run aiq paper reconcile        # sync + reconciliation report
 uv run aiq paper audit            # Performance Auditor report (may suspend)
+uv run aiq reinstate <strategy_id> --token-file owner_token.json --reason "..."   # prints the scope to sign without a token
 uv run aiq kill-switch show | engage --mode FLATTEN --reason "..." | release --token-file owner_token.json --reason "..."
 uv run python scripts/paper_parity_replay.py BTCUSDT 1d   # engineering check on development-split data
 ```

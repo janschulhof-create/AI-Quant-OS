@@ -26,7 +26,7 @@ from aiq.risk.engine import MarketState, Mode, OrderIntent, PortfolioState, Risk
 from aiq.risk.persistence import PersistentKillSwitch
 from aiq.security.owner_auth import OwnerAuthError, OwnerVerifier
 from aiq.validation.lookahead import check_lookahead
-from tests.conftest import synthetic_ohlcv
+from tests.conftest import signed_reinstatement, synthetic_ohlcv
 from tests.integration.test_research_loop import make_env
 from tests.integration.test_strategy_replacement import _setup
 from tests.paper_support import PARAMS, SPEC, bar_close, hourly, make_paper_strategy, stack
@@ -214,7 +214,7 @@ def test_unusable_risk_inputs_are_rejected(over):
 
 
 # ---- 5. monitor ----------------------------------------------------------------------------------------------------
-def test_monitor_survives_a_validated_ai_strategy_and_isolates_failures(tmp_path, monkeypatch):
+def test_monitor_survives_a_validated_ai_strategy_and_isolates_failures(tmp_path, monkeypatch, owner):
     env = make_env(tmp_path, monkeypatch)
     _, loop, reg, _, sid = _setup(env)
     ai = "ai_x:BTCUSDT:1d"
@@ -230,7 +230,7 @@ def test_monitor_survives_a_validated_ai_strategy_and_isolates_failures(tmp_path
     assert out["ai_skipped"] == 1 and out["checked"] == 1
 
     if State(reg.get(sid).state) is not State.PAPER_TRADING:      # the synthetic champion may fail re-validation
-        reg.transition(sid, State.PAPER_TRADING, Actor.OWNER, "test")
+        signed_reinstatement(reg, owner, sid)
     monkeypatch.setattr(loop, "_monitor_one", lambda *a: (_ for _ in ()).throw(RuntimeError("boom")))
     with pytest.raises(PermanentError, match="boom"):             # visible, not swallowed
         loop.strategy_monitor(None)

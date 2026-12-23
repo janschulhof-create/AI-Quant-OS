@@ -332,14 +332,18 @@ class DashboardData:
                                                   "max_correlated_exposure_pct", "correlation_groups")}}
 
     def paper_trading(self) -> dict:
-        from ..execution.paper_engine import PaperEnrollmentRow
+        from ..execution.paper_engine import PaperEnrollmentRow, PaperReinstatementRow, forward_period
         from ..execution.paper_venue import VenueBalanceRow
         from ..execution.service import ExecEventRow, ExecOrderRow
         from ..portfolio.tracker import ExecFillRow as FillRow
         with self.sf() as s:
             p = self.portfolio_state(s)
             return {"environment": "PAPER (simulated venue, real market data)", "account": self.account,
-                    "enrollments": _rows(s, PaperEnrollmentRow, PaperEnrollmentRow.enrolled_at.desc()),
+                    "enrollments": [{**row_dict(e), "period": n, "period_start": start}
+                                    for e in s.scalars(select(PaperEnrollmentRow).order_by(
+                                        PaperEnrollmentRow.enrolled_at.desc()))
+                                    for _, start, n in [forward_period(s, e)]],
+                    "reinstatements": _rows(s, PaperReinstatementRow, PaperReinstatementRow.id.desc(), 100),
                     "orders": _rows(s, ExecOrderRow, ExecOrderRow.created_at.desc(), 300,
                                     (ExecOrderRow.account == self.account,)),
                     "fills": _rows(s, FillRow, FillRow.ts.desc(), 300, (FillRow.account == self.account,)),

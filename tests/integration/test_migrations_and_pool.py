@@ -18,22 +18,6 @@ from tests.conftest import REPO
 pytestmark = pytest.mark.postgres
 
 
-@pytest.fixture
-def fresh_db(pg_url):
-    """A brand-new, empty PostgreSQL database (dropped afterwards)."""
-    name = f"aiq_mig_{uuid.uuid4().hex[:10]}"
-    admin = create_engine(pg_url, isolation_level="AUTOCOMMIT")
-    with admin.connect() as c:
-        c.execute(text(f'CREATE DATABASE "{name}"'))
-    url = pg_url.rsplit("/", 1)[0] + "/" + name
-    yield url
-    with admin.connect() as c:
-        c.execute(text(f"""SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='{name}'
-                           AND pid <> pg_backend_pid()"""))
-        c.execute(text(f'DROP DATABASE IF EXISTS "{name}"'))
-    admin.dispose()
-
-
 def test_migration_scripts_are_additive_only():
     for f in (REPO / "src" / "aiq" / "migrations" / "versions").glob("*.py"):
         src = f.read_text()

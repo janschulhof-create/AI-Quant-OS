@@ -46,7 +46,8 @@ REVOKE UPDATE, DELETE, TRUNCATE ON
     degradation_references,
     degradation_checks,
     guardian_runs,
-    dr_events
+    dr_events,
+    paper_reinstatements
 FROM aiq_runtime;
 
 -- The migration bookkeeping belongs to the owner role only.

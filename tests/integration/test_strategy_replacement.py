@@ -11,6 +11,7 @@ from aiq.portfolio.replacement import REPLACED, VACATED, SlotSteward, vacate_cha
 from aiq.registry.lifecycle import Actor, State
 from aiq.research.loop import ChampionEventRow, ChampionRow
 from aiq.research.spec import Entry, Exit, StrategySpec
+from tests.conftest import signed_reinstatement
 from tests.integration.test_research_loop import Clock, _rt, _validated_candidate, _write_dataset, make_env
 
 
@@ -173,11 +174,11 @@ def test_risk_and_owner_suspensions_are_never_retired(env):
     assert reg.get(sid_a).state == State.SUSPENDED.value
 
 
-def test_owner_reinstatement_gets_the_slot_back_without_a_second_strategy(env):
+def test_owner_reinstatement_gets_the_slot_back_without_a_second_strategy(env, owner):
     rt, loop, reg, clock, sid_a = _setup(env)
     sid_b, _ = _validated_candidate(reg, B, oos_sharpe=3.0)
     _degrade(reg, sid_a)
-    reg.transition(sid_a, State.PAPER_TRADING, Actor.OWNER, "owner reinstated after review (test)")
+    signed_reinstatement(reg, owner, sid_a)
     slot = SlotSteward(loop, env / "config", clock=clock).run()["slots"][0]
     assert slot["result"] == "paper_strategy_reinstated" and _champion(reg) == sid_a
     assert reg.get(sid_b).state == State.VALIDATED.value

@@ -49,8 +49,9 @@ def make_paper_strategy(reg: Registry, sid: str = "gen:test-paper-1") -> str:
     return sid
 
 
-def stack(tmp_path: Path, df: pd.DataFrame | None = None, faults=None, db: str = "paper.db", feed=None):
-    url = f"sqlite:///{tmp_path / db}"
+def stack(tmp_path: Path, df: pd.DataFrame | None = None, faults=None, db: str = "paper.db", feed=None,
+          url: str | None = None):
+    url = url or f"sqlite:///{tmp_path / db}"
     s = Settings(database_url=url, data_dir=tmp_path / "data", config_dir=REPO / "config")
     sf = make_session_factory(url)
     reg = Registry(sf)

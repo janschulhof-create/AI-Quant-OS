@@ -21,6 +21,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -196,7 +197,7 @@ class SandboxWorker:
     def close(self) -> None:
         try:
             if self.proc.poll() is None:
-                self.proc.kill()
+                os.killpg(self.proc.pid, signal.SIGKILL)   # session leader: also the per-request child
                 self.proc.wait(5)
         except Exception:  # noqa: BLE001
             pass

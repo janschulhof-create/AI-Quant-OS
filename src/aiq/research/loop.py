@@ -741,54 +741,71 @@ class ResearchLoop:
     def strategy_monitor(self, task: TaskRow) -> HandlerResult:
         """Re-validate loop strategies that are VALIDATED or PAPER_TRADING with current data and the CURRENT
         multiple-testing burden. Failing ones are rejected (VALIDATED) or suspended (PAPER_TRADING)."""
-        out = {"checked": 0, "still_valid": 0, "rejected": 0, "suspended": 0, "reoptimised": 0}
+        out = {"checked": 0, "still_valid": 0, "rejected": 0, "suspended": 0, "reoptimised": 0, "ai_skipped": 0}
+        errors = []
         for c in self._candidates(status="EVALUATED"):
             state = State(self.reg.get(c["strategy_id"]).state)
             if state not in (State.VALIDATED, State.PAPER_TRADING):
                 continue
-            out["checked"] += 1
-            spec = StrategySpec(**c["spec"])
-            r = evaluate_strategy(lambda sp=spec, **p: ComposedStrategy(sp, **p), spec.param_grid(),
-                                  {"strategy": c["strategy_id"], "symbol": spec.symbol, "timeframe": spec.timeframe},
-                                  str(self.settings.data_dir), self.rcfg, {})
-            for t in r["trials"]:  # re-optimisation trials are trials too: ledger them (stricter future DSR)
-                self.reg.record_experiment(c["strategy_id"], t.get("config_hash", "invalid"), r["dataset_id"],
-                                           "validation" if t["kind"] == "oos_validation" else "development",
-                                           t["kind"], {**t, "symbol": spec.symbol, "timeframe": spec.timeframe,
-                                                       "monitor": True})
-            from ..backtesting.metrics import deflated_sharpe
-            all_sr = np.array(self.dev_trial_sharpes())
-            var_ann = float(all_sr.var(ddof=1)) if len(all_sr) > 1 else 0.0
-            o = r["oos"]
-            r["deflated_sharpe"] = deflated_sharpe(o["sharpe_per_period"], o["bars"], o["skew"], o["kurtosis"],
-                                                   len(all_sr), var_ann / BARS_PER_YEAR[spec.timeframe])
-            d = evaluate_gates(r, self.gates)
-            ev = {"decision": d, "dsr": r["deflated_sharpe"], "n_trials": len(all_sr), "params": r["selected_params"],
-                  "validation_config_digest": gates_digest(self.gates)}
-            self.reg.record_experiment(c["strategy_id"], r["config_hash"], r["dataset_id"], "validation",
-                                       "monitor_verdict", ev)
-            if d["failed_hard"]:
-                if state is State.VALIDATED:
-                    self.reg.transition(c["strategy_id"], State.REJECTED, Actor.CRITIC,
-                                        "re-validation failed: " + ", ".join(d["failed_hard"]), ev)
-                    out["rejected"] += 1
-                else:
-                    self.reg.transition(c["strategy_id"], State.SUSPENDED, Actor.AUDITOR,
-                                        "re-validation failed: " + ", ".join(d["failed_hard"]), ev)
-                    with self.sf.begin() as s:
-                        ch = s.scalar(select(ChampionRow).where(ChampionRow.strategy_id == c["strategy_id"]))
-                        if ch is not None:
-                            s.delete(ch)
-                    self._event(spec.symbol, "champion_suspended", c["strategy_id"], {"failed": d["failed_hard"]})
-                    out["suspended"] += 1
-            else:
-                out["still_valid"] += 1
-                if r["selected_params"] != c["metrics"]["params"]:
-                    self.reg.add_version(c["strategy_id"], ComposedStrategy.code_hash(), r["config_hash"],
-                                         r["selected_params"])
-                    out["reoptimised"] += 1
+            if c["origin"] == "ai":     # sandboxed code, never above VALIDATED: no grammar spec to re-run here
+                out["ai_skipped"] += 1
+                continue
+            try:
+                self._monitor_one(c, state, out)
+            except Exception as exc:  # noqa: BLE001 - one strategy never blocks the re-validation of the others
+                log.exception("strategy monitor: %s failed", c["strategy_id"])
+                errors.append(f"{c['strategy_id']}: {type(exc).__name__}: {str(exc)[:200]}")
         log.info("strategy monitor: %s", out)
+        if errors:      # visible as a failed task (Guardian alert); not retried, the trials are already ledgered
+            raise PermanentError(f"{len(errors)} re-validation(s) failed: " + "; ".join(errors))
         return HandlerResult(out)
+
+    def _monitor_one(self, c: dict, state: State, out: dict) -> None:
+        out["checked"] += 1
+        spec = StrategySpec(**c["spec"])
+        r = evaluate_strategy(lambda sp=spec, **p: ComposedStrategy(sp, **p), spec.param_grid(),
+                              {"strategy": c["strategy_id"], "symbol": spec.symbol, "timeframe": spec.timeframe},
+                              str(self.settings.data_dir), self.rcfg, {})
+        for t in r["trials"]:  # re-optimisation trials are trials too: ledger them (stricter future DSR)
+            self.reg.record_experiment(c["strategy_id"], t.get("config_hash", "invalid"), r["dataset_id"],
+                                       "validation" if t["kind"] == "oos_validation" else "development",
+                                       t["kind"], {**t, "symbol": spec.symbol, "timeframe": spec.timeframe,
+                                                   "monitor": True})
+        from ..backtesting.metrics import deflated_sharpe
+        all_sr = np.array(self.dev_trial_sharpes())
+        var_ann = float(all_sr.var(ddof=1)) if len(all_sr) > 1 else 0.0
+        o = r["oos"]
+        # same rule as the original verdict (judge_and_record): the stricter of both multiple-testing contexts. This
+        # configuration's validation look is ledgered above, so the validation context already contains it.
+        n_val, var_val = validation_selection_context(self.reg)
+        r["deflated_sharpe"] = min(
+            deflated_sharpe(o["sharpe_per_period"], o["bars"], o["skew"], o["kurtosis"], n, v / BARS_PER_YEAR[spec.timeframe])
+            for n, v in ((len(all_sr), var_ann), (n_val, var_val)))
+        d = evaluate_gates(r, self.gates)
+        ev = {"decision": d, "dsr": r["deflated_sharpe"], "n_trials": len(all_sr), "params": r["selected_params"],
+              "validation_config_digest": gates_digest(self.gates)}
+        self.reg.record_experiment(c["strategy_id"], r["config_hash"], r["dataset_id"], "validation",
+                                   "monitor_verdict", ev)
+        if d["failed_hard"]:
+            if state is State.VALIDATED:
+                self.reg.transition(c["strategy_id"], State.REJECTED, Actor.CRITIC,
+                                    "re-validation failed: " + ", ".join(d["failed_hard"]), ev)
+                out["rejected"] += 1
+            else:
+                self.reg.transition(c["strategy_id"], State.SUSPENDED, Actor.AUDITOR,
+                                    "re-validation failed: " + ", ".join(d["failed_hard"]), ev)
+                with self.sf.begin() as s:
+                    ch = s.scalar(select(ChampionRow).where(ChampionRow.strategy_id == c["strategy_id"]))
+                    if ch is not None:
+                        s.delete(ch)
+                self._event(spec.symbol, "champion_suspended", c["strategy_id"], {"failed": d["failed_hard"]})
+                out["suspended"] += 1
+        else:
+            out["still_valid"] += 1
+            if r["selected_params"] != c["metrics"]["params"]:
+                self.reg.add_version(c["strategy_id"], ComposedStrategy.code_hash(), r["config_hash"],
+                                     r["selected_params"])
+                out["reoptimised"] += 1
 
     # ---- literature_scan ------------------------------------------------------------------------------
     def literature_scan(self, task: TaskRow) -> HandlerResult:

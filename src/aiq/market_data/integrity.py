@@ -36,6 +36,9 @@ class IntegrityPolicy:
         return cls(**(cfg or {}))
 
 
+REQUIRED_COLUMNS = ("open", "high", "low", "close", "volume", "quote_volume")
+
+
 @dataclass
 class IntegrityResult:
     ok: bool
@@ -50,6 +53,9 @@ def check_bars(df: pd.DataFrame, timeframe: str, now: datetime, policy: Integrit
     idx = df.index
     if not isinstance(idx, pd.DatetimeIndex) or idx.tz is None or str(idx.tz) != "UTC":
         return IntegrityResult(False, ["index is not tz-aware UTC"])
+    absent = [c for c in REQUIRED_COLUMNS if c not in df.columns]
+    if absent:      # the fill model and the backtester need every one of them: fail over, never crash mid-step
+        return IntegrityResult(False, [f"missing columns {absent}"])
     freq = pd.Timedelta(TIMEFRAME_FREQ[timeframe])
     if len(df) < policy.min_bars:
         issues.append(f"incomplete: {len(df)} closed bars < {policy.min_bars}")
@@ -75,8 +81,9 @@ def check_bars(df: pd.DataFrame, timeframe: str, now: datetime, policy: Integrit
     bad = (hi < px[["open", "close"]].max(axis=1)) | (lo > px[["open", "close"]].min(axis=1)) | (hi < lo)
     if int(bad.sum()):
         issues.append(f"{int(bad.sum())} OHLC violations")
-    if "volume" in df and (df["volume"] < 0).any():
-        issues.append("negative volume")
+    vol = df[["volume", "quote_volume"]].astype(float)
+    if not np.isfinite(vol.to_numpy()).all() or (vol < 0).any().any():
+        issues.append("negative or non-finite volume")
     rets = px["close"].iloc[-policy.gap_window:].pct_change().abs()
     if (rets > policy.max_bar_return).any():
         issues.append(f"close-to-close move above {policy.max_bar_return:.0%} (inconsistent price)")

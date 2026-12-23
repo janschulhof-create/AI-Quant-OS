@@ -183,6 +183,26 @@ def test_ai_paused_while_api_unavailable_and_resumes_automatically(env):  # noqa
     assert [e["status"] for e in reversed(rt["llm"].recent_events())][:2] == ["PAUSED_DISABLED", "ACTIVE"]
 
 
+def test_no_paid_code_generation_while_the_sandbox_cannot_isolate(env, monkeypatch):  # noqa: F811
+    from aiq.research import ai_engine
+    from aiq.research.sandbox import SandboxUnavailable
+    clock, prov = Clock(), SimulatedProvider(SCRIPT)
+    rt = _rt(prov, clock)
+
+    def unavailable():
+        raise SandboxUnavailable("no kernel filter")
+    with monkeypatch.context() as m:
+        m.setattr(ai_engine, "verify_isolation", unavailable)
+        rt["store"].enqueue("ai_research_cycle", {}, "ai-test-1")
+        _drain(rt, clock)
+        [strat] = _rows(rt, AIStrategyRow)
+        assert strat.status == "DESIGNED" and not strat.attempts
+        assert "StrategyCode" not in {n for n, _ in prov.calls}
+    clock.now += timedelta(hours=1)
+    _drain(rt, clock)
+    assert _rows(rt, AIStrategyRow)[0].status == "EVALUATED"      # continues by itself once the host is fixed
+
+
 def test_interrupted_ai_task_resumes_without_redoing_paid_work(env):  # noqa: F811
     clock = Clock()
     prov = SimulatedProvider(SCRIPT, fail={"OptimizationProposal": 1})   # crash after code passed the sandbox

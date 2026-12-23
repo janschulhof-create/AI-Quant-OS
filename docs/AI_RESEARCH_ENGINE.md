@@ -77,7 +77,7 @@ pipeline (`evaluate_strategy` + `judge_and_record`), one lifecycle and one resea
 - Hypotheses: 2 per run.
 - Sandboxed strategies: 4 per day.
 - Code attempts: 3.
-- Sandbox: 600 CPU seconds, 3 GB per worker.
+- Sandbox: 600 CPU seconds, 3 GB per worker; no files, network or processes (kernel filter, `aiq sandbox-check`).
 - LLM: 2 USD per day and 30 USD per month, plus per-agent daily token budgets.
 
 ## Safety invariants

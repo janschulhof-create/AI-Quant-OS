@@ -9,6 +9,12 @@
 - Docker Compose binds PostgreSQL to 127.0.0.1 and refuses to start without a password.
 - Repository secret scan test (`tests/security/test_repo_hygiene.py`).
 
+## AI-written strategy code (2026-12-23)
+- Runs only in the research sandbox (`src/aiq/research/sandbox.py`): static contract, separate process with an empty
+  environment, resource limits, Python audit hook, and a mandatory kernel filter (seccomp) that allows computing and
+  one reply, nothing else. It works in an unprivileged container. A network namespace is added where the host allows it.
+- Fails closed: `aiq sandbox-check` exits 1 when the host cannot enforce the filter, and AI code does not run there.
+
 ## Owner authorisation boundary (2026-12-13)
 - Owner-only actions require an Ed25519-signed, scoped, expiring, single-use token (`src/aiq/security/owner_auth.py`):
   autonomy.authorize, live.authorize (scope binds the mandate hash), lifecycle.owner_transition (LIVE_CANDIDATE,

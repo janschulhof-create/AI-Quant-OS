@@ -48,6 +48,7 @@ services:
 
   orchestrator:
     <<: *app
+    init: true                                  # reaps sandbox children whose worker was killed
     restart: unless-stopped                     # crash or host reboot -> restarted; tasks resume from the database
     depends_on:
       postgres: {condition: service_healthy}

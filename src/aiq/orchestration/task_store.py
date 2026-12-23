@@ -86,7 +86,7 @@ class TaskStore:
             return row
 
     def claim(self, worker: str, kinds: list[str] | None = None, lease_seconds: int = 300,
-              limit: int = 1) -> list[TaskRow]:
+              limit: int = 1, exclude: set[str] | None = None) -> list[TaskRow]:
         """Claim runnable tasks: PENDING and due, or RUNNING with an expired lease (crash recovery)."""
         now = self.clock()
         out: list[TaskRow] = []
@@ -97,6 +97,8 @@ class TaskStore:
             )).order_by(TaskRow.created_at).limit(limit)
             if kinds:
                 q = q.where(TaskRow.kind.in_(kinds))
+            if exclude:         # still executing in this process although the lease expired: never run it twice
+                q = q.where(TaskRow.id.notin_(exclude))
             if s.bind.dialect.name == "postgresql":
                 q = q.with_for_update(skip_locked=True)
             for row in s.scalars(q):

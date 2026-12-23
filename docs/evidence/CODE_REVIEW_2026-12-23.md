@@ -10,7 +10,7 @@ real result. Thresholds, risk limits, API caps, the holdout and the live-trading
 |---|---|---|---|---|
 | 1 | High | The primary REST feed dropped `quote_volume`; the first paper step with an active strategy raised `KeyError`, without failover | Reproduced | Fixed: column parsed, and the integrity gate requires it (failover) |
 | 2 | High | The auditor used the engine's fixed lookback (2000 bars on 1h, 1200 on 4h). The 90-day look needs 2160 1h bars and the 365-day look 2190 4h bars, so a healthy strategy ended `INSUFFICIENT_EVIDENCE` and was suspended | Reproduced with the production lookbacks | Fixed: the whole forward window plus warm-up is loaded. `config/paper.yaml` is unchanged |
-| 3 | High | A module-level cache in sandboxed code survived between requests, so code that knows the next close passed `check_lookahead` | Reproduced (passes with the cache, fails without) | Fixed: every request runs in a forked child; the CPU budget stays a total |
+| 3 | High | A module-level cache in sandboxed code survived between requests, so code that knows the next close passed `check_lookahead` | Reproduced (passes with the cache, fails without) | Fixed: every request runs in a forked child and carries only its own bars (see the second round, A) |
 | 4 | Medium | The risk engine approved buys on NaN price / equity / cash / reference equity, on a held symbol without a price and on a bar from the future; a zero day-start equity raised | Reproduced | Fixed: rejected (fail closed) |
 | 5 | Medium | `strategy_monitor` crashed on the first VALIDATED AI strategy, so no strategy was re-validated | Reproduced | Fixed: AI strategies are counted as skipped; one failure no longer blocks the others and still fails the task visibly |
 | 6 | Medium | The orchestrator waited for a whole batch; one long research task stopped paper trading, scheduling and the health heartbeat | Reproduced | Fixed: slots refill continuously, plus one slot reserved for time-critical kinds |
@@ -18,6 +18,21 @@ real result. Thresholds, risk limits, API caps, the holdout and the live-trading
 | 8 | Medium | A strategy the owner reinstates from SUSPENDED keeps an inactive enrolment: it never trades but gets the champion slot back | Reproduced | **Open**: see below |
 | 9 | Medium | A rejected kill-switch release set the in-memory mode to NORMAL until the next refresh; the durable state stayed engaged | Reproduced | Fixed: memory changes only after the verified release committed |
 | 10 | Medium | The monitor's deflated Sharpe ignored the validation-reuse context the original verdict uses | Code reading; regression test | Fixed: the stricter context decides (never weaker than before) |
+
+## Second round: independent review of the fixes
+A separate adversarial reviewer (read-only) attacked the first version of the fixes (`52aa934`) and reproduced:
+
+| # | Severity | Finding | Status |
+|---|---|---|---|
+| A | Critical (also on `98f8e31`) | The static sandbox check could be bypassed: pandas dispatches methods by name, so `df.apply("eval", ...)` read the full price file (look-ahead check passed), wrote files and reached native code. Without a network namespace it could read the parent's environment | Fixed: no dataset on disk or in the worker (each request carries only its prefix); file writes disabled by rlimit; before strategy code runs, an audit hook blocks files, native libraries, processes and sockets, and the pandas eval / IO methods are removed; the look-ahead check runs the shortest history first |
+| B | High (new) | The SDK uses another transport package, so connections that were never established were charged at worst case | Fixed; tested with the real SDK client against a closed port |
+| C | High (new) | One database error ended the lease renewal, and the refilling loop could then run the same task twice at once | Fixed: renewal retries; a task in flight is never claimed again |
+| D | Medium (new) | An error in the main loop waited for all in-flight tasks while nothing else ran | Fixed: errors are logged and retried; the health heartbeat stays stale until an iteration succeeds |
+| E | Medium (also on `98f8e31`) | A buy with a NaN stop was approved (no current caller sends one) | Fixed: rejected |
+| F | Low | Strategy warnings could fill the stderr pipe; children of a dead worker could be left behind | Fixed: output discarded, group always killed, `init: true` for the orchestrator |
+
+The generated strategies of the recorded real runs were all REJECTED, and no AI strategy can go above VALIDATED.
+No use of A by a recorded strategy is known; the stored code was not re-audited here.
 
 ## Open: reinstating a suspended strategy (#8)
 An auditor suspension terminates the prospective registration, and frozen enrolment fields cannot change. Simply
@@ -27,7 +42,10 @@ and the meaning of an owner action, so it is a separate change.
 
 ## Limits
 - AI strategies stay at most VALIDATED and are not re-validated periodically (`ai_skipped` reports how many).
+- Whether Docker's default profile lets the sandbox create a network namespace was not tested. The audit hook blocks
+  sockets either way, but it is a Python-level control, not a kernel one; seccomp / Landlock would be stronger.
 - Real-data tests were skipped locally (no datasets in the container); CI builds them.
 
 ## Tests
-`tests/integration/test_review_regressions.py`: 24 tests, of which 20 fail on `98f8e31` (the rest are controls).
+`tests/integration/test_review_regressions.py`. Of the first 24 tests, 20 fail on `98f8e31` (the rest are controls);
+the later ones cover the second round.

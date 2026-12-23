@@ -15,6 +15,7 @@ length) requests are computed. Outputs are validated (finite, in [0, 1], aligned
 from __future__ import annotations
 
 import ast
+import base64
 import hashlib
 import itertools
 import json
@@ -124,6 +125,9 @@ def _unshare_available() -> bool:
     return _unshare_args() is not None
 
 
+SANDBOX_COLUMNS = ["open", "high", "low", "close", "volume"]
+
+
 class SandboxWorker:
     """One isolated worker process for one code + one dataset."""
 
@@ -133,7 +137,9 @@ class SandboxWorker:
         self.code, self.full, self.timeout = code, df, request_timeout
         self.dir = Path(tempfile.mkdtemp(prefix="aiq-sbx-"))
         (self.dir / "code.py").write_text(code)
-        df[["open", "high", "low", "close", "volume"]].to_parquet(self.dir / "data.parquet")
+        # the bars never touch the disk and are never all in the worker: each request carries only its own prefix
+        self._data = df[SANDBOX_COLUMNS].to_numpy(dtype="<f8").T
+        self._index = df.index.asi8.astype("<i8")
         runner = Path(__file__).with_name("_sandbox_runner.py")
         shutil.copy(runner, self.dir / "runner.py")
         drop = os.geteuid() == 0
@@ -154,7 +160,7 @@ class SandboxWorker:
             import resource
             resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
             resource.setrlimit(resource.RLIMIT_AS, (memory_mb << 20, memory_mb << 20))
-            resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 20, 1 << 20))
+            resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
             resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
             os.setsid()
             # The privilege drop happens inside the runner (AIQ_SBX_DROP), after `unshare -n` has created the
@@ -184,8 +190,16 @@ class SandboxWorker:
         return json.loads(line)
 
     def exposure(self, params: dict, n_rows: int) -> np.ndarray:
-        self.proc.stdin.write(json.dumps({"params": params, "n": int(n_rows)}) + "\n")
-        self.proc.stdin.flush()
+        n, ix = int(n_rows), self.full.index
+        req = {"params": params, "n": n, "columns": SANDBOX_COLUMNS, "unit": ix.unit, "tz": ix.tz is not None,
+               "index_name": ix.name, "index": base64.b64encode(self._index[:n].tobytes()).decode(),
+               "data": base64.b64encode(self._data[:, :n].tobytes()).decode()}
+        try:
+            self.proc.stdin.write(json.dumps(req) + "\n")
+            self.proc.stdin.flush()
+        except (BrokenPipeError, ValueError) as exc:
+            self.close()
+            raise SandboxError("sandbox exited") from exc
         out = self._read()
         if not out.get("ok"):
             raise SandboxError(f"strategy error: {out.get('error')}")
@@ -196,9 +210,11 @@ class SandboxWorker:
 
     def close(self) -> None:
         try:
-            if self.proc.poll() is None:
-                os.killpg(self.proc.pid, signal.SIGKILL)   # session leader: also the per-request child
-                self.proc.wait(5)
+            os.killpg(self.proc.pid, signal.SIGKILL)   # session leader: also a per-request child it left behind
+        except ProcessLookupError:
+            pass
+        try:
+            self.proc.wait(5)
         except Exception:  # noqa: BLE001
             pass
         shutil.rmtree(self.dir, ignore_errors=True)

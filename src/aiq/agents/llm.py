@@ -43,6 +43,10 @@ class TransientProviderError(LLMError):
         self.maybe_billed = maybe_billed
 
 
+NEVER_SENT = {"ConnectError", "ConnectTimeout", "PoolTimeout", "ProxyError", "UnsupportedProtocol",
+              "LocalProtocolError"}
+
+
 class FatalProviderError(LLMError):
     """Not retryable on this model: auth, bad request, refusal. `usage` carries billed tokens when the API
     produced output that was unusable (refusal, truncated or invalid structured output)."""
@@ -170,7 +174,6 @@ class AnthropicProvider:
         that violates a constraint the API does not enforce (e.g. maxLength) still reports its billed usage and
         request id (real run 2026-12-12: the SDK's parse() raised before usage could be read)."""
         import anthropic
-        import httpx
         from anthropic.lib._parse._transform import transformed_json_schema
         from pydantic import TypeAdapter
         fmt = {"type": "json_schema", "schema": transformed_json_schema(TypeAdapter(schema))}
@@ -183,7 +186,8 @@ class AnthropicProvider:
         except (anthropic.RateLimitError, anthropic.APIConnectionError, anthropic.APITimeoutError,
                 anthropic.InternalServerError) as exc:
             # a connection that was never established cannot have been billed; a timeout or a drop may have been
-            unsent = isinstance(exc.__cause__, httpx.ConnectError | httpx.ConnectTimeout | httpx.PoolTimeout)
+            # (by class name: the SDK's transport package is an implementation detail and has changed before)
+            unsent = type(exc.__cause__).__name__ in NEVER_SENT
             raise TransientProviderError(f"{type(exc).__name__}", maybe_billed=isinstance(
                 exc, anthropic.APIConnectionError) and not unsent) from exc
         except anthropic.APIStatusError as exc:

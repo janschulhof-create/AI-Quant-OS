@@ -112,6 +112,8 @@ class RiskEngine:
             r.append("duplicate client_order_id")
         if self.kill.mode is not Mode.NORMAL and not (reducing and self.kill.mode is Mode.FLATTEN):
             r.append(f"kill switch engaged: {self.kill.mode.value}")
+        if not _finite(o.quantity, *(x for x in (o.stop_price, o.limit_price) if x is not None)):
+            r.append("non-finite order quantity or price (fail closed)")   # model_copy() skips model validation
         price = p.prices.get(o.symbol)
         bar_t = m.last_bar_close_time.get(o.symbol)
         max_age = L.max_data_age_seconds.get(o.timeframe)

@@ -11,17 +11,17 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from aiq.agents.llm import AnthropicProvider, BudgetExceeded, LLMGateway, UsageRow
+from aiq.agents.llm import AnthropicProvider, BudgetExceeded, LLMGateway, LLMUnavailable, UsageRow
 from aiq.config import REPO_ROOT, load_yaml
 from aiq.market_data.integrity import IntegrityPolicy, check_bars
 from aiq.market_data.live_feed import FrameFeed
 from aiq.market_data.rest_feed import BinancePublicRestFeed, FailoverFeed
 from aiq.orchestration.orchestrator import HandlerResult, Orchestrator, PermanentError
-from aiq.orchestration.task_store import TaskStore
+from aiq.orchestration.task_store import LeaseLost, TaskStore
 from aiq.registry.db import make_session_factory
 from aiq.registry.lifecycle import Actor, State
 from aiq.research.loop import CandidateRow
-from aiq.research.sandbox import SandboxedStrategy, SandboxError, SandboxWorker
+from aiq.research.sandbox import SandboxedStrategy, SandboxError, SandboxViolation, SandboxWorker
 from aiq.risk.engine import MarketState, Mode, OrderIntent, PortfolioState, RiskEngine, RiskLimits
 from aiq.risk.persistence import PersistentKillSwitch
 from aiq.security.owner_auth import OwnerAuthError, OwnerVerifier
@@ -106,6 +106,57 @@ def test_module_level_cache_cannot_hide_look_ahead():
         w.close()
 
 
+ESCAPES = {
+    "string-dispatched eval": """pd.DataFrame({"a": [1]}).apply("eval", args=("@p.read_csv('/etc/passwd')",),
+                                                                   local_dict={"p": pd})""",
+    "string-dispatched writer": """df.agg("to_csv", 0, "/tmp/aiq-review-escape.csv")""",
+    "native library": """np.ctypeslib.load_library("libc.so.6", "/usr/lib/x86_64-linux-gnu").getpid()""",
+    "computed method name": """df.apply("ev" + "al", args=("close + 1",))""",
+}
+
+
+@pytest.mark.parametrize("name", ESCAPES)
+@pytest.mark.parametrize("at_load", [False, True])
+def test_sandbox_escapes_are_blocked(name, at_load):
+    head = "import numpy as np\nimport pandas as pd\nPARAMS = {'n': [1]}\ndf = pd.DataFrame({'close': [1.0]})\n"
+    line = f"x = {ESCAPES[name]}"
+    body = "def signal(df, **params):\n    " + ("" if at_load else line + "\n    ") + \
+           "return pd.Series(1.0, index=df.index)\n"
+    df = synthetic_ohlcv(n=60, seed=1)
+    with pytest.raises((SandboxError, SandboxViolation), match="blocked|not allowed"):
+        w = SandboxWorker(head + (line + "\n" if at_load else "") + body, df)
+        try:
+            w.exposure({"n": 1}, 60)
+        finally:
+            w.close()
+
+
+def test_no_dataset_is_written_for_the_worker():
+    w = SandboxWorker(LEAK, synthetic_ohlcv(n=60, seed=1))
+    try:
+        assert sorted(p.name for p in w.dir.iterdir()) == ["code.py", "runner.py"]
+    finally:
+        w.close()
+
+
+def test_noisy_strategies_do_not_fill_a_pipe():
+    code = """
+import numpy as np
+import pandas as pd
+PARAMS = {"n": [1]}
+def signal(df, **params):
+    df.info()
+    x = np.log(np.zeros(3) - 1)
+    return pd.Series(1.0, index=df.index)
+"""
+    w = SandboxWorker(code, synthetic_ohlcv(n=60, seed=1), request_timeout=10)
+    try:
+        for _ in range(200):
+            assert w.exposure({"n": 1}, 60).sum() == 60
+    finally:
+        w.close()
+
+
 def test_sandbox_cpu_budget_is_shared_by_all_requests():
     code = '''
 import pandas as pd
@@ -136,6 +187,7 @@ def _evaluate(**over):
     lim = RiskLimits(**load_yaml(next((REPO_ROOT / "config" / "risk").glob("*.yaml"))))
     o = OrderIntent(client_order_id="review-0001", strategy_id="s", strategy_version=1, environment="paper",
                     symbol="BTCUSDT", side="buy", quantity=20, stop_price=95, timeframe="1h")
+    o = o.model_copy(update=over.get("order", {}))
     p = PortfolioState(equity=a["equity"], cash=a["cash"], positions=a["positions"],
                        prices={"BTCUSDT": a["price"]}, day_start_equity=a["day"], peak_equity=a["peak"])
     return RiskEngine(lim).evaluate(o, p, MarketState(last_bar_close_time={"BTCUSDT": a["bar"]}), NOW)
@@ -143,6 +195,12 @@ def _evaluate(**over):
 
 def test_risk_engine_baseline_is_approved():
     assert _evaluate().approved
+
+
+def test_a_non_finite_stop_or_quantity_is_rejected():
+    assert not _evaluate(order={"stop_price": NAN}).approved
+    assert not _evaluate(order={"quantity": NAN}).approved
+    assert not _evaluate(order={"limit_price": math.inf}).approved
 
 
 @pytest.mark.parametrize("over", [
@@ -228,6 +286,46 @@ def test_long_tasks_do_not_block_time_critical_work(tmp_path):
     assert not th.is_alive() and st.counts() == {"SUCCEEDED": 3}      # clean shutdown waits for in-flight work
 
 
+def test_loop_survives_errors_and_never_runs_a_task_twice(tmp_path):
+    st = TaskStore(make_session_factory(f"sqlite:///{tmp_path / 'o.db'}"))
+    running, peak, paper = [], [], threading.Event()
+
+    def slow(_t):
+        running.append(1)
+        peak.append(len(running))
+        time.sleep(5)
+        running.pop()
+        return HandlerResult()
+
+    real, failed = st.heartbeat, []
+
+    def flaky(*a):                                       # renewals fail for longer than the lease lasts
+        failed.append(1)
+        raise RuntimeError("database down") if len(failed) < 4 else LeaseLost("late")
+    st.heartbeat = flaky
+    assert real is not None
+    ticks = []
+
+    def tick(_now):
+        ticks.append(1)
+        if len(ticks) == 3:
+            raise RuntimeError("tick failed")
+        if len(ticks) == 10:
+            st.enqueue("paper_step", {}, "p")
+    orch = Orchestrator(st, {"slow": slow, "paper_step": lambda _t: paper.set() or HandlerResult()}, concurrency=2,
+                        lease_seconds=2)
+    st.enqueue("slow", {}, "s", max_attempts=1)
+    th = threading.Thread(target=orch.run_forever, kwargs={"poll_seconds": 0.1, "tick": tick})
+    th.start()
+    try:
+        assert paper.wait(4)                             # the loop outlived the tick error while `slow` was running
+        time.sleep(3)
+    finally:
+        orch.stop()
+        th.join(15)
+    assert max(peak) == 1 and len(failed) >= 2
+
+
 # ---- 7. LLM timeouts count against the caps ------------------------------------------------------------------------
 class _Raising:
     def __init__(self, exc):
@@ -269,12 +367,12 @@ def test_timed_out_requests_are_charged_at_worst_case_and_stop_at_the_cap(tmp_pa
 
 
 def test_a_connection_that_was_never_established_is_not_charged(tmp_path):
+    """Real SDK client against a closed local port (no network, no credential)."""
     import anthropic
     sf = make_session_factory(f"sqlite:///{tmp_path / 'l.db'}")
-    exc = anthropic.APIConnectionError(request=httpx.Request("POST", "https://x"))
-    exc.__cause__ = httpx.ConnectError("refused")
-    gw = _gateway(sf, _provider(exc)[0])
-    with pytest.raises(Exception, match="APIConnectionError"):
+    client = anthropic.Anthropic(api_key="not-a-key", base_url="http://127.0.0.1:9", max_retries=0, timeout=5)
+    gw = _gateway(sf, AnthropicProvider(client=client))
+    with pytest.raises(LLMUnavailable, match="APIConnectionError"):
         gw.run(agent="alpha_discovery", tier="reasoning", instructions="i", task="t", schema=Answer)
     assert gw.usage_summary()["today_usd"] == 0
 

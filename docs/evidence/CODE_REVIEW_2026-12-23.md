@@ -50,6 +50,20 @@ Fixed after PR #29 was merged (tested head `3304f4b`, squash `76e6e58`, owner ap
   (it could still fill once another strategy traded the symbol). The engine now cancels it in the next step.
 - An enrolment the engine switched off itself (configuration mismatch) is not revived.
 
+An independent adversarial review of this change found 3 medium and 5 low defects, no critical or high ones. All are
+fixed with tests, except where noted:
+
+| Severity | Finding | Fix |
+|---|---|---|
+| Medium | An old prospective PASS stayed usable until the next paper step | The reinstating transaction closes the old registration; autonomy and owner review also wait for the new period |
+| Medium | A remainder below the exchange's minimum order value blocked the reinstatement for good | It is carried over together with its stop |
+| Medium | Two overlapping paper steps could switch the strategy off again | State is re-checked under the row lock |
+| Low | A crash between claiming the slot and the transition left a suspended champion | The daily steward releases such slots after an hour |
+| Low | The signed registry version was not checked | It must be the version of the frozen paper configuration |
+| Low | The new period's P&L depended on the last snapshot | The baseline comes from the fills |
+| Low | A configuration change during a suspension used up an extra alpha | No new registration while the enrolment is inactive (no separate test) |
+| Low | The PostgreSQL test passed only once per database | It uses its own database |
+
 Known gap, not changed here: a strategy moved back from LIVE_CANDIDATE to PAPER_TRADING also keeps an inactive
 enrolment. Nothing can reach LIVE_CANDIDATE without a prospective PASS, and none exists.
 

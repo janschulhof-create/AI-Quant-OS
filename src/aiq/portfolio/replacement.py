@@ -29,7 +29,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 
 from ..execution.locks import lock
-from ..registry.db import HoldoutAccessRow, StrategyRow, TransitionRow
+from ..registry.db import HoldoutAccessRow, StrategyRow, StrategyVersionRow, TransitionRow
 from ..registry.lifecycle import Actor, State
 
 VACATED = "champion_vacated"
@@ -102,7 +102,26 @@ class SlotSteward:
                 out["errors"].append({"strategy_id": sid, "error": f"{type(exc).__name__}: {exc}"[:300]})
         return out
 
+    def release_orphaned_slots(self, now: datetime) -> list[str]:
+        """Vacate slots whose champion is not trading (e.g. a crash between claiming a slot and the transition). A
+        claim younger than an hour may still be in progress."""
+        from ..research.loop import ChampionRow
+        with self.sf() as s:
+            idle = [r.strategy_id for r in s.scalars(select(ChampionRow))
+                    if now - _aware(r.since) > timedelta(hours=1)
+                    and (st := s.get(StrategyRow, r.strategy_id)) is not None
+                    and st.state in (State.SUSPENDED.value, State.RETIRED.value, State.REJECTED.value)]
+        return [slot for sid in idle if (slot := vacate_champion(self.sf, sid, "champion is not in paper trading"))]
+
     # ---- owner reinstatement -------------------------------------------------------------------------------
+    def enrolled_version(self, strategy_id: str) -> int | None:
+        """Registry version of the frozen paper configuration (None: this configuration was never versioned)."""
+        from ..execution.paper_engine import PaperEnrollmentRow
+        with self.sf() as s:
+            enr = s.get(PaperEnrollmentRow, strategy_id)
+            return None if enr is None else s.scalar(select(StrategyVersionRow.id).where(
+                StrategyVersionRow.strategy_id == strategy_id, StrategyVersionRow.config_hash == enr.config_hash))
+
     def reinstate(self, strategy_id: str, owner_token: str, verifier, reason: str,
                   version_id: int | None = None) -> dict:
         """Owner-signed SUSPENDED -> PAPER_TRADING. Claims the free slot first (like a promotion) and releases it if
@@ -119,6 +138,10 @@ class SlotSteward:
             raise ReinstatementRefused(f"{strategy_id} is not SUSPENDED")
         if enr is None:
             raise ReinstatementRefused(f"{strategy_id} has no paper enrolment to reinstate")
+        expected = self.enrolled_version(strategy_id)
+        if version_id != expected:
+            raise ReinstatementRefused(f"the frozen paper configuration is registry version {expected}, "
+                                       f"not {version_id}")
         limit = self.loop.promotion_gate.policy.max_paper_strategies
         if n_paper >= limit:
             raise ReinstatementRefused(f"{n_paper} strategies already in PAPER_TRADING (max {limit})")
@@ -142,8 +165,9 @@ class SlotSteward:
             if claimed:
                 with self.sf.begin() as s:
                     lock(s, f"champion_challenger:{slot}")
-                    champ = s.get(ChampionRow, slot)
-                    if champ is not None and champ.strategy_id == strategy_id:
+                    champ, st = s.get(ChampionRow, slot), s.get(StrategyRow, strategy_id)
+                    if champ is not None and champ.strategy_id == strategy_id \
+                            and st.state != State.PAPER_TRADING.value:      # a parallel valid call may have won
                         s.delete(champ)
             raise
         with self.sf.begin() as s:
@@ -243,10 +267,12 @@ class SlotSteward:
         now = now or self.clock()
         pol = self.policy()
         ret = self.retire_stale(now, pol.retire_suspended_after_days)
+        released = self.release_orphaned_slots(now)
         slots = []
         for slot in self.vacant_slots():
             try:
                 slots.append(self.fill(slot, pol.max_attempts_per_slot))
             except Exception as exc:  # noqa: BLE001 - one slot never blocks the others
                 slots.append({"slot": slot, "result": "error", "error": f"{type(exc).__name__}: {exc}"[:300]})
-        return {"ts": now.isoformat(), "retired": ret["retired"], "retire_errors": ret["errors"], "slots": slots}
+        return {"ts": now.isoformat(), "retired": ret["retired"], "retire_errors": ret["errors"],
+                "released": released, "slots": slots}

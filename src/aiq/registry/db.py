@@ -293,6 +293,13 @@ class Registry:
                 self.verifier.verify(owner_token, "lifecycle.owner_transition",
                                      {"strategy_id": strategy_id, "version_id": version_id, "target": target.value},
                                      session=s)
+            if reinstating:
+                ver = s.get(StrategyVersionRow, version_id) if version_id is not None else None
+                if version_id is not None and (ver is None or ver.strategy_id != strategy_id):
+                    raise TransitionError("the signed registry version does not belong to this strategy")
+                # same transaction: an earlier PASS is never usable once the strategy starts over
+                from ..validation.prospective import close_for_restart
+                close_for_restart(s, strategy_id)
             if target in (State.LIVE_CANDIDATE, State.LIVE_APPROVED, State.ACTIVE):
                 _require_prospective_pass(s, strategy_id, version_id)
             if target in (State.LIVE_APPROVED, State.ACTIVE):

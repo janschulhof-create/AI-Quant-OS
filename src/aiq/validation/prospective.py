@@ -597,6 +597,22 @@ def _eligible(s: Session, reg: ProspectiveRegistrationRow) -> tuple[bool, str]:
     return True, f"prospective PASS (registration {reg.id}, version {reg.version})"
 
 
+def close_for_restart(s: Session, strategy_id: str) -> None:
+    """Close the strategy's open or passed registration as TERMINATED inside the caller's transaction (owner
+    reinstatement of a suspended strategy). No table or no registration: nothing to close."""
+    from sqlalchemy import inspect as sa_inspect
+    if not sa_inspect(s.connection()).has_table(ProspectiveRegistrationRow.__tablename__):
+        return
+    reg = s.scalars(select(ProspectiveRegistrationRow).where(ProspectiveRegistrationRow.strategy_id == strategy_id)
+                    .order_by(ProspectiveRegistrationRow.version.desc())).first()
+    if reg is None:
+        return
+    lock(s, f"prospective:{reg.id}")
+    if ProspectiveValidator._final_in(s, reg.id) in (None, PASS):
+        s.add(ProspectiveDecisionRow(registration_id=reg.id, look=None, ts=utcnow(), status=TERMINATED,
+                                     detail={"reason": "suspended strategy reinstated by the owner: starts over"}))
+
+
 def prospective_status(s: Session, strategy_id: str) -> str:
     """Verdict of the strategy's current (latest) registration: PASS, FAIL, INSUFFICIENT_EVIDENCE, TERMINATED_SAFETY,
     INVALIDATED_MODIFIED, IN_PROGRESS or NOT_REGISTERED."""

@@ -73,7 +73,7 @@ class PaperAuditor:
             kw = {"running_manifest": running, "validation_max_drawdown": r.validation_max_drawdown}
             out = pv.evaluate(reg, strat, df, self.costs, **kw)
             stale_pass = out.get("status") == PASS and canonical_digest(running) != reg.manifest_digest
-            if out.get("status") == "INVALIDATED_MODIFIED" or stale_pass:
+            if r.status == "ACTIVE" and (out.get("status") == "INVALIDATED_MODIFIED" or stale_pass):
                 # material modification (also after a PASS: engine, costs, risk policy...): new version from zero.
                 # A FAIL / INSUFFICIENT / TERMINATED verdict is never restarted automatically.
                 new = pv.register(running)
@@ -122,8 +122,10 @@ class PaperAuditor:
                                         + r.by_strategy.get(sid, {}).get("value", 0.0)) for r in rows}, dtype=float)
         if since is None or pnl.empty:
             return pnl
-        before = pnl[pnl.index < since]
-        return pnl[pnl.index >= since] - (float(before.iloc[-1]) if len(before) else 0.0)
+        # the old position is closed when a period starts, so its result is exactly the cash flow of earlier fills
+        base = sum((-1 if f.side == "buy" else 1) * f.price * f.qty - f.fee
+                   for f in self.e.tracker.fills(sid) if _aware(f.ts) < since)
+        return pnl[pnl.index >= since] - base
 
     def _paper_execution(self, sid: str, weight: float, since: datetime | None = None) -> dict:
         pnl = self._strategy_pnl(sid, since)
@@ -214,7 +216,8 @@ class PaperAuditor:
             else:
                 res["action"] = "none"
             # mandatory prospective validation: the pre-registered decision, not the rolling forward check, decides
-            res["eligible_for_owner_review"] = (res["forward_validation"].get("status") == "PASS" and not reasons
+            res["eligible_for_owner_review"] = (r.status == "ACTIVE" and not reasons
+                                                and res["forward_validation"].get("status") == "PASS"
                                                 and res["prospective"].get("status") == "PASS")
             out["strategies"][r.strategy_id] = res
             fv = res["forward_validation"]

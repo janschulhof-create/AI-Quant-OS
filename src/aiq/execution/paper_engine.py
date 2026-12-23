@@ -101,6 +101,17 @@ def forward_period(s: Session, e: PaperEnrollmentRow) -> tuple[datetime, datetim
     return _aware(rows[-1].reinstated_at), _aware(rows[-1].forward_start), len(rows) + 1
 
 
+def pending_reinstatement(s: Session, strategy_id: str) -> TransitionRow | None:
+    """The latest owner-signed SUSPENDED -> PAPER_TRADING transition if no forward period was opened for it yet."""
+    t = s.scalars(select(TransitionRow).where(
+        TransitionRow.strategy_id == strategy_id, TransitionRow.from_state == State.SUSPENDED.value,
+        TransitionRow.to_state == State.PAPER_TRADING.value, TransitionRow.actor == Actor.OWNER.value)
+        .order_by(TransitionRow.id.desc())).first()
+    if t is None or s.scalar(select(PaperReinstatementRow.id).where(PaperReinstatementRow.transition_id == t.id)):
+        return None
+    return t
+
+
 FROZEN_FIELDS = ("config_hash", "spec", "params", "symbol", "timeframe", "version", "forward_start", "strategy_id",
                  "account", "enrolled_at", "validation_max_drawdown")
 
@@ -268,20 +279,28 @@ class PaperTradingEngine:
 
     def _reinstate(self, e: PaperEnrollmentRow, now: datetime, out: dict) -> None:
         """Open a new forward period after an owner-signed SUSPENDED -> PAPER_TRADING transition: same frozen
-        configuration, prospective validation from zero with a new alpha, no position or order carried over. An
+        configuration, prospective validation from zero with a new alpha. The old position is closed first (only a
+        remainder too small to sell is carried over). An
         enrolment the engine itself deactivated (e.g. configuration mismatch) has no such transition and stays off."""
-        with self.sf() as s:
-            t = s.scalars(select(TransitionRow).where(TransitionRow.strategy_id == e.strategy_id)
-                          .order_by(TransitionRow.id.desc())).first()
-            used = t is not None and s.scalar(select(PaperReinstatementRow.id).where(
-                PaperReinstatementRow.transition_id == t.id)) is not None
-        if t is None or used or t.from_state != State.SUSPENDED.value or t.to_state != State.PAPER_TRADING.value \
-                or t.actor != Actor.OWNER.value:
-            return
-        if e.status == "ACTIVE":     # suspended and reinstated between two steps: wind down first, then start over
-            self._set(e.strategy_id, status="SUSPENDED", status_reason="suspended; owner reinstatement pending")
-        held = self.svc.rules[e.symbol].floor_qty(self._held(e.strategy_id, e.symbol))
-        if held >= self.svc.rules[e.symbol].min_qty or self.svc.open_order_for(e.strategy_id, e.symbol):
+        with self.sf.begin() as s:
+            if pending_reinstatement(s, e.strategy_id) is None:
+                return
+            row = s.get(PaperEnrollmentRow, e.strategy_id, with_for_update=True)
+            t = pending_reinstatement(s, e.strategy_id)       # again under the lock: a concurrent step may have won
+            if t is None:
+                return
+            if row.status == "ACTIVE":   # suspended and reinstated between two steps: wind down first, then start over
+                row.status, row.status_reason = "SUSPENDED", "suspended; owner reinstatement pending"
+        rules = self.svc.rules[e.symbol]
+        held = self._held(e.strategy_id, e.symbol)
+        sellable = rules.floor_qty(held)
+        working = self.svc.open_order_for(e.strategy_id, e.symbol)
+        # a remainder below the exchange minimum can't be sold: it is carried over together with its stop
+        dust = held > 0 and (sellable < rules.min_qty
+                             or sellable * (self.venue.last_price(e.symbol) or np.inf) < rules.min_notional)
+        if dust:
+            working = [o for o in working if o.type != OrderType.STOP_MARKET.value]
+        if (held > 0 and not dust) or working:
             out["reinstatement_waiting"][e.strategy_id] = "the suspended position or its orders are not closed yet"
             return
         from ..validation.prospective import ProspectiveValidator, advancing_clock, composed_manifest
@@ -300,17 +319,19 @@ class PaperTradingEngine:
         with self.sf.begin() as s:
             row = s.get(PaperEnrollmentRow, e.strategy_id, with_for_update=True)
             st = s.get(StrategyRow, e.strategy_id)
-            if row.status == "ACTIVE" or st.state != State.PAPER_TRADING.value:
+            cur = pending_reinstatement(s, e.strategy_id)
+            if cur is None or cur.id != t.id or st.state != State.PAPER_TRADING.value:
                 return                                   # a concurrent step or a new suspension was first
             s.add(PaperReinstatementRow(
                 strategy_id=e.strategy_id, transition_id=t.id, prospective_registration_id=reg.id,
                 config_hash=e.config_hash, reinstated_at=now, forward_start=start, previous_status=row.status,
                 previous_reason=row.status_reason))
             row.status, row.status_reason = "ACTIVE", f"reinstated by the owner (transition {t.id})"
-            row.last_bar_ts, row.stop_level = None, None     # bars of the suspension are never matched
+            if not dust:
+                row.last_bar_ts, row.stop_level = None, None     # bars of the suspension are never matched
         self.svc.log_event(now, "paper_reinstated", strategy_id=e.strategy_id, transition=t.id,
                            forward_start=start.isoformat(), prospective_registration=reg.id,
-                           prospective_version=reg.version, alpha_budget=reg.alpha_budget)
+                           prospective_version=reg.version, alpha_budget=reg.alpha_budget, carried_over=held)
         out["reinstated"].append(e.strategy_id)
 
     # ---- helpers ---------------------------------------------------------------------------------------------
@@ -591,7 +612,8 @@ class PaperTradingEngine:
         order = sorted(frames, key=lambda k: pd.Timedelta(TIMEFRAME_FREQ[k[1]]))
         for key in order:
             df = frames[key]
-            starts = [r.period_start for r in rows if (r.symbol, r.timeframe) == key]
+            starts = [_aware(r.forward_start) if r.last_bar_ts else r.period_start for r in rows
+                      if (r.symbol, r.timeframe) == key]
             cursors = [_aware(r.last_bar_ts) for r in rows if (r.symbol, r.timeframe) == key and r.last_bar_ts]
             lo = max([min(starts)] + ([max(cursors) + pd.Timedelta(TIMEFRAME_FREQ[key[1]])] if cursors else []))
             new = df[df.index >= pd.Timestamp(lo)].iloc[: int(self.cfg["feed"]["max_catchup_bars"])]

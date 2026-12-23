@@ -1,23 +1,41 @@
 """Owner-signed reinstatement of a suspended paper strategy (SYNTHETIC data, simulated clock: software tests only)."""
 from __future__ import annotations
 
+import uuid
+from datetime import timedelta
+
+import numpy as np
 import pytest
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 
-from aiq.execution.paper_engine import PaperEnrollmentRow, PaperReinstatementRow
+from aiq import dbmigrate
+from aiq.execution.paper_engine import PaperEnrollmentRow, PaperReinstatementRow, PaperTradingEngine
 from aiq.monitoring.paper_auditor import PaperAuditor
 from aiq.portfolio.replacement import ReinstatementRefused, SlotSteward, vacate_champion
 from aiq.registry.db import Registry
 from aiq.registry.lifecycle import Actor, State, TransitionError
 from aiq.security.owner_auth import OwnerAuthError
-from aiq.validation.prospective import ProspectiveValidator, advancing_clock, canonical_digest, rebuild_manifest
+from aiq.validation.prospective import (
+    ProspectiveDecisionRow,
+    ProspectiveValidator,
+    advancing_clock,
+    canonical_digest,
+    composed_manifest,
+    rebuild_manifest,
+)
 from tests.conftest import REPO, signed_reinstatement
 from tests.integration.test_research_loop import _validated_candidate, make_env
 from tests.integration.test_strategy_replacement import B, _champion, _setup
 from tests.paper_support import PARAMS, SPEC, bar_close, hourly, make_paper_strategy, stack
 
 SUSPEND_AT, BACK_AT = 340, 370
+
+
+def _migrated(url: str) -> str:
+    from sqlalchemy import create_engine
+    dbmigrate.upgrade(create_engine(url))
+    return url
 
 
 @pytest.fixture
@@ -180,10 +198,10 @@ def test_crash_after_the_registration_does_not_charge_alpha_twice(paper, owner, 
     assert pv.current(sid).version == 2
 
 
-def test_postgres_reinstatement_end_to_end(pg_url, tmp_path, owner):
+def test_postgres_reinstatement_end_to_end(fresh_db, tmp_path, owner):
     df = hourly()
-    p = stack(tmp_path, df, url=pg_url)
-    sid = make_paper_strategy(p["reg"])
+    p = stack(tmp_path, df, url=_migrated(fresh_db))
+    sid = make_paper_strategy(p["reg"], f"gen:reinstate-{uuid.uuid4().hex[:8]}")
     p["engine"].enrol(sid, SPEC, PARAMS, bar_close(df, 299), -0.2)
     p["engine"].step(bar_close(df, 300))
     pv = _suspend(p, df, sid, 300)
@@ -194,6 +212,97 @@ def test_postgres_reinstatement_end_to_end(pg_url, tmp_path, owner):
     for stmt in ("UPDATE paper_reinstatements SET forward_start = now()", "DELETE FROM paper_reinstatements"):
         with pytest.raises(DBAPIError, match="append-only"), p["sf"].begin() as s:
             s.execute(text(stmt))
+
+
+# ---- findings of the independent review ------------------------------------------------------------------------------
+@pytest.mark.parametrize("actor", [Actor.RISK, Actor.AUDITOR])
+def test_an_old_pass_is_unusable_from_the_moment_of_reinstatement(paper, owner, actor):
+    p, df, sid = paper
+    e = _enrolment(p, sid)
+    vid = p["reg"].add_version(sid, "code", e.config_hash, PARAMS)
+    pv = ProspectiveValidator(p["sf"])
+    reg = pv.register(composed_manifest(sid, e.spec, e.params, REPO / "config", config_hash=e.config_hash),
+                      restart={"transition_id": -1, "reason": "test: wall-clock registration"})
+    with p["sf"].begin() as s:
+        s.add(ProspectiveDecisionRow(registration_id=reg.id, look=0, status="PASS", detail={"clock_simulated": False}))
+    assert pv.final_status(reg) == "PASS"
+    p["reg"].transition(sid, State.SUSPENDED, actor, "test")
+    signed_reinstatement(p["reg"], owner, sid)
+    with pytest.raises(TransitionError, match="prospective"):           # before any paper step ran
+        p["reg"].transition(sid, State.LIVE_CANDIDATE, Actor.AUDITOR, "old pass", version_id=vid)
+    assert pv.final_status(reg) == "TERMINATED_SAFETY"
+
+
+def test_a_foreign_registry_version_is_refused(paper, owner):
+    p, _, sid = paper
+    vid = p["reg"].add_version(make_paper_strategy(p["reg"], "gen:other"), "code", "deadbeef", {})
+    p["reg"].transition(sid, State.SUSPENDED, Actor.RISK, "test")
+    token = owner.token("lifecycle.owner_transition", {"strategy_id": sid, "version_id": vid,
+                                                       "target": "PAPER_TRADING"})
+    with pytest.raises(TransitionError, match="does not belong"):
+        Registry(p["sf"], verifier=owner.verifier(p["sf"])).transition(
+            sid, State.PAPER_TRADING, Actor.OWNER, "test", version_id=vid, owner_token=token)
+
+
+@pytest.mark.parametrize("rise", [1.0, 1.3])
+def test_a_remainder_too_small_to_sell_does_not_block_the_reinstatement(tmp_path, owner, rise):
+    df = hourly()
+    p = stack(tmp_path, df)
+    eng, sid = p["engine"], make_paper_strategy(p["reg"])
+    eng.enrol(sid, SPEC, PARAMS, bar_close(df, 299), -0.2)
+    eng.step(bar_close(df, 300))
+    df.iloc[302:304, df.columns.get_loc("quote_volume")] = 1.5 / eng.venue.max_participation    # ~3 USD fills
+    for c in ("open", "high", "low", "close"):
+        df.iloc[303:, df.columns.get_loc(c)] *= np.linspace(1, rise, len(df) - 303)
+    eng.feed.frames[("BTCUSDT", "1h")] = df
+    eng.step(bar_close(df, 301))
+    eng.step(bar_close(df, 302))
+    held = eng._held(sid, "BTCUSDT")
+    assert held >= eng.svc.rules["BTCUSDT"].min_qty and held * df["close"].iloc[302] < 5
+    _suspend(p, df, sid, 302)
+    signed_reinstatement(p["reg"], owner, sid)
+    waited = 0
+    while _enrolment(p, sid).period == 1:
+        assert waited < 4, "blocked by dust"
+        waited += 1
+        eng.step(bar_close(df, 302 + waited))
+    for i in range(303 + waited, 399):
+        rep = eng.step(bar_close(df, i))
+    assert _enrolment(p, sid).status == "ACTIVE" and rep["kill_switch"] == "NORMAL"
+    assert not [e for e in p["service"].events() if e["severity"] == "incident"]
+
+
+@pytest.mark.parametrize("backend", ["sqlite", "postgresql"])
+def test_overlapping_steps_never_switch_a_reinstated_strategy_off(tmp_path, owner, backend, request):
+    df = hourly()
+    p = stack(tmp_path, df, url=_migrated(request.getfixturevalue("fresh_db")) if backend == "postgresql" else None)
+    a, sid = p["engine"], make_paper_strategy(p["reg"], f"gen:race-{uuid.uuid4().hex[:8]}")
+    now = bar_close(df, 300)
+    a.enrol(sid, SPEC, PARAMS, bar_close(df, 299), -0.2)
+    p["reg"].transition(sid, State.SUSPENDED, Actor.RISK, "test")
+    signed_reinstatement(p["reg"], owner, sid)
+    b = PaperTradingEngine(a.sf, a.reg, a.svc, a.feed, a.cfg, config_dir=a.config_dir)
+    stale = _enrolment(p, sid)                          # step B read the enrolment as ACTIVE ...
+    assert stale.status == "ACTIVE" and a.sync_enrollments(now)["reinstated"] == [sid]      # ... step A finishes
+    out = {"reinstated": [], "reinstatement_waiting": {}}
+    b._reinstate(stale, now, out)
+    e = _enrolment(p, sid)
+    assert out["reinstated"] == [] and (e.status, e.period) == ("ACTIVE", 2)
+
+
+def test_period_result_starts_at_zero_without_a_snapshot_after_the_close(paper, owner):
+    p, df, sid = paper
+    _suspend(p, df, sid, SUSPEND_AT)
+    for i in range(SUSPEND_AT, BACK_AT):
+        p["engine"].step(bar_close(df, i))
+    signed_reinstatement(p["reg"], owner, sid)
+    p["engine"].step(bar_close(df, BACK_AT))
+    e, aud = _enrolment(p, sid), _auditor(p)
+    before = aud._strategy_pnl(sid, e.period_since)
+    with p["sf"].begin() as s:      # the last snapshots before the new period are missing
+        s.execute(text("DELETE FROM portfolio_snapshots WHERE ts < :t AND ts > :u"),
+                  {"t": str(bar_close(df, BACK_AT).replace(tzinfo=None)), "u": str(bar_close(df, 310).replace(tzinfo=None))})
+    assert aud._strategy_pnl(sid, e.period_since).iloc[0] == pytest.approx(before.iloc[0])
 
 
 # ---- slot handling (steward) ---------------------------------------------------------------------------------------
@@ -234,6 +343,31 @@ def test_steward_refuses_when_the_slot_was_refilled(slot_env, owner):
     with pytest.raises(ReinstatementRefused, match="held by"):
         st.reinstate(sid, _token(owner, sid), owner.verifier(reg.sf), "reviewed")
     assert _champion(reg) == sid_b and reg.get(sid).state == State.SUSPENDED.value
+
+
+def test_a_crashed_claim_is_released_by_the_steward(slot_env, owner, monkeypatch):
+    st, _, reg, sid = slot_env
+
+    class Crash(BaseException):
+        pass
+    with monkeypatch.context() as m:
+        m.setattr(Registry, "transition", lambda *a, **k: (_ for _ in ()).throw(Crash()))
+        with pytest.raises(Crash):
+            st.reinstate(sid, _token(owner, sid), owner.verifier(reg.sf), "reviewed")
+    assert _champion(reg) == sid
+    now = st.clock()
+    assert st.run(now)["released"] == [] and _champion(reg) == sid         # may still be in progress
+    assert st.run(now + timedelta(hours=2))["released"] == ["BTCUSDT"] and _champion(reg) is None
+
+
+def test_the_enrolled_registry_version_must_be_signed(slot_env, owner):
+    st, _, reg, sid = slot_env
+    vid = reg.add_version(sid, "code", "x", {})
+    with pytest.raises(ReinstatementRefused, match=f"registry version {vid}"):
+        st.reinstate(sid, _token(owner, sid), owner.verifier(reg.sf), "reviewed")
+    token = owner.token("lifecycle.owner_transition", {"strategy_id": sid, "version_id": vid,
+                                                       "target": "PAPER_TRADING"})
+    assert st.reinstate(sid, token, owner.verifier(reg.sf), "reviewed", vid)["slot"] == "BTCUSDT"
 
 
 def test_cli_prints_the_required_scope(slot_env, capsys):

@@ -381,16 +381,18 @@ def main(argv: list[str] | None = None) -> int:
         from .portfolio.replacement import ReinstatementRefused, SlotSteward
         from .registry.lifecycle import TransitionError
         from .security.owner_auth import OwnerAuthError, OwnerVerifier
+        loop = build_runtime(s)["loop"]
+        steward = SlotSteward(loop, s.config_dir)
+        version = a.version_id if a.version_id is not None else steward.enrolled_version(a.strategy_id)
         if not a.token_file:
-            scope = {"strategy_id": a.strategy_id, "version_id": a.version_id, "target": "PAPER_TRADING"}
+            scope = {"strategy_id": a.strategy_id, "version_id": version, "target": "PAPER_TRADING"}
             print("reinstate requires --token-file with an owner-signed lifecycle.owner_transition authorisation for "
                   f"scope {json.dumps(scope)}")
             return 2
-        loop = build_runtime(s)["loop"]
         try:
-            out = SlotSteward(loop, s.config_dir).reinstate(
+            out = steward.reinstate(
                 a.strategy_id, Path(a.token_file).read_text(), OwnerVerifier(s.config_dir, loop.sf),
-                a.reason or "owner reinstatement", a.version_id)
+                a.reason or "owner reinstatement", version)
         except (ReinstatementRefused, TransitionError, OwnerAuthError, KeyError) as exc:
             print(f"refused: {exc}")
             return 3

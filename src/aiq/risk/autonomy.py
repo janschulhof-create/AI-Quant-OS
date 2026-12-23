@@ -360,7 +360,7 @@ class AutonomyMode:
 
     def _evidence(self, s: Session, cfg: AutonomyConfig, strategy_id: str, version_id: int,
                   reasons: list[str]) -> dict:
-        from ..execution.paper_engine import PaperEnrollmentRow, forward_period
+        from ..execution.paper_engine import PaperEnrollmentRow, forward_period, pending_reinstatement
         ev: dict = {"strategy_id": strategy_id, "version_id": version_id}
         row = s.get(StrategyRow, strategy_id)
         ver = s.get(StrategyVersionRow, version_id)
@@ -384,6 +384,8 @@ class AutonomyMode:
         if enr is None or enr.config_hash != ver.config_hash:
             reasons.append("no paper enrolment of this exact frozen configuration")
             return ev
+        if pending_reinstatement(s, strategy_id) is not None:
+            reasons.append("owner reinstatement pending: the new forward period has not started")
         _, fstart, _ = forward_period(s, enr)      # a reinstated strategy starts from zero
         ev.update(symbol=enr.symbol, forward_start=_iso(fstart))
         if enr.symbol not in cfg.mandate.symbols:

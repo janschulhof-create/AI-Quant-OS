@@ -112,7 +112,7 @@ exits for every position. Removing protective stops (exceptional cancel-all) nee
   hash; a mismatch suspends the enrolment with an incident. Every risk-increasing order re-checks enrolment ACTIVE,
   registry state PAPER_TRADING and the config hash at submission time.
 - Reinstatement: a SUSPENDED strategy returns to paper trading only with an owner-signed token (`aiq reinstate`). The
-  engine closes the old position first, then opens a new forward period (`paper_reinstatements`) and a new prospective
+  engine closes the old position first (a remainder too small to sell is carried over), then opens a new forward period (`paper_reinstatements`) and a new prospective
   registration from zero with a smaller alpha. All forward measurements use the latest period only.
 - The auditor reports `paper_execution` (from the paper fill ledger and snapshots) and
   `theoretical_forward_backtest` (idealised backtest of the frozen config on the same forward bars) separately.

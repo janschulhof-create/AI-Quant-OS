@@ -46,7 +46,16 @@ from ..validation.lookahead import check_lookahead
 from ..validation.splits import ResearchSplits
 from .loop import CandidateRow, ResearchMaterialRow, _signature_dup, analyze_failures, read_verdicts
 from .memory import ResearchMemory, regime_sharpes
-from .sandbox import SandboxedStrategy, SandboxError, SandboxViolation, SandboxWorker, check_code, grid_combos
+from .sandbox import (
+    SandboxedStrategy,
+    SandboxError,
+    SandboxUnavailable,
+    SandboxViolation,
+    SandboxWorker,
+    check_code,
+    grid_combos,
+    verify_isolation,
+)
 
 log = logging.getLogger("aiq.ai_engine")
 AI_KINDS = ("ai_research_cycle", "ai_develop", "ai_evaluate")
@@ -458,6 +467,16 @@ class AIResearchEngine:
         dev_df, dev_w = splits.history_until(df, "development")
         return val_df, dev_df, dev_w, ds_id
 
+    @staticmethod
+    def _require_sandbox() -> None:
+        """Before any paid call: a host that cannot isolate AI code waits instead of burning repair attempts."""
+        try:
+            verify_isolation()
+        except SandboxUnavailable as exc:
+            from ..orchestration.orchestrator import Defer
+            log.error("AI code cannot run on this host: %s", exc)
+            raise Defer(1800, str(exc)[:300]) from exc
+
     def ai_develop(self, task: TaskRow) -> HandlerResult:
         sid = task.payload["id"]
         row = self._strat(sid)
@@ -470,6 +489,7 @@ class AIResearchEngine:
         if not avail["available"]:
             from ..orchestration.orchestrator import Defer
             raise Defer(1800, f"AI paused: {avail['reason']}")
+        self._require_sandbox()
         val_df, dev_df, dev_w, ds_id = self._data(row.design)
         attempts = list(row.attempts or [])
         code, err = (attempts[-1]["code"], attempts[-1]["error"]) if attempts else ("", "")
@@ -553,6 +573,7 @@ class AIResearchEngine:
         if row.status != "CODE_READY":
             return HandlerResult({"id": sid, "status": row.status, "note": "already done"})
         d = row.design
+        self._require_sandbox()
         val_df, dev_df, dev_w, ds_id = self._data(d)
         reg_id = f"ai_{row.code_hash[:10]}:{d['symbol']}:{d['timeframe']}"
         fp = hashlib.sha256(f"ai|{row.code_hash}|{d['symbol']}|{d['timeframe']}".encode()).hexdigest()

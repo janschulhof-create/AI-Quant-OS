@@ -7,8 +7,12 @@ Layers (defence in depth; any layer alone should stop a typical attack):
 2. Separate OS process (`python -I`), empty working directory, empty environment (no secrets), restricted builtins,
    import hook that only admits numpy/pandas/math.
 3. Resource limits: CPU seconds, address space, file size, open files. Dropped to user `nobody` when started as root.
-4. Network namespace without interfaces (`unshare -n`) when the host allows it; the isolation level actually
-   achieved is recorded with every result.
+4. Kernel filter (seccomp, installed by the worker itself, needs no privileges, works in an unprivileged container):
+   strategy code runs only in processes that can compute, allocate memory and write their reply. Opening files,
+   sockets, new processes, signals, reading other processes and new executable memory are refused by the kernel, also
+   for native code. Mandatory: on a host that cannot enforce it, nothing runs (`SandboxUnavailable`).
+5. Network namespace without interfaces (`unshare -n`) when the host allows it; the isolation level actually
+   achieved is recorded with every result (Docker's default profile does not allow it).
 The worker is persistent for one evaluation: data and code are loaded once, then exposures for (params, prefix
 length) requests are computed. Outputs are validated (finite, in [0, 1], aligned index).
 """
@@ -53,6 +57,11 @@ class SandboxViolation(ValueError):
 
 class SandboxError(RuntimeError):
     pass
+
+
+class SandboxUnavailable(RuntimeError):
+    """The host cannot provide the mandatory isolation. Not a SandboxError: the strategy code is not at fault, so it
+    must not be sent back to the AI for repair."""
 
 
 def check_code(code: str) -> dict[str, list]:
@@ -171,9 +180,13 @@ class SandboxWorker:
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                      cwd=self.dir, env=env, preexec_fn=limits, text=True)
         hello = self._read()
-        if not hello.get("ok"):
+        if hello.get("unavailable"):
+            self.close()
+            raise SandboxUnavailable(f"sandbox isolation unavailable: {hello.get('error')}")
+        if hello.get("ok") is not True or hello.get("seccomp") is not True:
             self.close()
             raise SandboxError(f"sandbox failed to start: {hello.get('error')}")
+        self.isolation["seccomp"] = True
         self.net_probe = hello.get("net_probe")
 
     def _read(self) -> dict:
@@ -187,7 +200,15 @@ class SandboxWorker:
             err = self.proc.stderr.read()[-2000:] if self.proc.stderr else ""
             self.close()
             raise SandboxError(f"sandbox exited (code {self.proc.poll()}): {err}")
-        return json.loads(line)
+        try:
+            out = json.loads(line)
+        except (ValueError, RecursionError) as exc:
+            self.close()
+            raise SandboxError("malformed sandbox reply") from exc
+        if not isinstance(out, dict):
+            self.close()
+            raise SandboxError("malformed sandbox reply")
+        return out
 
     def exposure(self, params: dict, n_rows: int) -> np.ndarray:
         n, ix = int(n_rows), self.full.index
@@ -203,9 +224,14 @@ class SandboxWorker:
         out = self._read()
         if not out.get("ok"):
             raise SandboxError(f"strategy error: {out.get('error')}")
-        v = np.asarray(out["values"], dtype=float)
-        if len(v) != n_rows:
-            raise SandboxError(f"exposure length {len(v)} != {n_rows}")
+        try:
+            v = np.asarray(out["values"], dtype=float)
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            raise SandboxError("malformed sandbox reply") from exc
+        if v.shape != (n,):
+            raise SandboxError(f"exposure shape {v.shape} != ({n},)")
+        if not ((v >= 0) & (v <= 1)).all():         # also false for NaN; the process that answered is not trusted
+            raise SandboxError("exposure outside [0, 1]")
         return v
 
     def close(self) -> None:
@@ -218,6 +244,26 @@ class SandboxWorker:
         except Exception:  # noqa: BLE001
             pass
         shutil.rmtree(self.dir, ignore_errors=True)
+
+
+_CHECK = "PARAMS = {'n': [1]}\ndef signal(df, n):\n    return df['close'] * 0 + 1\n"
+_verified: dict | None = None
+
+
+def verify_isolation(*, fresh: bool = False) -> dict:
+    """Start one worker with a trivial built-in strategy and return the isolation it achieved. Raises
+    SandboxUnavailable when AI-written code must not run on this host. A success is remembered for this process."""
+    global _verified
+    if _verified is None or fresh:
+        df = pd.DataFrame({c: [1.0, 1.0] for c in SANDBOX_COLUMNS},
+                          index=pd.date_range("2020-01-01", periods=2, tz="UTC"))
+        w = SandboxWorker(_CHECK, df, cpu_seconds=60)
+        try:
+            w.exposure({"n": 1}, 2)
+            _verified = {**w.isolation, "net_probe": w.net_probe}
+        finally:
+            w.close()
+    return dict(_verified)
 
 
 class SandboxedStrategy(Strategy):

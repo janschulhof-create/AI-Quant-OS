@@ -1,6 +1,9 @@
 """Sandbox worker process (runs isolated; see sandbox.py). Protocol: one JSON request per stdin line (parameters and
 only the bars this request may see), one JSON response per stdout line. Never imports aiq, never reads the
-environment for secrets."""
+environment for secrets.
+
+Strategy code never runs in this process itself, only in forked children that first install a kernel filter (seccomp)
+they cannot remove: even native code gets no files, sockets, processes or signals. It needs no privileges."""
 import json
 import os
 import sys
@@ -22,12 +25,26 @@ sys.modules["pyarrow"] = None
 
 import base64  # noqa: E402
 import builtins  # noqa: E402
+import ctypes  # noqa: E402
+import errno  # noqa: E402
+import importlib  # noqa: E402
 import math  # noqa: E402
+import platform  # noqa: E402
 import resource  # noqa: E402
 import warnings  # noqa: E402
 
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
+
+# The kernel filter forbids opening files, so whatever pandas would import on first use is imported up front.
+for _name in ("_strptime", "numpy.char", "numpy.fft", "numpy.linalg", "numpy.ma", "numpy.polynomial", "numpy.random",
+              "numpy.rec", "numpy.strings", "pandas.core.methods.describe", "pandas.core.methods.to_dict",
+              "pandas.core.reshape.reshape", "pandas.io.formats.format", "pandas.io.formats.info",
+              "pandas.io.formats.string", "scipy.interpolate", "scipy.signal", "scipy.sparse", "scipy.stats"):
+    try:
+        importlib.import_module(_name)
+    except ImportError:         # optional, or moved in another version: only the feature that needs it is missing
+        pass
 
 ALLOWED = {"numpy": np, "pandas": pd, "math": math}
 SAFE = ["abs", "all", "any", "bool", "dict", "enumerate", "filter", "float", "int", "isinstance", "len", "list", "map",
@@ -85,6 +102,76 @@ IO_WRITERS = {"to_csv", "to_excel", "to_parquet", "to_feather", "to_hdf", "to_js
               "to_string"}
 
 
+class KernelFilterError(RuntimeError):
+    """This host cannot enforce the kernel filter; no strategy code may run."""
+
+
+# Everything a child needs after start-up: compute, memory, its already open pipe. The rest fails with EPERM.
+# name: (x86_64, aarch64)
+SYSCALLS = {
+    "read": (0, 63), "write": (1, 64), "close": (3, 57), "fstat": (5, 80), "lseek": (8, 62), "munmap": (11, 215),
+    "brk": (12, 214), "mremap": (25, 216), "madvise": (28, 233), "rt_sigaction": (13, 134),
+    "rt_sigprocmask": (14, 135), "rt_sigreturn": (15, 139), "sigaltstack": (131, 132), "restart_syscall": (219, 128),
+    "sched_yield": (24, 124), "sched_getaffinity": (204, 123), "futex": (202, 98), "rseq": (334, 293),
+    "getpid": (39, 172), "gettid": (186, 178), "getcpu": (309, 168), "getrusage": (98, 165), "sysinfo": (99, 179),
+    "gettimeofday": (96, 169), "clock_gettime": (228, 113), "clock_getres": (229, 114), "nanosleep": (35, 101),
+    "clock_nanosleep": (230, 115), "getrandom": (318, 278), "exit": (60, 93), "exit_group": (231, 94),
+}
+NO_EXEC_MEMORY = {"mmap": (9, 222), "mprotect": (10, 226)}      # allowed without PROT_EXEC: no new native code
+# Must be refused once the filter is active. The arguments are harmless if a call gets through.
+PROBES = {"openat": (257, 56), "socket": (41, 198), "clone": (56, 220), "execve": (59, 221), "kill": (62, 129),
+          "process_vm_readv": (310, 270), "io_uring_setup": (425, 425)}
+ARCHES = {"x86_64": (0, 0xC000003E), "aarch64": (1, 0xC00000B7)}
+
+
+class _Insn(ctypes.Structure):
+    _fields_ = [("code", ctypes.c_ushort), ("jt", ctypes.c_ubyte), ("jf", ctypes.c_ubyte), ("k", ctypes.c_uint32)]
+
+
+class _Prog(ctypes.Structure):
+    _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.POINTER(_Insn))]
+
+
+def _kernel_filter():
+    """Prepare the filter (before the audit hook forbids native calls). Returns `install()` for a forked child: it
+    applies the filter to that process for good, checks that the kernel enforces it, and raises otherwise."""
+    if sys.platform != "linux" or platform.machine() not in ARCHES or sys.maxsize < 2**32:
+        raise KernelFilterError(f"no kernel filter for {sys.platform} {platform.machine()}")
+    col, audit_arch = ARCHES[platform.machine()]
+    ld, jeq, jset, ret = 0x20, 0x15, 0x45, 0x06                 # classic BPF: load word, jump if equal / bits set
+    allow, deny, kill = 0x7FFF0000, 0x00050000 | errno.EPERM, 0x80000000
+    code = [(ld, 0, 0, 4), (jeq, 1, 0, audit_arch), (ret, 0, 0, kill), (ld, 0, 0, 0)]    # foreign ABI: killed
+    for nr in SYSCALLS.values():
+        code += [(jeq, 0, 1, nr[col]), (ret, 0, 0, allow)]
+    mem = [nr[col] for nr in NO_EXEC_MEMORY.values()]
+    code += [(jeq, 2, 0, mem[0]), (jeq, 1, 0, mem[1]), (ret, 0, 0, deny),
+             (ld, 0, 0, 16 + 2 * 8), (jset, 0, 1, 4), (ret, 0, 0, deny), (ret, 0, 0, allow)]     # prot & PROT_EXEC
+    insns = (_Insn * len(code))(*code)
+    prog = _Prog(len(code), insns)
+    libc = ctypes.CDLL(None)
+    prctl, syscall, errno_at = libc.prctl, libc.syscall, libc.__errno_location
+    prctl.argtypes, prctl.restype = [ctypes.c_int] + [ctypes.c_ulong] * 4, ctypes.c_int
+    syscall.argtypes, syscall.restype = [ctypes.c_long] * 7, ctypes.c_long
+    errno_at.restype = ctypes.POINTER(ctypes.c_int)
+    path = ctypes.create_string_buffer(b"/dev/null")
+    address, null = ctypes.addressof(prog), ctypes.addressof(path)
+    parent = os.getpid()                                        # the runner: parent of every strategy process
+    args = {"openat": (-100, null, 0), "socket": (2, 1, 0), "clone": (0x10000,), "kill": (parent, 0),
+            "process_vm_readv": (parent,)}                      # CLONE_THREAD alone is invalid
+    probes = {name: (nr[col], *args.get(name, ()), *[0] * 6)[:7] for name, nr in PROBES.items()}
+    probes["mmap executable"] = (NO_EXEC_MEMORY["mmap"][col], 0, 4096, 5, 0x22, -1, 0)
+
+    def install() -> None:
+        # PR_SET_NO_NEW_PRIVS (lets an unprivileged process install a filter), then PR_SET_SECCOMP / MODE_FILTER
+        if prctl(38, 1, 0, 0, 0) != 0 or prctl(22, 2, address, 0, 0) != 0:
+            raise KernelFilterError(f"seccomp filter refused by this host (errno {errno_at()[0]})")
+        for name, call in probes.items():
+            if syscall(*call) != -1 or errno_at()[0] != errno.EPERM:
+                raise KernelFilterError(f"seccomp filter does not block {name}")
+    install.keep = (insns, prog, path)        # raw addresses do not keep these buffers alive
+    return install
+
+
 def _frame(req: dict) -> pd.DataFrame:
     n, cols = int(req["n"]), req["columns"]
     data = np.frombuffer(base64.b64decode(req["data"]), dtype="<f8").reshape(len(cols), n)
@@ -95,23 +182,33 @@ def _frame(req: dict) -> pd.DataFrame:
     return pd.DataFrame({c: data[i].copy() for i, c in enumerate(cols)}, index=index)
 
 
-def _answer(signal, line: str) -> str:
-    try:
-        req = json.loads(line)
-        part = _frame(req)
-        s = signal(part, **req["params"])
-        s = pd.Series(s, index=part.index) if not isinstance(s, pd.Series) else s.reindex(part.index)
-        v = s.astype(float).replace([np.inf, -np.inf], np.nan).fillna(0.0).clip(0.0, 1.0).to_numpy()
-        return json.dumps({"ok": True, "values": [round(float(x), 10) for x in v]})
-    except BaseException as exc:  # noqa: BLE001
-        return json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"[:2000]})
+MAX_REPLY = 64 << 20
 
 
-def _isolated(signal, line: str, devnull: int) -> str:
-    """Answer one request in a forked child, so strategy code cannot carry state from one request to the next. A
-    module-level cache filled from the full history would otherwise hand future values to the shorter prefixes of
-    the look-ahead check and pass it. The child's stdout / stderr go nowhere: it can neither forge a reply nor block
-    on a full pipe. The CPU budget stays a total over all requests."""
+def _load(code):
+    """Execute the strategy module (inside a strategy process) and return its signal function."""
+    safe = {k: getattr(builtins, k) for k in SAFE if hasattr(builtins, k)}
+    safe["__import__"] = _import
+    g = {"__builtins__": safe, "__name__": "strategy"}
+    exec(code, g)  # noqa: S102  # nosec B102 - AST-checked code, isolated process
+    return g["signal"]
+
+
+def _answer(code, line: str) -> dict:
+    req = json.loads(line)
+    part = _frame(req)
+    s = _load(code)(part, **req["params"])
+    s = pd.Series(s, index=part.index) if not isinstance(s, pd.Series) else s.reindex(part.index)
+    v = s.astype(float).replace([np.inf, -np.inf], np.nan).fillna(0.0).clip(0.0, 1.0).to_numpy()
+    return {"ok": True, "values": [round(float(x), 10) for x in v]}
+
+
+def _isolated(work, install, devnull: int) -> str:
+    """Run `work` in a forked child under the kernel filter and return its one-line JSON reply. One child per request:
+    strategy code cannot carry state from one request to the next. A module-level cache filled from the full history
+    would otherwise hand future values to the shorter prefixes of the look-ahead check and pass it. The child holds
+    nothing but its reply pipe: it can neither read later requests nor write to the real output. The CPU budget stays
+    a total over all requests."""
     used = sum(resource.getrusage(resource.RUSAGE_CHILDREN)[:2])
     soft, hard = resource.getrlimit(resource.RLIMIT_CPU)
     if soft != resource.RLIM_INFINITY and used >= soft:
@@ -120,52 +217,65 @@ def _isolated(signal, line: str, devnull: int) -> str:
     pid = os.fork()
     if pid == 0:
         try:
-            os.close(r)
-            os.dup2(devnull, 1)
-            os.dup2(devnull, 2)
+            for fd in (0, 1, 2):
+                os.dup2(devnull, fd)
+            os.dup2(w, 3)
+            os.closerange(4, 64)                                # RLIMIT_NOFILE is 64
             if soft != resource.RLIM_INFINITY:
                 resource.setrlimit(resource.RLIMIT_CPU, (max(1, int(soft - used)), hard))
-            with os.fdopen(w, "w") as fh:
-                fh.write(_answer(signal, line))
+            try:
+                install()
+                reply = work()
+            except BaseException as exc:  # noqa: BLE001
+                reply = {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:2000]}
+            data = json.dumps(reply).encode()
+            while data:
+                data = data[os.write(3, data):]
         finally:
             os._exit(0)
     os.close(w)
-    with os.fdopen(r) as fh:
-        reply = fh.read()
+    with os.fdopen(r, "rb") as fh:
+        raw = fh.read(MAX_REPLY + 1)
     _, status = os.waitpid(pid, 0)
-    if status != 0 or not reply:
+    if status != 0 or not raw:
         return json.dumps({"ok": False, "error": f"strategy process died (wait status {status})"})
+    reply = raw.decode("ascii", "replace")
+    # exactly one line: a second one would be taken for the answer to the next request
+    if len(raw) > MAX_REPLY or not (reply.isascii() and reply.isprintable()):
+        return json.dumps({"ok": False, "error": "malformed reply from the strategy process"})
     return reply
 
 
 def main(workdir: str) -> None:
     out = sys.stdout
+
+    def say(line: str) -> None:
+        out.write(line + "\n")
+        out.flush()
     try:
-        import socket
-        try:
-            socket.create_connection(("1.1.1.1", 443), timeout=2).close()
-            probe = "network reachable"
-        except OSError as exc:
-            probe = f"network blocked ({type(exc).__name__})"
-        del socket
-        code = open(os.path.join(workdir, "code.py")).read()
-        devnull = os.open(os.devnull, os.O_WRONLY)
+        devnull = os.open(os.devnull, os.O_RDWR)
+        install = _kernel_filter()
+        code = compile(open(os.path.join(workdir, "code.py")).read(), "strategy.py", "exec")
         warnings.simplefilter("ignore")
         _lock_down()
-        safe = {k: getattr(builtins, k) for k in SAFE if hasattr(builtins, k)}
-        safe["__import__"] = _import
-        g = {"__builtins__": safe, "__name__": "strategy"}
-        exec(compile(code, "strategy.py", "exec"), g)  # noqa: S102  # nosec B102 - AST-checked code, isolated process
-        signal = g["signal"]
+        # first without any strategy code, so this answer can be trusted
+        check = json.loads(_isolated(lambda: {"ok": True}, install, devnull))
+        if not check["ok"]:
+            raise KernelFilterError(check["error"])
     except BaseException as exc:  # noqa: BLE001
-        out.write(json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"[:2000]}) + "\n")
-        out.flush()
+        say(json.dumps({"ok": False, "unavailable": True, "error": f"{type(exc).__name__}: {exc}"[:2000]}))
         return
-    out.write(json.dumps({"ok": True, "net_probe": probe}) + "\n")
-    out.flush()
+
+    def load() -> dict:
+        _load(code)
+        return {"ok": True}
+    loaded = _isolated(load, install, devnull)
+    if loaded != json.dumps({"ok": True}):
+        say(loaded)
+        return
+    say(json.dumps({"ok": True, "seccomp": True, "net_probe": "network blocked (seccomp, EPERM)"}))
     for line in sys.stdin:
-        out.write(_isolated(signal, line, devnull) + "\n")
-        out.flush()
+        say(_isolated(lambda line=line: _answer(code, line), install, devnull))
 
 
 if __name__ == "__main__":

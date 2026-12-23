@@ -97,6 +97,8 @@ def main(argv: list[str] | None = None) -> int:
     pp = sub.add_parser("promotion", help="paper-promotion gate decisions from the ledger (read-only)")
     pp.add_argument("strategy_id", nargs="?")
     sub.add_parser("secret-scan", help="scan git-tracked files for secret-shaped strings (exit 3 if any)")
+    sub.add_parser("sandbox-check", help="verify the isolation of AI-written strategy code on this host (exit 1 if the "
+                                         "mandatory kernel filter is missing)")
     rp = sub.add_parser("report", help="write the daily / weekly / monthly operating report (default: last closed period)")
     rp.add_argument("period", choices=["daily", "weekly", "monthly", "due"])
     rp.add_argument("--label", default=None, help="e.g. 2026-12-11, 2026-W50, 2026-11")
@@ -447,6 +449,12 @@ def main(argv: list[str] | None = None) -> int:
     elif a.cmd == "ml":
         from .machine_learning.cli_ml import ml_cli
         return ml_cli(s, a)
+    elif a.cmd == "sandbox-check":
+        from .research.sandbox import SandboxError, SandboxUnavailable, verify_isolation
+        try:
+            print(json.dumps(verify_isolation(fresh=True), indent=2))
+        except (SandboxError, SandboxUnavailable) as exc:
+            raise SystemExit(f"AI-written code must not run on this host: {exc}") from exc
     elif a.cmd == "secret-scan":
         import subprocess
 

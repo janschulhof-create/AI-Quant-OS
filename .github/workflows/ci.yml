@@ -147,6 +147,8 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/command-center)" = 401
           curl -fsS http://127.0.0.1:8000/login/ | grep -q "AI Quant OS"
           curl -fsSI http://127.0.0.1:8000/ | grep -qi "content-security-policy: default-src 'self'; script-src 'self' 'sha256-"
+      - name: AI-code sandbox is isolated by the kernel in the unprivileged container
+        run: docker compose run --rm --no-deps -T orchestrator /app/.venv/bin/aiq sandbox-check
       - name: Live trading refused inside the container
         run: |
           docker compose run --rm --no-deps -e AIQ_LIVE_TRADING_ENABLED=true orchestrator /app/.venv/bin/aiq status && exit 1 || echo "refused as expected"

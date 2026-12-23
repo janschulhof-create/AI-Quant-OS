@@ -46,6 +46,11 @@ and the meaning of an owner action, so it is a separate change.
   sockets either way, but it is a Python-level control, not a kernel one; seccomp / Landlock would be stronger.
 - Real-data tests were skipped locally (no datasets in the container); CI builds them.
 
+## Dependency exception
+CVE-2026-92786 (LightGBM up to 4.7.0, no fixed version) is ignored in the CI vulnerability scan with owner approval
+(decision card, 2026-12-23). The flaw needs a crafted model file and SHAP prediction, which this code never requests.
+Every other advisory still fails the check. Remove the exception when a fixed release exists.
+
 ## Tests
 `tests/integration/test_review_regressions.py`. Of the first 24 tests, 20 fail on `98f8e31` (the rest are controls);
 the later ones cover the second round.

@@ -112,3 +112,6 @@ The review found 2 high, 7 medium and 9 low findings. All are fixed, with regres
   controls). Choosing and paying for it is the owner's decision.
 - The laptop deployment is still on an older `main` (migrations 0011–0013 pending). It is updated through the
   owner's Remote Control session.
+
+## Merge record
+PR #28 was squash-merged as `98f8e31` with owner approval on 2026-12-19 (tested head `e6e1265`, CI green).

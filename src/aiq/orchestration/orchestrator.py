@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -20,6 +20,10 @@ from ..registry.db import Base, _clean, utcnow
 from .task_store import DepthExceeded, LeaseLost, TaskRow, TaskStore
 
 log = logging.getLogger("aiq.orchestrator")
+
+
+# Short tasks that must not wait behind hours of research (paper trading safety, alerts, health).
+TIME_CRITICAL_KINDS = frozenset({"paper_step", "paper_reconcile", "notify_dispatch", "system_health"})
 
 
 class AgentStateRow(Base):
@@ -112,6 +116,8 @@ class Orchestrator:
                 self.store.heartbeat(task.id, task.lease_token, self.lease_seconds)
             except LeaseLost:
                 return
+            except Exception as exc:  # noqa: BLE001 - a transient database error must not end the renewal
+                log.warning("lease renewal of task %s failed, retrying: %s", task.id, type(exc).__name__)
 
     def recover(self) -> int:
         n = self.store.release_owned(self.worker_id)
@@ -174,18 +180,54 @@ class Orchestrator:
     def run_forever(self, poll_seconds: float = 5.0, tick: Callable[[datetime], None] | None = None,
                     heartbeat_path: str | None = None) -> None:
         """Main loop. `tick` (e.g. Scheduler.tick) runs each iteration. Stops cleanly after in-flight tasks.
-        `heartbeat_path`: a file touched every iteration, read by the container health check (`aiq health`)."""
-        while not self._stop.is_set():
-            if heartbeat_path:
+        `heartbeat_path`: a file touched every iteration, read by the container health check (`aiq health`).
+        Slots are refilled as they free up, so a long research task never holds back the others; one extra slot is
+        reserved for TIME_CRITICAL_KINDS even while every normal slot is busy."""
+        inflight: dict[Future, tuple[str, bool]] = {}
+        with ThreadPoolExecutor(max_workers=self.concurrency + 1) as pool:
+            while not self._stop.is_set():
+                claimed, ok = 0, True
+                # errors (e.g. a database outage) never end the loop: leaving it would wait for the in-flight tasks
+                # while nothing else runs. The heartbeat stays stale until an iteration succeeds, so it is visible.
                 try:
-                    with open(heartbeat_path, "w") as fh:
-                        fh.write(datetime.now(UTC).isoformat())
-                except OSError as exc:  # never fatal: the health check reports the stale heartbeat
-                    log.warning("heartbeat file %s not writable: %s", heartbeat_path, exc)
-            if tick:
-                tick(datetime.now(UTC))
-            if not self.run_once():
-                self._stop.wait(poll_seconds)
+                    if tick:
+                        tick(datetime.now(UTC))
+                except Exception:  # noqa: BLE001
+                    ok = False
+                    log.exception("scheduler tick failed; retrying")
+                try:
+                    claimed = self._fill(pool, inflight)
+                except Exception:  # noqa: BLE001
+                    ok = False
+                    log.exception("claiming tasks failed; retrying")
+                if heartbeat_path and ok:
+                    try:
+                        with open(heartbeat_path, "w") as fh:
+                            fh.write(datetime.now(UTC).isoformat())
+                    except OSError as exc:  # never fatal: the health check reports the stale heartbeat
+                        log.warning("heartbeat file %s not writable: %s", heartbeat_path, exc)
+                if not claimed and inflight:
+                    wait(inflight, timeout=poll_seconds, return_when=FIRST_COMPLETED)
+                elif not claimed:
+                    self._stop.wait(poll_seconds)
+
+    def _fill(self, pool: ThreadPoolExecutor, inflight: dict[Future, tuple[str, bool]]) -> int:
+        """Reap finished tasks and claim new ones into free slots. Values: (task id, reserved lane)."""
+        for f in [f for f in inflight if f.done()]:
+            del inflight[f]
+            if f.exception() is not None:   # e.g. the lease was lost while recording a failure: it is reclaimed later
+                log.error("task execution error: %s", f.exception())
+        n = 0
+        critical = [k for k in self.handlers if k in TIME_CRITICAL_KINDS]
+        for reserved, kinds, size in ((False, list(self.handlers), self.concurrency), (True, critical, 1)):
+            free = size - sum(1 for _, r in inflight.values() if r is reserved)
+            if self._stop.is_set() or free <= 0 or not kinds:
+                continue
+            running = {tid for tid, _ in inflight.values()}
+            for t in self.store.claim(self.worker_id, kinds, self.lease_seconds, free, exclude=running):
+                inflight[pool.submit(self._execute, t)] = (t.id, reserved)
+                n += 1
+        return n
 
     def stop(self) -> None:
         self._stop.set()

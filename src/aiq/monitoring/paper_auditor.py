@@ -40,6 +40,15 @@ class PaperAuditor:
         from .degradation import DegradationMonitor
         self.degradation = DegradationMonitor(engine.sf, engine.config_dir, costs)
 
+    def _window(self, r: PaperEnrollmentRow, now: datetime) -> pd.DataFrame:
+        """The whole forward window plus indicator warm-up. The engine's fixed decision lookback is shorter than the
+        pre-registered looks on 1h/4h (90 d of 1h = 2160 bars), which made them undecidable."""
+        from ..market_data.models import TIMEFRAME_FREQ
+        from ..portfolio.champion_challenger import WARMUP_BARS
+        freq = pd.Timedelta(TIMEFRAME_FREQ[r.timeframe])
+        bars = int(np.ceil((pd.Timestamp(now) - pd.Timestamp(_aware(r.forward_start))) / freq))
+        return self.e.feed.closed_bars(r.symbol, r.timeframe, now, max(bars, 0) + WARMUP_BARS)
+
     def _prospective(self, r: PaperEnrollmentRow, now: datetime) -> dict:
         """Pre-registered prospective decision for the enrolment's frozen configuration (see validation/prospective)."""
         from ..validation.prospective import (
@@ -57,7 +66,7 @@ class PaperAuditor:
             if reg is None:            # enrolled before prospective validation existed: freeze now, start after now
                 reg = pv.register(running)
             try:
-                df = self.e._bars(r.symbol, r.timeframe, now)
+                df = self._window(r, now)
             except FeedUnavailable as exc:
                 return {"status": "DATA_UNAVAILABLE", "registration": reg.id, "reasons": [str(exc)]}
             strat = ComposedStrategy(StrategySpec(**r.spec), **r.params)
@@ -76,13 +85,8 @@ class PaperAuditor:
     def _degradation(self, r: PaperEnrollmentRow, now: datetime) -> dict:
         """Sequential degradation check of the frozen configuration; WATCH is announced once per episode."""
         before = self.degradation.last_status(r.strategy_id)
-        from ..market_data.models import TIMEFRAME_FREQ
-        from ..portfolio.champion_challenger import WARMUP_BARS
-        freq = pd.Timedelta(TIMEFRAME_FREQ[r.timeframe])
-        # the whole forward window plus warm-up, so the statistic always starts at the forward start
-        lookback = max(int(np.ceil((pd.Timestamp(now) - pd.Timestamp(_aware(r.forward_start))) / freq)), 0) + WARMUP_BARS
         try:
-            df = self.e.feed.closed_bars(r.symbol, r.timeframe, now, lookback)
+            df = self._window(r, now)
             strat = ComposedStrategy(StrategySpec(**r.spec), **r.params)
         except FeedUnavailable as exc:
             return {"status": "DATA_UNAVAILABLE", "reason": str(exc)}
@@ -152,7 +156,7 @@ class PaperAuditor:
             res["paper_drawdown_pct_of_allocation"] = dd_pct
             res["paper_execution"] = self._paper_execution(r.strategy_id, r.weight)
             try:
-                df = self.e._bars(r.symbol, r.timeframe, now)
+                df = self._window(r, now)
                 strat = ComposedStrategy(StrategySpec(**r.spec), **r.params)
                 res["forward_validation"] = forward_validate(
                     strat, df, r.timeframe, pd.Timestamp(_aware(r.forward_start)),

@@ -1,6 +1,9 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-23. Full-code review fixes (branch `claude/project-thread-p0dgku`, on main `98f8e31`): `uv run pytest` on PostgreSQL 16, run as three parallel parts on separate databases, **0 failed**; skips are the 3 real-data tests (datasets not built in this container) and the 2 opt-in real Claude API tests. 697 passed, 5 skipped. New `tests/integration/test_review_regressions.py` (SYNTHETIC data); ruff clean. Findings: `docs/evidence/CODE_REVIEW_2026-12-23.md`.
+
+## Run before that
 - Date: 2026-12-19. VPS readiness (branch `claude/vps-readiness`, on main `032a463`): `uv run pytest` on PostgreSQL 16 + real datasets **664 passed, 2 skipped, 0 failed** (skips: the 2 opt-in real Claude API tests); new `tests/unit/test_vps_scripts.py` (8, SIMULATED host with labelled command shims); ruff and shellcheck clean. Staging run in CI: `docs/evidence/VPS_READINESS_ACCEPTANCE.md`.
 
 ## Run before that

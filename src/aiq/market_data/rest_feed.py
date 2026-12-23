@@ -57,7 +57,8 @@ class BinancePublicRestFeed:
                 frames.append(pd.DataFrame(
                     {"open": [float(x[1]) for x in rows], "high": [float(x[2]) for x in rows],
                      "low": [float(x[3]) for x in rows], "close": [float(x[4]) for x in rows],
-                     "volume": [float(x[5]) for x in rows]},
+                     "volume": [float(x[5]) for x in rows], "quote_volume": [float(x[7]) for x in rows],
+                     "trades": [int(x[8]) for x in rows]},
                     index=pd.DatetimeIndex(pd.to_datetime([int(x[0]) for x in rows], unit="ms", utc=True),
                                            name="ts")))
                 remaining -= len(rows)

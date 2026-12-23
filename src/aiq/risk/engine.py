@@ -2,11 +2,18 @@
 auditable reasons. Fails closed on missing data."""
 from __future__ import annotations
 
+import math
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Literal
 
 from pydantic import BaseModel, Field
+
+MAX_CLOCK_SKEW_SECONDS = 60      # a bar that closes later than this after `now` is bad data, not fresh data
+
+
+def _finite(*xs: float | None) -> bool:
+    return all(x is not None and math.isfinite(x) for x in xs)
 
 
 class RiskLimits(BaseModel):
@@ -105,18 +112,32 @@ class RiskEngine:
             r.append("duplicate client_order_id")
         if self.kill.mode is not Mode.NORMAL and not (reducing and self.kill.mode is Mode.FLATTEN):
             r.append(f"kill switch engaged: {self.kill.mode.value}")
+        if not _finite(o.quantity, *(x for x in (o.stop_price, o.limit_price) if x is not None)):
+            r.append("non-finite order quantity or price (fail closed)")   # model_copy() skips model validation
         price = p.prices.get(o.symbol)
         bar_t = m.last_bar_close_time.get(o.symbol)
         max_age = L.max_data_age_seconds.get(o.timeframe)
-        if price is None or price <= 0:
+        if not _finite(price) or price <= 0:
             r.append("missing price (fail closed)")
         if bar_t is None or max_age is None:
             r.append("missing market data timestamp or freshness limit (fail closed)")
         elif (now - bar_t).total_seconds() > max_age:
             r.append(f"stale market data: {(now - bar_t).total_seconds():.0f}s > {max_age}s")
-        if p.equity <= 0:
+        elif (now - bar_t).total_seconds() < -MAX_CLOCK_SKEW_SECONDS:
+            r.append("market data timestamp lies in the future (fail closed)")
+        # NaN compares False with every limit, so non-finite inputs must be rejected explicitly
+        if not _finite(p.equity) or p.equity <= 0:
             r.append("non-positive equity")
-        if r and (price is None or p.equity <= 0):
+        if not _finite(p.cash, *p.positions.values()):
+            r.append("non-finite cash or position (fail closed)")
+        if not reducing:
+            if not _finite(p.day_start_equity, p.peak_equity) or p.day_start_equity <= 0 or p.peak_equity <= 0:
+                r.append("missing or non-positive equity reference (fail closed)")
+            unpriced = sorted(s for s, q in p.positions.items()
+                              if q and not (_finite(p.prices.get(s)) and p.prices[s] > 0))
+            if unpriced:
+                r.append(f"held positions without a valid price: {unpriced} (exposure unknown, fail closed)")
+        if any("fail closed" in x or x == "non-positive equity" for x in r):
             return self._decide(r, now, o)
         held = p.positions.get(o.symbol, 0.0)
         notional = o.quantity * price
@@ -175,7 +196,7 @@ class RiskEngine:
         if self.kill.mode is Mode.CANCEL_AND_HALT and not protective:
             r.append("kill switch engaged: CANCEL_AND_HALT (only protective stops may be placed)")
         held = p.positions.get(o.symbol, 0.0)
-        if held <= 0:
+        if not _finite(held, reserved_sells) or held <= 0:
             r.append("no position to reduce")
         if o.quantity > held - reserved_sells + 1e-9:
             r.append(f"sell {o.quantity} exceeds free holding {held - reserved_sells} (would open a short)")

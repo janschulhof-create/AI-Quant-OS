@@ -20,7 +20,7 @@ LAST = pd.Timestamp("2026-12-13 11:00", tz="UTC")
 def bars(n=300, tf="1h", end=LAST):
     idx = pd.date_range(end=end, periods=n, freq=tf, tz="UTC", name="ts")
     c = 100_000 * np.exp(np.cumsum(np.random.default_rng(0).normal(0, 0.003, n)))
-    return pd.DataFrame({"open": c, "high": c * 1.002, "low": c * 0.998, "close": c, "volume": 1.0}, index=idx)
+    return pd.DataFrame({"open": c, "high": c * 1.002, "low": c * 0.998, "close": c, "volume": 1.0, "quote_volume": c}, index=idx)
 
 
 def test_clean_window_passes():
@@ -80,7 +80,8 @@ def _binance_handler(d):
         assert req.url.host == "data-api.binance.vision" and "X-MBX-APIKEY" not in req.headers
         end = int(req.url.params.get("endTime", 10**15))
         limit = int(req.url.params["limit"])
-        rows = [[int(ts.value // 10**6), str(r.open), str(r.high), str(r.low), str(r.close), str(r.volume)]
+        rows = [[int(ts.value // 10**6), str(r.open), str(r.high), str(r.low), str(r.close), str(r.volume),
+                 int(ts.value // 10**6) + 3_599_999, str(r.quote_volume), 10, "0", "0", "0"]
                 for ts, r in d.iterrows() if ts.value // 10**6 <= end][-limit:]
         return httpx.Response(200, json=rows)
     return h

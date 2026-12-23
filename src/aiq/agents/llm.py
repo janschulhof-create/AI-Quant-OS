@@ -35,7 +35,16 @@ class LLMError(RuntimeError):
 
 
 class TransientProviderError(LLMError):
-    """Retryable: rate limits, overload, timeouts, connection errors."""
+    """Retryable: rate limits, overload, timeouts, connection errors. `maybe_billed`: the request may have been
+    processed although no answer arrived (timeout, lost connection), so its cost is unknown and must be assumed."""
+
+    def __init__(self, msg: str, maybe_billed: bool = False):
+        super().__init__(msg)
+        self.maybe_billed = maybe_billed
+
+
+NEVER_SENT = {"ConnectError", "ConnectTimeout", "PoolTimeout", "ProxyError", "UnsupportedProtocol",
+              "LocalProtocolError"}
 
 
 class FatalProviderError(LLMError):
@@ -176,7 +185,11 @@ class AnthropicProvider:
             )
         except (anthropic.RateLimitError, anthropic.APIConnectionError, anthropic.APITimeoutError,
                 anthropic.InternalServerError) as exc:
-            raise TransientProviderError(f"{type(exc).__name__}") from exc
+            # a connection that was never established cannot have been billed; a timeout or a drop may have been
+            # (by class name: the SDK's transport package is an implementation detail and has changed before)
+            unsent = type(exc.__cause__).__name__ in NEVER_SENT
+            raise TransientProviderError(f"{type(exc).__name__}", maybe_billed=isinstance(
+                exc, anthropic.APIConnectionError) and not unsent) from exc
         except anthropic.APIStatusError as exc:
             if exc.status_code in (408, 409, 429) or exc.status_code >= 500:
                 raise TransientProviderError(f"HTTP {exc.status_code}") from exc
@@ -383,6 +396,13 @@ class LLMGateway:
             s.flush()
             return row.id
 
+    def _reserve_or_refuse(self, agent: str, model: str, est_in: int, max_out: int, h: str) -> int:
+        try:
+            return self._reserve(agent, model, est_in, max_out, h)
+        except BudgetExceeded as exc:
+            self._record(agent=agent, model=model, status="budget_refused", request_hash=h, detail=str(exc))
+            raise
+
     def _settle(self, rid: int, **fields) -> None:
         """Replace a reservation by the actual outcome (tokens and cost as billed)."""
         with self.sf.begin() as s:
@@ -410,11 +430,7 @@ class LLMGateway:
                 self._record(agent=agent, model=model, status="cached", request_hash=h)
                 return hit
             est_in = estimate_tokens(system + user + schema_json)
-            try:
-                rid = self._reserve(agent, model, est_in, max_tokens, h)
-            except BudgetExceeded as exc:
-                self._record(agent=agent, model=model, status="budget_refused", request_hash=h, detail=str(exc))
-                raise
+            rid = self._reserve_or_refuse(agent, model, est_in, max_tokens, h)
             settled = False
             try:
                 for attempt in range(self.p.retries_per_model + 1):
@@ -425,6 +441,18 @@ class LLMGateway:
                         parsed = schema.model_validate(resp.parsed.model_dump())  # re-validate independently
                     except TransientProviderError as exc:
                         transient_seen = True
+                        if exc.maybe_billed:     # assume the worst case; a retry needs its own reservation
+                            self._settle(rid, status="transient_error", cost_usd=self.cost(model, est_in, max_tokens),
+                                         input_tokens=est_in, output_tokens=max_tokens,
+                                         latency_ms=int((time.monotonic() - t0) * 1000),
+                                         detail=f"{exc}: no answer, worst-case cost assumed"[:500])
+                            settled = True
+                            errors.append(f"{model}: {exc}")
+                            if attempt < self.p.retries_per_model:
+                                self.sleep(min(2 ** attempt, 30))
+                                rid = self._reserve_or_refuse(agent, model, est_in, max_tokens, h)
+                                settled = False
+                            continue
                         self._record(agent=agent, model=model, status="transient_error", request_hash=h,
                                      latency_ms=int((time.monotonic() - t0) * 1000), detail=str(exc)[:500])
                         errors.append(f"{model}: {exc}")

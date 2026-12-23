@@ -245,9 +245,18 @@ class SandboxWorker:
 
     def close(self) -> None:
         try:
-            os.killpg(self.proc.pid, signal.SIGKILL)   # session leader: also a per-request child it left behind
-        except ProcessLookupError:
+            self.proc.stdin.close()     # an idle worker ends by itself and reaps its supervisor
+        except OSError:
             pass
+        try:
+            clean = self.proc.wait(0.5) == 0
+        except subprocess.TimeoutExpired:
+            clean = False
+        if not clean:
+            try:
+                os.killpg(self.proc.pid, signal.SIGKILL)   # session leader: also a per-request child it left behind
+            except ProcessLookupError:
+                pass
         try:
             self.proc.wait(5)
         except Exception:  # noqa: BLE001

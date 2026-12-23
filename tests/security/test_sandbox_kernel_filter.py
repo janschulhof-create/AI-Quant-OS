@@ -285,3 +285,20 @@ def test_module_code_cannot_pose_as_a_broken_host_or_flood_the_error(monkeypatch
     with pytest.raises(SandboxError) as e:
         _run("return df['close'] * 0", monkeypatch, top=f"os.write(3, {forged!r}.encode()); os._exit(0)")
     assert len(str(e.value)) < 3000
+
+
+def test_every_request_has_its_own_supervisor_and_close_leaves_no_process(tmp_path, monkeypatch):
+    src, read = RUNNER.read_text(), "        line = sys.stdin.readline()\n"
+    assert src.count(read) == 1
+    report = '        _say(json.dumps({"ok": False, "error": f"{os.getpid()} {os.getppid()}"}))\n        return True\n'
+    (tmp_path / RUNNER.name).write_text(src.replace(read, read + "        if not line:\n            return False\n" + report))
+    monkeypatch.setattr(sandbox, "__file__", str(tmp_path / "sandbox.py"))
+    w = SandboxWorker(sandbox._CHECK, synthetic_ohlcv(n=5, seed=1))
+    seen = []
+    for _ in range(3):
+        with pytest.raises(SandboxError) as e:
+            w.exposure({"n": 1}, 5)
+        seen.append(tuple(int(x) for x in str(e.value).split()[-2:]))
+    assert len({pid for pid, _ in seen}) == 3 and {parent for _, parent in seen} == {w.proc.pid}
+    w.close()
+    assert w.proc.returncode == 0       # ended by itself, so it reaped its supervisor; not killed

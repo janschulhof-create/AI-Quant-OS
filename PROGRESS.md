@@ -1,8 +1,10 @@
 # PROGRESS
 
-_Last updated: 2026-12-23 (full-code review and fixes)_
+_Last updated: 2026-12-23 (sandbox kernel filter)_
 
 ## Completed (verified by tests or runs)
+- [x] Kernel filter (seccomp) for AI-written strategy code, effective in the unprivileged container; review (7 findings fixed) (`docs/evidence/SANDBOX_KERNEL_FILTER.md`). Pending: owner authorises the merge and the laptop update
+- [x] PR #30 squash-merged with owner approval (`8231ca7`, tested `5d3cc84`)
 - [x] Full-code review of `98f8e31`: 3 high and 7 medium findings, all fixed with regression tests (`docs/evidence/CODE_REVIEW_2026-12-23.md`); #8 (reinstating a suspended paper strategy: owner-signed, new period from zero, migration 0014) in the follow-up PR
 - [x] PR #28 squash-merged with owner approval (`98f8e31`, tested `e6e1265`)
 - [x] PR #27 squash-merged with owner approval (`032a463`, tested `8c1d7be`)

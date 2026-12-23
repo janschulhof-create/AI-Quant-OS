@@ -1,12 +1,12 @@
 """Sandbox worker process (runs isolated; see sandbox.py). Protocol: one JSON request per stdin line (parameters and
-only the bars this request may see), one line per
-answer: CPU seconds used, a space, a JSON object. Never imports aiq, never reads the
-environment for secrets.
+only the bars this request may see), one line per answer: CPU seconds used, a space, a JSON object. Never imports aiq,
+never reads the environment for secrets.
 
 Three levels of processes. This one (the template) has the libraries loaded and never sees a request or an answer. For
 each request it forks a supervisor (trusted code only), which reads the request and forks the strategy process. Strategy
-code therefore never inherits memory that held another request or its answer. The strategy process first installs a kernel filter
-(seccomp) it cannot remove: even native code gets no files, sockets, processes or signals. It needs no privileges."""
+code therefore never inherits memory that held another request or its answer. The strategy process first installs a
+kernel filter (seccomp) it cannot remove: even native code gets no files, sockets, processes or signals. It needs no
+privileges."""
 import json
 import os
 import sys

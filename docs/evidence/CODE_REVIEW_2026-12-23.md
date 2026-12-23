@@ -50,6 +50,9 @@ Fixed after PR #29 was merged (tested head `3304f4b`, squash `76e6e58`, owner ap
   (it could still fill once another strategy traded the symbol). The engine now cancels it in the next step.
 - An enrolment the engine switched off itself (configuration mismatch) is not revived.
 
+Merge record: PR #30, tested head `5d3cc84`, squash `8231ca7`, owner approval on the decision card of 2026-12-23
+(10:38 UTC), all required checks green.
+
 An independent adversarial review of this change found 3 medium and 5 low defects, no critical or high ones. All are
 fixed with tests, except where noted:
 
@@ -76,8 +79,8 @@ enrolment. Nothing can reach LIVE_CANDIDATE without a prospective PASS, and none
 
 ## Limits
 - AI strategies stay at most VALIDATED and are not re-validated periodically (`ai_skipped` reports how many).
-- Whether Docker's default profile lets the sandbox create a network namespace was not tested. The audit hook blocks
-  sockets either way, but it is a Python-level control, not a kernel one; seccomp / Landlock would be stronger.
+- Docker's default profile does not let the sandbox create a network namespace (seen on the owner's laptop). Follow-up:
+  a mandatory kernel filter, `docs/evidence/SANDBOX_KERNEL_FILTER.md`.
 - Real-data tests were skipped locally (no datasets in the container); CI builds them.
 
 ## Dependency exception

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.18.0 — 2026-12-23 (sandbox kernel filter)
+- PR #30 squash `8231ca7`: reinstated paper strategies start from zero (merge record in
+  `docs/evidence/CODE_REVIEW_2026-12-23.md`).
+- AI-written strategy code runs under a mandatory seccomp filter that also works in an unprivileged container: no files,
+  sockets, processes, signals or new native code. A host that cannot enforce it runs no AI code and makes no paid code
+  generation call. One supervisor process per request; strategy replies are validated as untrusted. `aiq sandbox-check`,
+  also in the CI `docker` job. Review: 7 findings fixed (`docs/evidence/SANDBOX_KERNEL_FILTER.md`).
+
 ## 0.17.0 — 2026-12-19 (VPS deployment readiness)
 - PR #27 squash `032a463`: verified backups and restore drills (merge record in `docs/evidence/BACKUP_DR_ACCEPTANCE.md`).
 - Read-only host readiness audit `infrastructure/vps/preflight.sh`, managed host schedule `install_cron.sh`

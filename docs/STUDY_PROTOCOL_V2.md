@@ -77,8 +77,9 @@ of 0. v2 marks open holdings to market and divides each profit by the portfolio 
   never eligible.
 - "Once per study" is enforced per ledger. A run on another database would leave no trace in this one, which is why only the
   registered ledger counts as evidence.
-- Power is limited: a modest real edge can fail. On synthetic panels an edge with a Sharpe of about 0.9 rarely passed and
-  one of about 2.5 did.
+- Power is limited: a modest real edge can fail. On synthetic panels with a planted edge, momentum passed all
+  hard gates in 1 of 6 cases at an average Sharpe of 0.9, 3 of 6 at 1.3 and 4 of 6 at 1.7. In 36 panels without an edge
+  (24 of them before the review fixes) nothing passed.
 - The paper engine trades BTC and ETH only. Paper trading a passed portfolio needs a multi-asset extension and new
   risk limits, which are an owner decision.
 

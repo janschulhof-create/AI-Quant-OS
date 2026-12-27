@@ -26,6 +26,9 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--symbols", default=None)
     r.add_argument("--timeframes", default=None)
     r.add_argument("--workers", type=int, default=4)
+    st = sub.add_parser("study", help="study protocol v2 (preregistered portfolio hypotheses): data | register | run | status")
+    st.add_argument("action", choices=["data", "register", "run", "status"])
+    st.add_argument("--offline", action="store_true", help="data: rebuild from local raw archives only")
     sub.add_parser("verify-ledger", help="verify the tamper-evident experiment ledger")
     au = sub.add_parser("autonomy", help="§26 Full Autonomy Mode: status / authorize (owner only) / revoke")
     au.add_argument("action", choices=["status", "authorize", "revoke"])
@@ -178,6 +181,26 @@ def main(argv: list[str] | None = None) -> int:
         for row in out["results"]:
             print(f"{row['strategy_id']:45s} {row['verdict']:20s} "
                   f"OOS SR={row.get('oos_sharpe', float('nan')):6.2f} fails={row.get('failed_hard', '')}")
+    elif a.cmd == "study":
+        from .market_data.panel import build_panel, load_panel
+        if a.action == "data":
+            from .config import load_yaml
+            m = build_panel(s.data_dir, load_yaml(s.config_dir / "study_v2.yaml")["data"], download=not a.offline)
+            print(json.dumps({k: v for k, v in m.items() if k != "data_config"}, indent=2, default=str))
+            return 0
+        from .registry.db import Registry, make_session_factory
+        from .research.portfolio_study import Study, StudyError
+        study = Study(Registry(make_session_factory(s.database_url)), s.config_dir)
+        try:
+            if a.action == "status":
+                out = study.status()
+            else:
+                panel = load_panel(s.data_dir)
+                out = study.register(panel) if a.action == "register" else study.run(panel)
+        except (StudyError, FileNotFoundError) as exc:
+            print(json.dumps({"error": str(exc)}))
+            return 1
+        print(json.dumps(out, indent=2, default=str))
     elif a.cmd == "market-data-check":
         from .market_data.connectivity import market_data_check
         out = market_data_check(s, a.provider)

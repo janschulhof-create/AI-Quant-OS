@@ -1,6 +1,10 @@
-# Continuous Autonomous Research Loop v1. Budgets bound compute and multiple testing, not just money.
+# Continuous Autonomous Research Loop v2. Budgets bound compute and multiple testing, not just money.
 # Changing these values does NOT change any validation threshold (config/validation.yaml) or risk limit.
-version: 1
+version: 2
+# Owner decision 2026-12-27: no NEW deterministic cycles or AI research runs on BTC/ETH. The 2023-2024 validation split was
+# reused 265 times and every further look raises the deflated-Sharpe bar (docs/STUDY_PROTOCOL_V2.md). Data refresh, paper
+# trading, reports, monitoring and work already in flight continue. Unpausing is an owner decision.
+historical_search: {paused: true, since: "2026-12-27", reason: "validation split exhausted; replaced by study protocol v2"}
 cycle_interval_seconds: 21600        # next cycle is planned this long after the previous one is finalized
 max_cycles_per_day: 4
 candidates_per_cycle: 6

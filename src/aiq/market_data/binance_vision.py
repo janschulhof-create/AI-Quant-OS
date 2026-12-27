@@ -126,8 +126,36 @@ def _expected_checksum(client: httpx.Client, key: str, checksum_path: Path) -> s
     return expected
 
 
-def download_archives(symbol: str, timeframe: str, raw_dir: Path) -> list[dict]:
+def list_symbols(quote: str = "USDT", client: httpx.Client | None = None) -> list[str]:
+    """Every spot pair the archive has ever published for `quote`, INCLUDING delisted pairs (no survivorship bias)."""
+    prefix, marker, found = "data/spot/monthly/klines/", "", set()
+    own = client is None
+    client = client or _client()
+    try:
+        for _ in range(100):
+            body = _get(client, f"{BASE_URL}?delimiter=/&prefix={prefix}&marker={marker}").decode()
+            page = re.findall(rf"<Prefix>{prefix}([^<]+)/</Prefix>", body)
+            found.update(page)
+            if "<IsTruncated>true" not in body:
+                return sorted(s for s in found if s.endswith(quote) and _SYMBOL_RE.match(s))
+            nxt = re.findall(r"<NextMarker>([^<]+)</NextMarker>", body)
+            if not nxt or nxt[0] == marker:
+                break
+            marker = nxt[0]
+    finally:
+        if own:
+            client.close()
+    raise DataIntegrityError("symbol listing did not terminate")
+
+
+def archive_month(name: str) -> str:
+    """'BTCUSDT-1d-2024-12.zip' -> '2024-12'."""
+    return name.removesuffix(".zip")[-7:]
+
+
+def download_archives(symbol: str, timeframe: str, raw_dir: Path, last_month: str | None = None) -> list[dict]:
     """Download (or reuse) every monthly archive, verifying checksums. Returns file manifest entries.
+    `last_month` ('YYYY-MM', inclusive): later archives (e.g. the sealed holdout) are never requested.
 
     Files are written atomically and one process at a time per symbol/timeframe, so a concurrent
     run never reads a partially written archive or CHECKSUM file.
@@ -138,6 +166,8 @@ def download_archives(symbol: str, timeframe: str, raw_dir: Path) -> list[dict]:
     with _client() as client, _download_lock(out_dir):
         for key in list_monthly_archives(symbol, timeframe, client):
             name = key.rsplit("/", 1)[1]
+            if last_month is not None and archive_month(name) > last_month:
+                continue
             path = out_dir / name
             expected = _expected_checksum(client, key, out_dir / (name + ".CHECKSUM"))
             if not path.exists() or hashlib.sha256(path.read_bytes()).hexdigest() != expected:

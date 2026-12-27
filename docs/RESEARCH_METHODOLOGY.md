@@ -1,5 +1,7 @@
 # RESEARCH_METHODOLOGY (protocol v1)
 
+> Since 2026-12-27 the v1 search on BTC/ETH is paused. New research follows `docs/STUDY_PROTOCOL_V2.md`.
+
 ## Data and splits
 Real Binance spot OHLCV only (see DATA_SOURCES.md). Splits are chronological and non-overlapping (`config/research.yaml`):
 development 2018-01-01 → 2022-12-31, validation 2023-01-01 → 2024-12-31, holdout 2025-01-01 → latest.

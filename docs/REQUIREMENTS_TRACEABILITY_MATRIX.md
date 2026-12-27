@@ -75,7 +75,7 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 | 7 baseline strategies | ✅ | `strategies/library.py`; real backtests in `BACKTEST_REPORT.md` |
 | Benchmarks: cash, buy & hold, SMA | ✅ | `BENCHMARKS` |
 | Exposure-/volatility-matched benchmarks | ❌ | planned |
-| Diversified portfolio evaluation | ❌ | Phase 4 (portfolio) |
+| Diversified portfolio evaluation | 🟡 | Study protocol v2: multi-asset backtester, point-in-time universe with delisted pairs, 6 preregistered portfolio hypotheses (`docs/STUDY_PROTOCOL_V2.md`, `test_study_v2.py`); not evaluated on real data yet |
 
 ## §9 Machine learning
 | Req | Status | Evidence |

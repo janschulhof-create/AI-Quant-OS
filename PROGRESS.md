@@ -1,9 +1,12 @@
 # PROGRESS
 
-_Last updated: 2026-12-23 (sandbox kernel filter)_
+_Last updated: 2026-12-27 (study protocol v2)_
 
 ## Completed (verified by tests or runs)
-- [x] Kernel filter (seccomp) for AI-written strategy code, effective in the unprivileged container; review (7 findings fixed) (`docs/evidence/SANDBOX_KERNEL_FILTER.md`). Pending: owner authorises the merge and the laptop update
+- [x] Validation failure analysis: 0 of 265 strategies pass, causes measured (`docs/evidence/VALIDATION_FAILURE_ANALYSIS_2026-12-26.md`)
+- [x] Study protocol v2 implemented and the mass search on BTC/ETH paused, owner decision 2026-12-27 (`docs/STUDY_PROTOCOL_V2.md`). Pending: merge, laptop update, registration and the single evaluation
+- [x] Kernel filter (seccomp) for AI-written strategy code, effective in the unprivileged container; review (7 findings fixed) (`docs/evidence/SANDBOX_KERNEL_FILTER.md`).
+- [x] PR #31 squash-merged with owner approval (`67c9005`, tested `9b1890e`); the owner's laptop runs it, `aiq sandbox-check` OK (seccomp true, network namespace false)
 - [x] PR #30 squash-merged with owner approval (`8231ca7`, tested `5d3cc84`)
 - [x] Full-code review of `98f8e31`: 3 high and 7 medium findings, all fixed with regression tests (`docs/evidence/CODE_REVIEW_2026-12-23.md`); #8 (reinstating a suspended paper strategy: owner-signed, new period from zero, migration 0014) in the follow-up PR
 - [x] PR #28 squash-merged with owner approval (`98f8e31`, tested `e6e1265`)

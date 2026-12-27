@@ -1,0 +1,105 @@
+# Study protocol v2: preregistered portfolio hypotheses
+
+Owner decision of 2026-12-27 (decision card): fewer hypotheses, more coins, and a pause of the mass search on BTC and ETH.
+Configuration: `config/study_v2.yaml`. Code: `src/aiq/market_data/panel.py`, `src/aiq/backtesting/portfolio.py`,
+`src/aiq/research/portfolio_study.py`. Tests: `tests/unit/test_study_v2.py`.
+
+## 1. Why
+By 2026-12-26, 265 strategies had been judged on the same two years (2023-2024) and all were rejected. After 2,747
+development trials and 265 validation looks, the deflated-Sharpe gate needs an annual Sharpe of about 3.8; the best
+strategy had 2.51 and holding BTC had 2.01. Every further look raises the bar. The evidence is in
+`docs/evidence/VALIDATION_FAILURE_ANALYSIS_2026-12-26.md`.
+
+## 2. What changes and what does not
+| | v1 loop | v2 study |
+|---|---|---|
+| Hypotheses | open-ended search with parameter grids | at most 10 per study, one fixed configuration each |
+| Assets | BTC and ETH, one per strategy | the 30 most traded other USDT pairs, held as a portfolio |
+| Evidence period | 2023-2024, reused | 2019-07 to 2024-12 on pairs this platform never evaluated |
+| Judged | after each candidate | once per study, all hypotheses together |
+| Thresholds in `config/validation.yaml` | v1 | the same file and values |
+| Holdout 2025-01-01 -> | sealed | sealed; those archives are not even downloaded for the new pairs |
+| Trading | unchanged | none: a PASS changes no lifecycle state |
+
+`historical_search.paused` in `config/research_loop.yaml` stops new deterministic cycles and AI research runs. Work
+already in flight finishes. The manual commands that spend looks on the same validation period (`aiq research`, `aiq ml study`)
+refuse to run too, and literature scans stop because only a cycle starts them. Data refresh, paper trading, reports, Market Intelligence and monitoring are not affected.
+
+## 3. Data
+- All USDT spot pairs the Binance archive ever published, delisted ones included (no survivorship bias).
+- Left out by name, never by performance: pegged coins (including wrapped BTC/ETH and gold), leveraged tokens, and BTC
+  and ETH, whose history v1 has used up. BTC is a benchmark only.
+- A pair ends when it stops trading for more than 2 days, or when the open differs from the previous close by more than
+  1.5 times (token swap). A returning ticker is a new instrument, so the two LUNA coins are never joined.
+- A holding whose pair stops trading is sold at the last close minus 10 % and costs. The rules cannot see it coming.
+- The universe is rebuilt every week from what was known then: at least 90 days old, median daily volume of at least
+  1 million USDT over 30 days, 30 largest. With fewer than 10 names the study holds cash.
+- A pair with broken prices or quote volume would be left out and listed in the registration. Base volume is not used, so
+  its known errors (BTT, five days in 2019) do not matter.
+
+## 4. Hypotheses
+Six, listed in the configuration with their source. Parameters are round values fixed in advance. No strategy return
+on these data was computed before registration. BTC/ETH/cash rotation, mentioned in the first proposal, is not
+included: it would again be judged on used data.
+
+## 5. Decision rule
+A hypothesis passes only if all hard gates hold:
+1. every applicable threshold of `config/validation.yaml` (Sharpe, profit factor, net return, net return at 2x costs,
+   deflated Sharpe, parameter stability with every parameter moved by 25 % up and down, the weakest one deciding, profit concentration, look-ahead check);
+2. a Sharpe above zero in both halves of the period (replaces walk-forward: nothing is fitted);
+3. **new:** a positive return left after removing the BTC and universe returns (Newey-West t-test), significant after a
+   Holm correction over the study. Merely holding a rising market does not pass.
+
+The soft gates compare with BTC, the universe and a volatility-matched universe. A soft failure means NEEDS_REVIEW.
+
+**Trial counting.** The deflated Sharpe counts every hypothesis ever registered under v2, and study number *j* may spend
+only `0.05 * 6 / (pi^2 j^2)` of the error budget, so starting new studies does not reset anything. The v1 trials used other
+assets and are not part of the gate, so this gate is easier than the one v1 faces today: about 1.25 instead of 3.85 in annual
+Sharpe. Their number is printed with every result. The variance used for deflation never falls below the sampling variance of a no-edge strategy.
+
+**Measurement change.** v1 counts only closed trades, so a strategy that resizes but never fully exits gets a profit factor
+of 0. v2 marks open holdings to market and divides each profit by the portfolio value at entry. v1 is unchanged.
+
+## 6. Procedure
+1. `aiq study data` downloads, verifies and stores the panel.
+2. `aiq study register` writes the digest of configuration, thresholds, code and data to the experiment ledger.
+3. `aiq study run` refuses anything that differs from the registration, and refuses a second evaluation.
+   The digest is committed to git before the run.
+4. A correction after registration needs a new `study_id`. The earlier hypotheses stay in the count.
+
+## 7. Limits
+- The coins move with BTC, so the new data are not fully independent of what v1 saw.
+- The sources and the language models used here know parts of this period. Liu, Tsyvinski and Wu, for example, studied
+  crypto returns that overlap its start. A PASS is therefore no proof; prospective validation stays mandatory.
+- Costs of 25 bps per side are an assumption. Real spreads of small coins in 2019-2020 may have been wider.
+- A true overnight price fall beyond 1.5 times would be treated as a token swap and cost only the 10 % haircut. The
+  independent review looked at all 16 splits: 15 follow a trading halt, and the one without a halt (SCR, 11 days old) was
+  never eligible.
+- "Once per study" is enforced per ledger. A run on another database would leave no trace in this one, which is why only the
+  registered ledger counts as evidence.
+- Power is limited: a modest real edge can fail. On synthetic panels with a planted edge, momentum passed all
+  hard gates in 1 of 6 cases at an average Sharpe of 0.9, 3 of 6 at 1.3 and 4 of 6 at 1.7. In 36 panels without an edge
+  (24 of them before the review fixes) nothing passed.
+- The paper engine trades BTC and ETH only. Paper trading a passed portfolio needs a multi-asset extension and new
+  risk limits, which are an owner decision.
+
+## 8. Independent review (2026-12-27)
+A separate read-only reviewer attacked the first version (`c03dc70`) on synthetic panels, before any registration. No
+critical finding and no look-ahead in the signals.
+
+The same reviewer checked the fixes (`cb5ea76`): all closed, no new critical, high or medium finding.
+
+| Severity | Finding | Status |
+|---|---|---|
+| High | A trade threshold of 1 % of the portfolio blocked small positions, so the volatility rules did not follow their targets | Fixed: relative tolerance, entries always trade; tested |
+| High | BTT was dropped because of broken base volume, which the study does not use | Fixed and tested; left-out pairs are part of the registration |
+| Medium | A panel built with other data rules could be registered | Fixed, tested |
+| Medium | The data command did not check the holdout limit | Fixed: hard limit in the code, tested |
+| Medium | Order size depended on the fill day's volume | Fixed: previous day's volume, tested |
+| Medium | A real overnight fall could be capped at the haircut | Accepted: no such case for an eligible coin in the 16 splits (section 7) |
+| Medium | Two processes could register or run at once; the trial count depended on run order | Fixed: the first record counts, all registrations count; tested |
+| Medium | "Once" holds per database only | Documented (section 7) |
+| Medium | Manual v1 commands ignored the pause | Fixed, tested |
+| Low | Zero Sharpe passed a half; library versions missing from the digest; few parameters varied; a missing pegged coin; a misleading extra figure | Fixed |
+| Low (second pass) | Harmless parameters could outvote a fragile one in the stability gate | Fixed, tested |
+| Low | The variance floor ignores earlier studies; no minimum order size; open holdings are valued without exit costs | Accepted |

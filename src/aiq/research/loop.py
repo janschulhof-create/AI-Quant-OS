@@ -127,9 +127,25 @@ class ResearchMaterialRow(Base):
     status: Mapped[str] = mapped_column(String(24), default="NEW")  # NEW | SENT_TO_LLM | AWAITING_LLM
 
 
+class HistoricalSearch(BaseModel):
+    """Owner decision switch: `paused` stops NEW deterministic cycles and AI research runs (both spend looks at the
+    reused BTC/ETH validation split). Work already in flight finishes; data, paper, reports and monitoring go on."""
+    model_config = ConfigDict(extra="forbid")
+    paused: bool = False
+    since: str = ""
+    reason: str = ""
+
+
+def search_pause(config_dir: Path) -> str | None:
+    """The reason if the owner paused the v1 search, else None. Every entry point that spends v1 validation looks asks."""
+    hs = HistoricalSearch(**load_yaml(config_dir / "research_loop.yaml").get("historical_search", {}))
+    return (hs.reason or "paused") if hs.paused else None
+
+
 class LoopConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: int
+    historical_search: HistoricalSearch = Field(default_factory=HistoricalSearch)
     cycle_interval_seconds: int = Field(ge=60)
     max_cycles_per_day: int = Field(ge=1, le=96)
     candidates_per_cycle: int = Field(ge=1, le=50)
@@ -366,6 +382,8 @@ class ResearchLoop:
 
     # ---- research_cycle -------------------------------------------------------------------------------
     def research_cycle(self, task: TaskRow) -> HandlerResult:
+        if self.cfg.historical_search.paused:      # the hourly watchdog restarts cycles once the switch is off
+            return HandlerResult({"action": "noop", "reason": f"search paused: {self.cfg.historical_search.reason}"})
         now = self.clock()
         chained = bool(task.payload.get("chained"))
         with self.sf() as s:

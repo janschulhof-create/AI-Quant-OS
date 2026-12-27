@@ -1,0 +1,404 @@
+"""Study protocol v2: a small, preregistered family of portfolio hypotheses (docs/STUDY_PROTOCOL_V2.md).
+
+`register` freezes config + code + data in the tamper-evident ledger BEFORE any result exists; `run` refuses anything
+that is not exactly what was registered and evaluates each study once. Every hypothesis ever registered under v2 stays
+in the trial count. A PASS is research evidence only: this module changes no lifecycle state and places no orders.
+The sealed holdout is not in the panel. v1 thresholds (config/validation.yaml) are read, never replaced.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from datetime import UTC, datetime
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import scipy
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from scipy import stats
+from sqlalchemy import select
+
+from ..backtesting.costs import CostModel
+from ..backtesting.metrics import deflated_sharpe, max_drawdown, sharpe
+from ..backtesting.portfolio import PortfolioResult, run_portfolio
+from ..config import load_yaml
+from ..market_data.panel import Panel
+from ..registry.db import ExperimentRow, Registry, canonical
+
+PPY = 365
+REGISTERED, STARTED, RESULT = "study_registration", "study_started", "study_result"
+SPLIT = "study_v2"
+
+
+class StudyError(RuntimeError):
+    pass
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Universe(_Strict):
+    top_n: int = Field(ge=5)
+    min_names: int = Field(ge=5)
+    volume_window_days: int = Field(ge=5)
+    min_median_quote_volume: float = Field(gt=0)
+    min_age_days: int = Field(ge=1)
+
+
+class Execution(_Strict):
+    rebalance_weekday: int = Field(ge=0, le=6)
+    fee_bps: float = Field(ge=0)
+    half_spread_bps: float = Field(ge=0)
+    slippage_bps: float = Field(ge=0)
+    max_participation: float = Field(gt=0, le=1)
+    rebalance_tolerance: float = Field(ge=0, lt=1)
+    forced_exit_haircut: float = Field(ge=0, le=1)
+    initial_cash: float = Field(gt=0)
+
+
+class Hypothesis(_Strict):
+    id: str = Field(pattern=r"^[a-z0-9_]{3,40}$")
+    rule: str
+    source: str
+    params: dict[str, int | float]      # int = days
+
+
+class StudyConfig(_Strict):
+    protocol_version: int
+    study_id: str = Field(pattern=r"^v2-\d{3}$")
+    data: dict
+    evaluation: dict[str, str]
+    universe: Universe
+    execution: Execution
+    cost_stress_multipliers: list[float]
+    statistics: dict
+    hypotheses: list[Hypothesis] = Field(min_length=1, max_length=10)
+
+    @model_validator(mode="after")
+    def _known(self) -> StudyConfig:
+        ids = [h.id for h in self.hypotheses]
+        if len(set(ids)) != len(ids) or set(ids) - set(RULES):
+            raise ValueError(f"hypothesis ids must be unique and implemented: {ids}")
+        if self.evaluation["end"][:7] > self.data["last_month"] or self.data["last_month"] >= "2025-01":
+            raise ValueError("a study never reaches into the sealed holdout (2025-01-01 ->)")
+        return self
+
+
+# ---------------------------------------------------------------------------------------------- signals (causal)
+class Signals:
+    """Causal inputs on the panel. Row t uses bars up to the close of t only."""
+
+    def __init__(self, panel: Panel, cfg: StudyConfig):
+        u = cfg.universe
+        self.close = panel.close
+        self.has_bar = panel.close.notna()
+        self.filled = panel.close.ffill(limit=int(cfg.data["max_gap_days"]))
+        self.ret = self.filled.pct_change(fill_method=None)
+        age = self.has_bar.cumsum()
+        volume = panel.quote_volume.rolling(u.volume_window_days, min_periods=u.volume_window_days // 2).median()
+        ok = self.has_bar & (age >= u.min_age_days) & (volume >= u.min_median_quote_volume)
+        self.members = ok & (volume.where(ok).rank(axis=1, ascending=False, method="first") <= u.top_n)
+        thin = self.members.sum(axis=1) < u.min_names
+        self.members = self.members & ~thin.to_numpy()[:, None]
+        days = panel.close.index
+        self.decisions = days[days.day_of_week == cfg.execution.rebalance_weekday]
+        # Universe index: equal-weight return of YESTERDAY's members, before costs (benchmark and market filter).
+        self.index_ret = self.ret.where(self.members.shift(1, fill_value=False)).mean(axis=1).fillna(0.0)
+
+    def momentum(self, n: int) -> pd.DataFrame:
+        return self.filled / self.filled.shift(n) - 1
+
+    def vol(self, n: int) -> pd.DataFrame:
+        return self.ret.rolling(n, min_periods=n).std() * math.sqrt(PPY)
+
+    def at(self, frame: pd.DataFrame) -> pd.DataFrame:
+        return frame.loc[self.decisions]
+
+
+def _top(score: pd.DataFrame, members: pd.DataFrame, fraction: float) -> pd.DataFrame:
+    """Equal weights over the best ceil(fraction x members) names; names without a score are never picked."""
+    s = score.where(members)
+    k = np.ceil(members.sum(axis=1) * fraction)
+    pick = s.rank(axis=1, ascending=False, method="first").le(k, axis=0) & s.notna()
+    return pick.div(k.where(k > 0), axis=0).fillna(0.0)
+
+
+def _scale_to_vol(sig: Signals, w: pd.DataFrame, window: int, target: float) -> pd.DataFrame:
+    """Scale each row down (never up) so that the trailing volatility of these weights is at most `target`."""
+    out = w.copy()
+    r = sig.ret.to_numpy()
+    for i, day in enumerate(w.index):
+        t = sig.ret.index.get_loc(day)
+        row = w.iloc[i].to_numpy()
+        held = row > 0
+        if not held.any() or t + 1 < window:
+            out.iloc[i] = 0.0
+            continue
+        v = np.nan_to_num(r[t + 1 - window:t + 1, held]) @ row[held]
+        vol = float(v.std(ddof=1)) * math.sqrt(PPY)
+        out.iloc[i] = row * (min(1.0, target / vol) if vol > 0 else 0.0)
+    return out
+
+
+def _momentum(sig: Signals, p: dict) -> pd.DataFrame:
+    return _top(sig.at(sig.momentum(int(p["lookback"]))), sig.at(sig.members), p["fraction"])
+
+
+def _momentum_filtered(sig: Signals, p: dict) -> pd.DataFrame:
+    idx = (1 + sig.index_ret).cumprod()
+    n = int(p["market_window"])
+    on = (idx > idx.rolling(n, min_periods=n).mean()).loc[sig.decisions]
+    return _momentum(sig, p).mul(on.astype(float), axis=0)
+
+
+def _trend(sig: Signals, p: dict) -> pd.DataFrame:
+    vol = sig.at(sig.vol(int(p["vol_window"])))
+    up = sig.at(sig.members) & (sig.at(sig.momentum(int(p["lookback"]))) > 0) & (vol > 0)
+    inv = (1 / vol).where(up)
+    return _scale_to_vol(sig, inv.div(inv.sum(axis=1), axis=0).fillna(0.0), int(p["vol_window"]), p["target_vol"])
+
+
+def _near_high(sig: Signals, p: dict) -> pd.DataFrame:
+    n = int(p["lookback"])
+    return _top(sig.at(sig.filled / sig.filled.rolling(n, min_periods=n).max()), sig.at(sig.members), p["fraction"])
+
+
+def _low_vol(sig: Signals, p: dict) -> pd.DataFrame:
+    return _top(-sig.at(sig.vol(int(p["lookback"]))), sig.at(sig.members), p["fraction"])
+
+
+def _equal_weight(sig: Signals) -> pd.DataFrame:
+    m = sig.at(sig.members).astype(float)
+    return m.div(m.sum(axis=1).where(lambda x: x > 0), axis=0).fillna(0.0)
+
+
+def _vol_managed(sig: Signals, p: dict) -> pd.DataFrame:
+    return _scale_to_vol(sig, _equal_weight(sig), int(p["lookback"]), p["target_vol"])
+
+
+RULES = {"xs_momentum": _momentum, "xs_momentum_market_filter": _momentum_filtered, "trend_vol_target": _trend,
+         "near_high": _near_high, "low_volatility": _low_vol, "vol_managed_market": _vol_managed}
+
+
+def target_weights(panel: Panel, cfg: StudyConfig, hyp: Hypothesis, params: dict | None = None,
+                   sig: Signals | None = None) -> pd.DataFrame:
+    return RULES[hyp.id](sig or Signals(panel, cfg), params or hyp.params)
+
+
+def check_causal(panel: Panel, cfg: StudyConfig, hyp: Hypothesis, full: pd.DataFrame, cuts: int = 6) -> dict:
+    """Weights decided at t must not change when every later bar is removed."""
+    days = full.index[full.index >= pd.Timestamp(cfg.evaluation["start"], tz="UTC")]
+    bad = []
+    for day in days[np.linspace(0, len(days) - 1, cuts).astype(int)]:
+        got = target_weights(panel.until(day), cfg, hyp).loc[day]
+        if not np.allclose(got.to_numpy(), full.loc[day].to_numpy(), atol=1e-12):
+            bad.append(str(day.date()))
+    return {"passed": not bad, "cuts": cuts, "violations": bad}
+
+
+# ---------------------------------------------------------------------------------------------- statistics
+def hac_alpha(y: np.ndarray, factors: np.ndarray, lags: int) -> dict:
+    """OLS intercept of y on `factors` with a Newey-West standard error; one-sided p-value for alpha > 0."""
+    x = np.column_stack([np.ones(len(y)), factors])
+    inv = np.linalg.inv(x.T @ x)
+    b = inv @ x.T @ y
+    z = x * (y - x @ b)[:, None]
+    s = z.T @ z
+    for lag in range(1, lags + 1):
+        g = z[lag:].T @ z[:-lag]
+        s += (1 - lag / (lags + 1)) * (g + g.T)
+    se = math.sqrt(float((inv @ s @ inv)[0, 0]))
+    t = float(b[0]) / se if se > 0 else 0.0
+    return {"alpha_ann": float(b[0]) * PPY, "t": t, "p": float(stats.norm.sf(t)), "betas": [float(v) for v in b[1:]]}
+
+
+def holm(p: dict[str, float], alpha: float) -> dict[str, bool]:
+    """Holm step-down: which hypotheses are rejected at family-wise level alpha."""
+    out, alive = {}, True
+    for i, (k, v) in enumerate(sorted(p.items(), key=lambda kv: kv[1])):
+        alive = alive and v <= alpha / (len(p) - i)
+        out[k] = alive
+    return out
+
+
+def study_alpha(family_alpha: float, ordinal: int) -> float:
+    """Sums to at most family_alpha over any number of studies (ordinal starts at 1)."""
+    return family_alpha * 6 / (math.pi ** 2 * ordinal ** 2)
+
+
+def _metrics(res: PortfolioResult) -> dict:
+    r = res.returns.to_numpy()
+    e = res.episodes["contribution"].to_numpy(dtype=float)
+    wins, losses = float(e[e > 0].sum()), float(-e[e < 0].sum())
+    sd = r.std(ddof=1)
+    return {"sharpe": sharpe(r, PPY), "sharpe_per_period": float(r.mean() / sd) if sd > 0 else 0.0, "bars": len(r),
+            "net_return": float(res.equity.iloc[-1] / res.equity.iloc[0] - 1), "ann_vol": float(sd * math.sqrt(PPY)),
+            "max_drawdown": max_drawdown(res.equity), "exposure": float(res.exposure.mean()),
+            "skew": float(stats.skew(r)) if sd > 0 else 0.0,
+            "kurtosis": float(stats.kurtosis(r, fisher=False)) if sd > 0 else 3.0,
+            "profit_factor": wins / losses if losses > 0 else (float("inf") if wins > 0 else 0.0),
+            "top5_trade_pnl_share": float(np.sort(e)[-5:].clip(min=0).sum() / wins) if wins > 0 else float("nan"),
+            "n_trades": len(e), "turnover_ann": res.turnover, "costs": res.costs, "forced_exits": res.forced_exits}
+
+
+def evaluate(panel: Panel, cfg: StudyConfig, gates: dict, ordinal: int = 1, n_hypotheses_ever: int | None = None,
+             v1_trials: int = 0) -> dict:
+    """Pure function of (panel, config, gates, trial counts): no ledger access, deterministic."""
+    start, end = (pd.Timestamp(cfg.evaluation[k], tz="UTC") for k in ("start", "end"))
+    half = pd.Timestamp(cfg.evaluation["split_half"], tz="UTC")
+    ex, st, h = cfg.execution, cfg.statistics, gates["hard"]
+    costs = CostModel(fee_bps=ex.fee_bps, half_spread_bps=ex.half_spread_bps, slippage_bps=ex.slippage_bps)
+    sig = Signals(panel, cfg)
+
+    def run(w: pd.DataFrame, k: float = 1.0) -> PortfolioResult:
+        return run_portfolio(panel, w, start, end, costs.scaled(k), ex.initial_cash, ex.max_participation,
+                             ex.rebalance_tolerance, ex.forced_exit_haircut)
+
+    market = sig.index_ret
+    btc = panel.benchmark["close"].pct_change(fill_method=None).fillna(0.0)
+    rows: dict[str, dict] = {}
+    for hyp in cfg.hypotheses:
+        w = target_weights(panel, cfg, hyp, sig=sig)
+        res = run(w)
+        r, m = res.returns, _metrics(res)
+        if not np.isfinite(r.to_numpy()).all():
+            raise StudyError(f"{hyp.id}: non-finite returns; refusing to judge")
+        mk, bt = market.loc[r.index], btc.loc[r.index]
+        k = min(1.0, m["ann_vol"] / (float(mk.std(ddof=1)) * math.sqrt(PPY)))
+        near: dict[str, list[float]] = {}
+        for name, base in hyp.params.items():
+            for f in st["robustness_factors"]:
+                p = {**hyp.params, name: round(base * f) if isinstance(base, int) else base * f}
+                near.setdefault(name, []).append(sharpe(run(target_weights(panel, cfg, hyp, p, sig)).returns.to_numpy(), PPY))
+        rows[hyp.id] = {
+            "metrics": m, "lookahead": check_causal(panel, cfg, hyp, w),
+            "alpha": hac_alpha(r.to_numpy(), np.column_stack([bt, mk]), int(st["hac_lags"])),
+            "cost_stress": {str(c): _metrics(run(w, c))["net_return"] for c in cfg.cost_stress_multipliers},
+            "halves": [sharpe(x.to_numpy(), PPY) for x in (r[r.index < half], r[r.index >= half])],
+            "neighbour_sharpes": near,
+            # the weakest parameter decides: near-copies from a harmless one cannot outvote a fragile one
+            "neighbour_positive_share": min(float(np.mean([s > 0 for s in v])) for v in near.values()),
+            "benchmarks": {"universe_sharpe": sharpe(mk.to_numpy(), PPY), "btc_sharpe": sharpe(bt.to_numpy(), PPY),
+                           "universe_vol_matched_return": float((1 + k * mk).prod() - 1)}}
+    alpha = study_alpha(float(st["family_alpha"]), ordinal)
+    significant = holm({i: v["alpha"]["p"] for i, v in rows.items()}, alpha)
+    n_ever = n_hypotheses_ever or len(rows)
+    sr = np.array([v["metrics"]["sharpe_per_period"] for v in rows.values()])
+    for hid, v in rows.items():
+        m = v["metrics"]
+        # Dispersion of trial Sharpes: never below its sampling variance under "no edge", so a small family of similar
+        # hypotheses cannot make the deflation vanish.
+        var = max(float(sr.var(ddof=1)) if len(sr) > 1 else 0.0, 1 / m["bars"])
+        args = (m["sharpe_per_period"], m["bars"], m["skew"], m["kurtosis"])
+        v["deflated_sharpe"] = deflated_sharpe(*args, max(n_ever, 2), var)
+        hard = {"lookahead_free": v["lookahead"]["passed"],
+                "sharpe": m["sharpe"] >= h["min_oos_sharpe"],
+                "profit_factor": m["profit_factor"] >= h["min_oos_profit_factor"],
+                "net_return": m["net_return"] > h["min_oos_net_return"],
+                "net_return_2x_costs": v["cost_stress"]["2.0"] > h["min_net_return_at_2x_costs"],
+                "deflated_sharpe": v["deflated_sharpe"] >= h["min_deflated_sharpe"],
+                "param_stability": v["neighbour_positive_share"] >= h["min_param_stability"],
+                "trade_concentration": m["top5_trade_pnl_share"] <= h["max_top5_trade_profit_share"],
+                "both_halves": min(v["halves"]) > h["min_walk_forward_sharpe"],
+                "alpha_after_market": significant[hid]}
+        soft = {"min_oos_trades": m["n_trades"] >= gates["soft"]["min_oos_trades"],
+                "beats_universe_sharpe": m["sharpe"] > v["benchmarks"]["universe_sharpe"],
+                "beats_btc_sharpe": m["sharpe"] > v["benchmarks"]["btc_sharpe"],
+                "beats_vol_matched_return": m["net_return"] > v["benchmarks"]["universe_vol_matched_return"]}
+        v["hard_gates"], v["soft_gates"] = hard, soft
+        v["failed_hard"] = [g for g, ok in hard.items() if not ok]
+        v["failed_soft"] = [g for g, ok in soft.items() if not ok]
+        v["verdict"] = "REJECTED" if v["failed_hard"] else "NEEDS_REVIEW" if v["failed_soft"] else "PASSED"
+    return {"study_id": cfg.study_id, "ordinal": ordinal, "study_alpha": alpha, "n_hypotheses_ever": n_ever,
+            "prior_v1_trials_disclosed": v1_trials, "gates_version": gates.get("version"), "hypotheses": rows,
+            "output": "RESEARCH_CANDIDATES" if any(v["verdict"] == "PASSED" for v in rows.values()) else "NO TRADE"}
+
+
+# ---------------------------------------------------------------------------------------------- registration, one run
+def code_digest() -> str:
+    from .. import backtesting, market_data
+    here = Path(__file__)
+    files = [here, *(Path(backtesting.__file__).parent / f for f in ("portfolio.py", "metrics.py", "costs.py")),
+             Path(market_data.__file__).parent / "panel.py"]
+    h = hashlib.sha256()
+    for f in files:
+        h.update(f.name.encode() + b"\0" + f.read_text(encoding="utf-8").encode() + b"\0")
+    return h.hexdigest()
+
+
+class Study:
+    def __init__(self, reg: Registry, config_dir: Path):
+        self.reg = reg
+        self.raw = load_yaml(config_dir / "study_v2.yaml")
+        self.cfg = StudyConfig(**self.raw)
+        self.gates = load_yaml(config_dir / "validation.yaml")
+
+    def manifest(self, panel: Panel) -> dict:
+        if panel.build.get("data_config") != self.cfg.data:
+            raise StudyError("the panel was built with other data rules; run `aiq study data` again")
+        return {"config": self.raw, "gates": self.gates, "code_digest": code_digest(), "dataset_id": panel.dataset_id,
+                "data_build": panel.build, "libraries": {m.__name__: m.__version__ for m in (np, pd, scipy)}}
+
+    @staticmethod
+    def digest(manifest: dict) -> str:
+        return hashlib.sha256(canonical(manifest).encode()).hexdigest()
+
+    def _rows(self, kind: str) -> list[ExperimentRow]:
+        with self.reg.sf() as s:
+            return list(s.scalars(select(ExperimentRow).where(ExperimentRow.kind == kind).order_by(ExperimentRow.seq)))
+
+    def _of(self, kind: str) -> ExperimentRow | None:
+        return next((r for r in self._rows(kind) if r.strategy_id == f"study:{self.cfg.study_id}"), None)
+
+    def _record(self, kind: str, digest: str, dataset_id: str, payload: dict) -> None:
+        self.reg.record_experiment(f"study:{self.cfg.study_id}", digest[:16], dataset_id, SPLIT, kind, payload)
+
+    def register(self, panel: Panel) -> dict:
+        man = self.manifest(panel)
+        dig = self.digest(man)
+        old = self._of(REGISTERED)
+        if old is not None:
+            if json.loads(old.payload)["digest"] == dig:
+                return {"study_id": self.cfg.study_id, "digest": dig, "status": "already registered"}
+            raise StudyError(f"{self.cfg.study_id} is registered with another configuration, code or dataset; "
+                             "a change needs a new study_id")
+        self._record(REGISTERED, dig, panel.dataset_id, {"digest": dig, "manifest": man,
+                                                         "hypotheses": [h.id for h in self.cfg.hypotheses]})
+        if json.loads(self._of(REGISTERED).payload)["digest"] != dig:     # the first record of a study id counts
+            raise StudyError(f"{self.cfg.study_id} was registered by another process with a different configuration")
+        return {"study_id": self.cfg.study_id, "digest": dig, "status": "registered"}
+
+    def run(self, panel: Panel) -> dict:
+        reg = self._of(REGISTERED)
+        dig = self.digest(self.manifest(panel))
+        if reg is None:
+            raise StudyError("not registered: run `aiq study register` first")
+        if json.loads(reg.payload)["digest"] != dig:
+            raise StudyError("configuration, code or data differ from the registration; refusing to evaluate")
+        done = self._of(RESULT)
+        if done is not None:
+            raise StudyError(f"{self.cfg.study_id} was already evaluated at {done.ts}; one evaluation per study")
+        if not self.reg.verify_ledger()[0]:
+            raise StudyError("experiment ledger does not verify")
+        if self._of(STARTED) is None:           # an interrupted run may repeat: same digest, same numbers
+            self._record(STARTED, dig, panel.dataset_id, {"digest": dig})
+        firsts: dict[str, ExperimentRow] = {}
+        for r in self._rows(REGISTERED):
+            firsts.setdefault(r.strategy_id, r)
+        ordinal = 1 + sum(r.seq < reg.seq for r in firsts.values())
+        ever = sum(len(json.loads(r.payload)["hypotheses"]) for r in firsts.values())   # also later, unevaluated ones
+        v1 = self.reg.count_trials("grid_dev") + self.reg.count_trials("oos_validation")
+        out = evaluate(panel, self.cfg, self.gates, ordinal, ever, v1)
+        out |= {"digest": dig, "dataset_id": panel.dataset_id, "evaluated_at": datetime.now(UTC).isoformat(),
+                "holdout_accessed": False}
+        self._record(RESULT, dig, panel.dataset_id, out)
+        return json.loads(self._of(RESULT).payload)       # the first result of a study is THE result
+
+    def status(self) -> dict:
+        reg, res = self._of(REGISTERED), self._of(RESULT)
+        return {"study_id": self.cfg.study_id, "registered_at": reg.ts if reg else None,
+                "started": self._of(STARTED) is not None, "evaluated_at": res.ts if res else None,
+                "result": json.loads(res.payload) if res else None}

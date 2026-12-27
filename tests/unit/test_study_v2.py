@@ -1,0 +1,389 @@
+"""Study protocol v2: panel, portfolio backtester, statistics and preregistration. All data here are SYNTHETIC."""
+import math
+import shutil
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from aiq.backtesting.costs import CostModel
+from aiq.backtesting.portfolio import run_portfolio
+from aiq.config import load_yaml
+from aiq.market_data import binance_vision as bv
+from aiq.market_data import panel as pn
+from aiq.orchestration.orchestrator import HandlerResult
+from aiq.research import portfolio_study as ps
+from tests.conftest import REPO
+
+CFG = ps.StudyConfig(**load_yaml(REPO / "config" / "study_v2.yaml"))
+GATES = load_yaml(REPO / "config" / "validation.yaml")
+DATA = CFG.data
+FREE = CostModel(fee_bps=0, half_spread_bps=0, slippage_bps=0)
+
+
+def bars(close, start="2019-01-01", qv=1e8):
+    close = np.asarray(close, float)
+    idx = pd.date_range(start, periods=len(close), freq="1D", tz="UTC", name="ts")
+    return pd.DataFrame({"open": np.r_[close[0], close[:-1]], "close": close, "quote_volume": qv}, index=idx)
+
+
+def synthetic_panel(n=40, seed=0, persistence=0.0, cfg=DATA, start="2019-01-01", end="2024-12-31"):
+    """Random-walk coins with a common factor. persistence > 0 plants a slow, predictable drift per coin."""
+    rng = np.random.default_rng(seed)
+    t = len(pd.date_range(start, end, freq="1D"))
+    common = rng.normal(0, 0.02, t)
+    series = {}
+    for k in range(n):
+        drift = np.repeat(rng.normal(0, 1, t // 120 + 1), 120)[:t] * persistence
+        series[f"C{k:02d}USDT"] = bars(100 * np.exp(np.cumsum(common + drift + rng.normal(0, 0.03, t))), start,
+                                       qv=1e15)    # never capacity-limited, however far the planted edge compounds
+    return pn.assemble(series, bars(100 * np.exp(np.cumsum(common)), start), cfg)
+
+
+def frame(panel, rows: dict):
+    w = pd.DataFrame(0.0, index=pd.DatetimeIndex(list(rows)), columns=panel.close.columns)
+    for d, r in rows.items():
+        for k, v in r.items():
+            w.loc[d, k] = v
+    return w
+
+
+def small_panel(**coins):
+    return pn.assemble({f"{k}USDT": v for k, v in coins.items()}, bars(np.ones(20)), {**DATA, "last_month": "2019-01"})
+
+
+def ts(s):
+    return pd.Timestamp(s, tz="UTC")
+
+
+def simulate(panel, w, costs=FREE, tolerance=0.0, haircut=0.1, part=1.0, end="2019-01-20"):
+    return run_portfolio(panel, w, ts("2019-01-01"), ts(end), costs, 1000.0, part, tolerance, haircut)
+
+
+# ------------------------------------------------------------------------------------------------ panel
+def test_symbol_filter_drops_leveraged_pegged_and_used_assets_but_keeps_lookalikes():
+    listed = ["BTCUSDT", "ETHUSDT", "USDCUSDT", "WBTCUSDT", "BTCUPUSDT", "BTCDOWNUSDT", "BULLUSDT", "BEARUSDT",
+              "ETHBULLUSDT", "ETHBEARUSDT", "JUPUSDT", "SYRUPUSDT", "LUNAUSDT", "ADABTC"]
+    assert pn.tradable_symbols(listed, DATA) == ["JUPUSDT", "LUNAUSDT", "SYRUPUSDT"]
+
+
+def test_relisting_and_redenomination_start_a_new_instrument():
+    crash = bars([100, 90, 1, 0.0001])                    # a real crash trades through: opens follow closes
+    assert len(pn.split_instruments(crash, 2, 1.5)) == 1
+    relisted = pd.concat([crash, bars([9, 9.5], start="2019-01-15")])
+    assert [len(s) for s in pn.split_instruments(relisted, 2, 1.5)] == [4, 2]
+    swap = pd.concat([bars([1, 1.1]), bars([1100, 1200], start="2019-01-03")])
+    assert [len(s) for s in pn.split_instruments(swap, 2, 1.5)] == [2, 2]
+    short_gap = pd.concat([bars([10, 10]), bars([10, 10], start="2019-01-05")])
+    assert len(pn.split_instruments(short_gap, 2, 1.5)) == 1
+    p = pn.assemble({"LUNAUSDT": relisted}, bars(np.ones(20)), {**DATA, "last_month": "2019-01"})
+    assert list(p.close.columns) == ["LUNA#1", "LUNA#2"]
+
+
+def test_panel_refuses_holdout_bars():
+    with pytest.raises(bv.DataIntegrityError, match="holdout"):
+        pn.assemble({"AUSDT": bars(np.ones(10), start="2024-12-28")}, bars(np.ones(5), start="2024-12-01"), DATA)
+    with pytest.raises(bv.DataIntegrityError, match="holdout"):
+        pn.assemble({"AUSDT": bars(np.ones(5), start="2024-12-01")}, bars(np.ones(10), start="2024-12-28"), DATA)
+
+
+def test_no_configuration_can_reach_the_holdout(tmp_path, monkeypatch):
+    monkeypatch.setattr(bv, "list_symbols", lambda *a: pytest.fail("downloaded before the check"))
+    with pytest.raises(bv.DataIntegrityError, match="holdout"):
+        pn.build_panel(tmp_path, {**DATA, "last_month": "2025-06"})
+
+
+def test_negative_base_volume_does_not_drop_a_pair(tmp_path, monkeypatch):
+    (tmp_path / "raw" / bv.SOURCE_ID).mkdir(parents=True)
+    for s in ("BTTUSDT", "BADUSDT", "BTCUSDT"):
+        d = tmp_path / "raw" / bv.SOURCE_ID / s / "1d"
+        d.mkdir(parents=True)
+        (d / f"{s}-1d-2019-01.zip").touch()
+
+    def parse(path):
+        df = bars(np.full(20, 10.0)).assign(high=10.0, low=10.0, volume=1.0)
+        df.loc[df.index[3], "volume" if "BTT" in path.name else "close"] = -5.0 if "BTC" not in path.name else 10.0
+        return df
+    monkeypatch.setattr(bv, "parse_archive", parse)
+    m = pn.build_panel(tmp_path, {**DATA, "last_month": "2019-01"}, download=False)
+    assert m["instruments"] == 1 and list(m["left_out"]) == ["BADUSDT"]
+    assert pn.load_panel(tmp_path).build["left_out"].keys() == {"BADUSDT"}
+
+
+def test_download_never_requests_archives_after_last_month(tmp_path, monkeypatch):
+    asked = []
+    monkeypatch.setattr(bv, "list_monthly_archives", lambda *a, **k: [
+        f"data/spot/monthly/klines/AAAUSDT/1d/AAAUSDT-1d-{m}.zip" for m in ("2024-11", "2024-12", "2025-01")])
+    monkeypatch.setattr(bv, "_expected_checksum", lambda c, key, p: __import__("hashlib").sha256(b"x").hexdigest())
+    monkeypatch.setattr(bv, "_get", lambda c, url, attempts=4: asked.append(url) or b"x")
+    out = bv.download_archives("AAAUSDT", "1d", tmp_path, last_month="2024-12")
+    assert [e["file"][-11:-4] for e in out] == ["2024-11", "2024-12"]
+    assert not any("2025" in u for u in asked)
+
+
+def test_symbol_listing_follows_pages(monkeypatch):
+    pages = {"": "<IsTruncated>true</IsTruncated><NextMarker>m1</NextMarker><Prefix>data/spot/monthly/klines/</Prefix>"
+                 "<Prefix>data/spot/monthly/klines/AAAUSDT/</Prefix>",
+             "m1": "<IsTruncated>false</IsTruncated><Prefix>data/spot/monthly/klines/BBBUSDT/</Prefix>"
+                   "<Prefix>data/spot/monthly/klines/BBBBTC/</Prefix>"}
+    monkeypatch.setattr(bv, "_get", lambda c, url, attempts=4: pages[url.rsplit("marker=", 1)[1]].encode())
+    assert bv.list_symbols(client=object()) == ["AAAUSDT", "BBBUSDT"]
+
+
+# ------------------------------------------------------------------------------------------------ backtester
+def test_weights_fill_at_next_open_and_cash_is_conserved():
+    p = small_panel(A=bars([10, 10, 20, 40, 40] + [40] * 15), B=bars([5.0] * 20))
+    res = simulate(p, frame(p, {ts("2019-01-02"): {"A#1": 0.5}, ts("2019-01-04"): {}}))
+    # bought at the open of 01-03 (10): 50 units; sold at the open of 01-05 (40)
+    assert res.equity[ts("2019-01-02")] == 1000
+    assert res.equity[ts("2019-01-03")] == pytest.approx(500 + 50 * 20)
+    assert res.equity.iloc[-1] == pytest.approx(500 + 50 * 40)
+    assert res.episodes[["instrument", "pnl", "open"]].values.tolist() == [["A#1", pytest.approx(1500), False]]
+
+
+def test_costs_reduce_equity_by_the_traded_notional():
+    p = small_panel(A=bars([10.0] * 20))
+    res = simulate(p, frame(p, {ts("2019-01-02"): {"A#1": 0.5}, ts("2019-01-04"): {}}),
+                   CostModel(fee_bps=10, half_spread_bps=5, slippage_bps=10))
+    up, down = 1.0015 * 1.001, 0.9985 * 0.999
+    assert res.equity.iloc[-1] == pytest.approx(1000 - 500 * (up - down))
+    assert res.costs == pytest.approx(500 * (up - down))
+    assert res.episodes["pnl"].iloc[0] == pytest.approx(-500 * (up - down))
+
+
+def test_full_investment_never_borrows():
+    p = small_panel(A=bars([10.0] * 20), B=bars([10.0] * 20))
+    res = simulate(p, frame(p, {ts("2019-01-02"): {"A#1": 0.6, "B#1": 0.4}}), CostModel())
+    assert res.exposure.max() <= 1.0 + 1e-12 and res.exposure.iloc[-1] == pytest.approx(1.0)
+
+
+def test_delisted_holding_is_sold_with_a_haircut_and_the_window_end_is_not_a_delisting():
+    p = small_panel(A=bars([10.0] * 8), B=bars([10.0] * 31))
+    res = simulate(p, frame(p, {ts("2019-01-02"): {"A#1": 0.5, "B#1": 0.5}}), end="2019-01-31")
+    assert res.forced_exits == 1
+    assert res.equity.iloc[-1] == pytest.approx(500 + 500 * 0.9)
+    assert res.episodes.set_index("instrument")["open"].to_dict() == {"A#1": False, "B#1": True}
+
+
+def test_participation_cap_and_invalid_weights():
+    p = small_panel(A=bars([10.0] * 20, qv=1000))
+    w = frame(p, {ts("2019-01-02"): {"A#1": 0.5}})
+    assert simulate(p, w, part=0.1).exposure.iloc[-1] == pytest.approx(0.1)
+    for bad in (1.2, -0.1, np.nan):
+        with pytest.raises(ValueError, match="weights"):
+            simulate(p, frame(p, {ts("2019-01-02"): {"A#1": bad}}))
+
+
+def test_participation_uses_the_previous_days_volume():
+    a = bars([10.0] * 20, qv=1000)
+    a.loc[ts("2019-01-03"), "quote_volume"] = 1e9            # the fill day itself: unknown at its open
+    p = small_panel(A=a)
+    assert simulate(p, frame(p, {ts("2019-01-02"): {"A#1": 0.5}}), part=0.1).exposure.iloc[-1] == pytest.approx(0.1)
+
+
+def test_small_entries_and_small_derisking_are_traded():
+    p = small_panel(**{f"C{k}": bars([10.0] * 20) for k in range(30)})
+    first = {c: 0.030 for c in p.close.columns}
+    res = simulate(p, frame(p, {ts("2019-01-02"): {c: 0.008 for c in first}}), tolerance=0.1)
+    assert res.exposure.iloc[-1] == pytest.approx(0.24)
+    res = simulate(p, frame(p, {ts("2019-01-02"): first, ts("2019-01-06"): {c: 0.022 for c in first}}), tolerance=0.1)
+    assert res.exposure.iloc[-1] == pytest.approx(0.66)
+    res = simulate(p, frame(p, {ts("2019-01-02"): first, ts("2019-01-06"): {c: 0.0285 for c in first}}), tolerance=0.1)
+    assert res.exposure.iloc[-1] == pytest.approx(0.90)     # within 10 % of the target: left alone
+
+
+def test_reweighting_without_closing_still_counts_as_profit():
+    """v1 metrics give a strategy that never fully closes a profit factor of 0; v2 marks open episodes to market."""
+    p = small_panel(A=bars(10 * 1.05 ** np.arange(20)))
+    res = simulate(p, frame(p, {ts("2019-01-02"): {"A#1": 0.5}, ts("2019-01-06"): {"A#1": 0.3}}))
+    assert res.episodes["open"].tolist() == [True]
+    assert res.episodes["pnl"].sum() == pytest.approx(res.equity.iloc[-1] - 1000)
+    assert ps._metrics(res)["profit_factor"] == math.inf
+
+
+# ------------------------------------------------------------------------------------------------ signals + statistics
+@pytest.fixture(scope="module")
+def noise():
+    return synthetic_panel()
+
+
+def test_every_rule_is_causal_long_only_and_unleveraged(noise):
+    sig = ps.Signals(noise, CFG)
+    for h in CFG.hypotheses:
+        w = ps.target_weights(noise, CFG, h, sig=sig)
+        assert (w.to_numpy() >= 0).all() and w.sum(axis=1).max() <= 1 + 1e-9 and w.sum(axis=1).max() > 0, h.id
+        assert ps.check_causal(noise, CFG, h, w, cuts=4)["passed"], h.id
+
+
+def test_causality_check_catches_a_leak(noise, monkeypatch):
+    monkeypatch.setitem(ps.RULES, "xs_momentum", lambda sig, p: ps._top(
+        sig.at(sig.filled.shift(-5) / sig.filled), sig.at(sig.members), p["fraction"]))
+    h = CFG.hypotheses[0]
+    assert not ps.check_causal(noise, CFG, h, ps.target_weights(noise, CFG, h), cuts=4)["passed"]
+
+
+def test_universe_is_point_in_time_and_empty_when_thin():
+    young = {f"C{k:02d}USDT": bars(np.full(400, 10.0)) for k in range(12)}
+    young["NEWUSDT"] = bars(np.full(200, 10.0), start="2019-07-20", qv=1e12)
+    young["TINYUSDT"] = bars(np.full(400, 10.0), qv=1e3)
+    p = pn.assemble(young, bars(np.ones(400)), {**DATA, "last_month": "2020-02"})
+    m = ps.Signals(p, CFG).members
+    assert not m["TINY#1"].any()
+    assert m["NEW#1"].idxmax() == ts("2019-07-20") + pd.Timedelta(days=CFG.universe.min_age_days - 1)
+    few = pn.assemble({k: v for k, v in list(young.items())[:5]}, bars(np.ones(400)), {**DATA, "last_month": "2020-02"})
+    assert not ps.Signals(few, CFG).members.to_numpy().any()
+
+
+def test_vol_scaling_never_levers_up(noise):
+    sig = ps.Signals(noise, CFG)
+    eq = ps._equal_weight(sig)
+    assert (ps._scale_to_vol(sig, eq, 30, 99.0).loc["2019-07":] <= eq.loc["2019-07":] + 1e-12).to_numpy().all()
+    low = ps._scale_to_vol(sig, eq, 30, 0.1).loc["2020"].sum(axis=1)
+    assert 0 < low.max() < 0.6
+
+
+def test_hac_alpha_recovers_a_planted_alpha_and_ignores_beta():
+    rng = np.random.default_rng(3)
+    f = rng.normal(0.001, 0.03, (4000, 2))
+    y = f @ [0.5, 0.3] + rng.normal(0, 0.01, 4000)
+    assert abs(ps.hac_alpha(y, f, 10)["t"]) < 3
+    a = ps.hac_alpha(y + 0.001, f, 10)
+    assert a["alpha_ann"] == pytest.approx(0.365, abs=0.15) and a["p"] < 1e-4
+    assert a["betas"] == pytest.approx([0.5, 0.3], abs=0.02)
+
+
+def test_holm_and_alpha_spending():
+    assert ps.holm({"a": 0.001, "b": 0.02, "c": 0.04}, 0.05) == {"a": True, "b": True, "c": True}
+    assert ps.holm({"a": 0.001, "b": 0.03, "c": 0.04}, 0.05) == {"a": True, "b": False, "c": False}
+    assert sum(ps.study_alpha(0.05, j) for j in range(1, 100_000)) <= 0.05
+
+
+def test_noise_is_rejected_and_a_planted_edge_passes(noise):
+    out = ps.evaluate(noise, CFG, GATES)
+    assert out["output"] == "NO TRADE"
+    assert all(v["verdict"] == "REJECTED" for v in out["hypotheses"].values())
+    strong = ps.evaluate(synthetic_panel(persistence=0.006, seed=5), CFG, GATES)
+    mom = strong["hypotheses"]["xs_momentum"]
+    assert mom["failed_hard"] == [], mom["metrics"]
+    more = ps.evaluate(noise, CFG, GATES, n_hypotheses_ever=600)["hypotheses"]
+    assert all(more[k]["deflated_sharpe"] <= v["deflated_sharpe"] for k, v in out["hypotheses"].items())
+
+
+def test_the_weakest_parameter_decides_stability(noise, monkeypatch):
+    """Both lookback variants lose, all other variants equal the base: the share is 0, not 4 of 6."""
+    trend = next(h for h in CFG.hypotheses if h.id == "trend_vol_target")
+    cfg = CFG.model_copy(update={"hypotheses": [trend]})
+    seen = []
+    monkeypatch.setitem(ps.RULES, "trend_vol_target", lambda sig, p: seen.append(p) or ps._equal_weight(sig))
+    monkeypatch.setattr(ps, "sharpe", lambda r, ppy: -1.0 if seen[-1]["lookback"] != 28 else 1.0)
+    monkeypatch.setattr(ps, "check_causal", lambda *a: {"passed": True})
+    row = ps.evaluate(noise, cfg, GATES)["hypotheses"]["trend_vol_target"]
+    assert sorted(len(v) for v in row["neighbour_sharpes"].values()) == [2, 2, 2]
+    assert row["neighbour_positive_share"] == 0.0 and "param_stability" in row["failed_hard"]
+
+
+# ------------------------------------------------------------------------------------------------ preregistration
+@pytest.fixture
+def study(tmp_path, registry):
+    shutil.copytree(REPO / "config", tmp_path / "config")
+    return ps.Study(registry, tmp_path / "config")
+
+
+def test_registration_is_mandatory_exact_and_evaluated_once(study, registry, tmp_path, noise, monkeypatch):
+    monkeypatch.setattr(ps, "evaluate", lambda p, c, g, o, n, v1: {"ordinal": o, "n": n, "v1": v1})
+    with pytest.raises(ps.StudyError, match="not registered"):
+        study.run(noise)
+    assert study.register(noise)["status"] == "registered"
+    assert study.register(noise)["status"] == "already registered"
+    path = tmp_path / "config" / "study_v2.yaml"
+    good = path.read_text()
+    path.write_text(good.replace("lookback: 28, fraction: 0.2}", "lookback: 21, fraction: 0.2}", 1))
+    changed = ps.Study(registry, tmp_path / "config")
+    with pytest.raises(ps.StudyError, match="differ from the registration"):
+        changed.run(noise)
+    with pytest.raises(ps.StudyError, match="new study_id"):
+        changed.register(noise)
+    path.write_text(good.replace("max_open_jump: 1.5", "max_open_jump: 9.9"))
+    with pytest.raises(ps.StudyError, match="other data rules"):
+        ps.Study(registry, tmp_path / "config").run(noise)
+    path.write_text(good)
+    with pytest.raises(ps.StudyError, match="differ"):
+        study.run(synthetic_panel(n=12, seed=9))                     # other data
+    out = study.run(noise)
+    assert (out["ordinal"], out["n"], out["holdout_accessed"]) == (1, len(CFG.hypotheses), False)
+    with pytest.raises(ps.StudyError, match="already evaluated"):
+        study.run(noise)
+    path.write_text(good.replace("study_id: v2-001", "study_id: v2-002"))
+    second = ps.Study(registry, tmp_path / "config")
+    second.register(noise)
+    out = second.run(noise)
+    assert (out["ordinal"], out["n"]) == (2, 2 * len(CFG.hypotheses))   # earlier hypotheses stay in the count
+    with registry.sf() as s:                                            # two processes: the first record counts
+        from aiq.registry.db import ExperimentRow
+        assert s.query(ExperimentRow).filter_by(kind=ps.RESULT).count() == 2
+    assert registry.verify_ledger()[0] and study.status()["evaluated_at"]
+
+
+def test_unevaluated_registrations_count_and_a_racing_registration_loses(study, registry, tmp_path, noise, monkeypatch):
+    monkeypatch.setattr(ps, "evaluate", lambda p, c, g, o, n, v1: {"ordinal": o, "n": n})
+    path = tmp_path / "config" / "study_v2.yaml"
+    good = path.read_text()
+    study.register(noise)
+    path.write_text(good.replace("study_id: v2-001", "study_id: v2-002"))
+    ps.Study(registry, tmp_path / "config").register(noise)
+    out = study.run(noise)
+    assert (out["ordinal"], out["n"]) == (1, 2 * len(CFG.hypotheses))
+    path.write_text(good.replace("study_id: v2-001", "study_id: v2-003"))
+    a = ps.Study(registry, tmp_path / "config")
+    path.write_text(path.read_text().replace("lookback: 90", "lookback: 80"))
+    b = ps.Study(registry, tmp_path / "config")
+    real, calls = b._of, []
+    monkeypatch.setattr(b, "_of", lambda kind: real(kind) if calls else calls.append(a.register(noise)))
+    with pytest.raises(ps.StudyError, match="another process"):
+        b.register(noise)
+
+
+def test_thresholds_are_part_of_the_registration(study, registry, tmp_path, noise):
+    study.register(noise)
+    p = tmp_path / "config" / "validation.yaml"
+    p.write_text(p.read_text().replace("min_deflated_sharpe: 0.95", "min_deflated_sharpe: 0.50"))
+    with pytest.raises(ps.StudyError, match="differ"):
+        ps.Study(registry, tmp_path / "config").run(noise)
+
+
+def test_config_refuses_holdout_unknown_rules_and_too_many_hypotheses():
+    raw = load_yaml(REPO / "config" / "study_v2.yaml")
+    for change in ({"data": {**raw["data"], "last_month": "2025-01"}},
+                   {"evaluation": {**raw["evaluation"], "end": "2025-01-31"}},
+                   {"hypotheses": [{**raw["hypotheses"][0], "id": "unknown_rule"}]},
+                   {"hypotheses": raw["hypotheses"] * 2}):
+        with pytest.raises(ValueError):
+            ps.StudyConfig(**{**raw, **change})
+
+
+# ------------------------------------------------------------------------------------------------ paused search
+def test_paused_search_starts_no_cycle_and_no_ai_run(tmp_path, registry):
+    from aiq.research.ai_engine import AIResearchEngine
+    from aiq.research.loop import HistoricalSearch, LoopConfig, ResearchLoop
+    raw = load_yaml(REPO / "config" / "research_loop.yaml")
+    assert LoopConfig(**raw).historical_search.paused          # the shipped configuration
+    for cls, method in ((ResearchLoop, "research_cycle"), (AIResearchEngine, "ai_research_cycle")):
+        obj = cls.__new__(cls)                                 # no store, LLM or clock: the switch is checked first
+        obj.cfg = LoopConfig(**raw) if cls is ResearchLoop else type("C", (), {"enabled": True})()
+        obj.historical_search = HistoricalSearch(paused=True, reason="test")
+        obj.clock = lambda: None
+        res = getattr(obj, method)(None)
+        assert isinstance(res, HandlerResult) and "paused" in str(res)
+
+
+def test_paused_search_blocks_the_manual_v1_validation_commands(tmp_path, monkeypatch, capsys):
+    from aiq.cli import main
+    from aiq.research.loop import search_pause
+    monkeypatch.setenv("AIQ_DATABASE_URL", f"sqlite:///{tmp_path / 'x.db'}")
+    monkeypatch.setenv("AIQ_DATA_DIR", str(tmp_path))
+    assert main(["research"]) == 1 and main(["ml", "study"]) == 1
+    assert capsys.readouterr().out.count("paused") == 2
+    shutil.copytree(REPO / "config", tmp_path / "config")
+    p = tmp_path / "config" / "research_loop.yaml"
+    p.write_text(p.read_text().replace("paused: true", "paused: false"))
+    assert search_pause(tmp_path / "config") is None

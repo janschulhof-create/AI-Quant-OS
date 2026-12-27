@@ -1,0 +1,56 @@
+# Study protocol v2: preregistered, portfolio-level hypotheses on spot pairs this platform has never evaluated.
+# FROZEN once registered (`aiq study register` stores the digest of this file, the code and the data in the ledger).
+# Changing anything after registration needs a new study id, which keeps every earlier hypothesis in the trial count.
+# Rationale and limits: docs/STUDY_PROTOCOL_V2.md. No parameter below was chosen by looking at strategy returns.
+protocol_version: 2
+study_id: v2-001
+data:
+  quote: USDT
+  timeframe: 1d
+  last_month: "2024-12"              # archives of the sealed holdout (2025-01 ->) are never downloaded
+  max_gap_days: 2                    # a longer gap ends the instrument (delisting / token swap); a relisting is a new one
+  max_open_jump: 1.5                 # open vs previous close beyond x1.5 or /1.5 = redenomination: new instrument
+  exclude_traded_before: [BTC, ETH]  # already used by 265 validations: benchmark only, never held
+  exclude_pegged: [AEUR, AUD, BETH, BFUSD, BKRW, BNSOL, BUSD, DAI, EUR, EURI, FDUSD, FRAX, GBP, PAX, PAXG, RLUSD, RWUSD, SUSD,
+                   TUSD, USD1, USDC, USDE, USDP, USDS, USDSB, UST, USTC, WBETH, WBTC, XAUT, XUSD]
+evaluation: {start: "2019-07-01", end: "2024-12-31", split_half: "2022-04-01"}
+universe: {top_n: 30, min_names: 10, volume_window_days: 30, min_median_quote_volume: 1000000, min_age_days: 90}
+execution:
+  rebalance_weekday: 6               # decide at Sunday's close, fill at Monday's open (UTC)
+  fee_bps: 10.0
+  half_spread_bps: 5.0
+  slippage_bps: 10.0                 # small coins: 25 bps per side in total, versus 15 bps for BTC/ETH in v1
+  max_participation: 0.01            # share of the previous day's quote volume per order
+  rebalance_tolerance: 0.10          # a holding within 10 % (relative) of its target weight is left alone
+  forced_exit_haircut: 0.10          # extra loss on a position whose pair stops trading
+  initial_cash: 100000.0
+cost_stress_multipliers: [2.0, 3.0]
+statistics:
+  family_alpha: 0.05                 # over ALL v2 studies: study j may spend family_alpha * 6 / (pi^2 * j^2)
+  hac_lags: 10
+  robustness_factors: [0.75, 1.25]   # every parameter is varied alone; never used for selection
+hypotheses:                          # at most 10; one fixed configuration each, no grid
+  - id: xs_momentum
+    rule: weekly equal-weight portfolio of the strongest 20 % of the universe by 28-day return
+    source: "Liu, Tsyvinski, Wu (2022), Common Risk Factors in Cryptocurrency, doi:10.1111/jofi.13119"
+    params: {lookback: 28, fraction: 0.2}
+  - id: xs_momentum_market_filter
+    rule: xs_momentum, but only while the universe index is above its 100-day average; otherwise cash
+    source: "Daniel, Moskowitz (2014), Momentum Crashes, doi:10.3386/w20439"
+    params: {lookback: 28, fraction: 0.2, market_window: 100}
+  - id: trend_vol_target
+    rule: every coin with a positive 28-day return, inverse-volatility weights, scaled down to 30 % annual volatility
+    source: "Moskowitz, Ooi, Pedersen (2012), Time series momentum, doi:10.1016/j.jfineco.2011.11.003"
+    params: {lookback: 28, vol_window: 60, target_vol: 0.30}
+  - id: near_high
+    rule: weekly equal-weight portfolio of the 20 % of coins closest to their 90-day high
+    source: "George, Hwang (2004), The 52-Week High and Momentum Investing, doi:10.1111/j.1540-6261.2004.00695.x"
+    params: {lookback: 90, fraction: 0.2}
+  - id: low_volatility
+    rule: weekly equal-weight portfolio of the 20 % of coins with the lowest 90-day volatility
+    source: "Ang, Hodrick, Xing, Zhang (2006), The Cross-Section of Volatility and Expected Returns, doi:10.1111/j.1540-6261.2006.00836.x"
+    params: {lookback: 90, fraction: 0.2}
+  - id: vol_managed_market
+    rule: the equal-weight universe scaled down to 30 % annual volatility measured over the last 30 days
+    source: "Moreira, Muir (2017), Volatility-Managed Portfolios, doi:10.1111/jofi.12513"
+    params: {lookback: 30, target_vol: 0.30}

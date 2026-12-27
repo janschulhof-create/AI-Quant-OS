@@ -44,7 +44,7 @@ from ..registry.db import Base, Registry, _clean, utcnow
 from ..registry.lifecycle import Actor, State
 from ..validation.lookahead import check_lookahead
 from ..validation.splits import ResearchSplits
-from .loop import CandidateRow, ResearchMaterialRow, _signature_dup, analyze_failures, read_verdicts
+from .loop import CandidateRow, HistoricalSearch, ResearchMaterialRow, _signature_dup, analyze_failures, read_verdicts
 from .memory import ResearchMemory, regime_sharpes
 from .sandbox import (
     SandboxedStrategy,
@@ -179,6 +179,7 @@ class AIResearchEngine:
         self.exposures = ExposureLedger(self.sf, self.info_policy.version)
         lcfg = load_yaml(settings.config_dir / "research_loop.yaml")
         self.cfg = AIEngineConfig(**lcfg.get("ai_engine", {}))
+        self.historical_search = HistoricalSearch(**lcfg.get("historical_search", {}))
         self.symbols = lcfg.get("symbols") or self.rcfg["universe"]["symbols"]
         self.timeframes = lcfg.get("timeframes") or self.rcfg["universe"]["timeframes"]
         self.memory = ResearchMemory(self.sf, clock)
@@ -297,6 +298,8 @@ class AIResearchEngine:
         now = self.clock()
         if not self.cfg.enabled:
             return HandlerResult({"action": "noop", "reason": "ai_engine.enabled=false"})
+        if self.historical_search.paused:          # checked before any paid call
+            return HandlerResult({"action": "noop", "reason": f"search paused: {self.historical_search.reason}"})
         with self.sf() as s:
             own = s.scalar(select(AIRunRow).where(AIRunRow.task_id == task.id))
             last_n = s.scalar(select(AIRunRow.n).order_by(AIRunRow.n.desc()).limit(1)) or 0

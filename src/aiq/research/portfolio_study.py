@@ -15,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import scipy
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from scipy import stats
 from sqlalchemy import select
@@ -53,7 +54,7 @@ class Execution(_Strict):
     half_spread_bps: float = Field(ge=0)
     slippage_bps: float = Field(ge=0)
     max_participation: float = Field(gt=0, le=1)
-    rebalance_threshold: float = Field(ge=0)
+    rebalance_tolerance: float = Field(ge=0, lt=1)
     forced_exit_haircut: float = Field(ge=0, le=1)
     initial_cash: float = Field(gt=0)
 
@@ -62,7 +63,7 @@ class Hypothesis(_Strict):
     id: str = Field(pattern=r"^[a-z0-9_]{3,40}$")
     rule: str
     source: str
-    params: dict[str, float]
+    params: dict[str, int | float]      # int = days
 
 
 class StudyConfig(_Strict):
@@ -254,7 +255,7 @@ def evaluate(panel: Panel, cfg: StudyConfig, gates: dict, ordinal: int = 1, n_hy
 
     def run(w: pd.DataFrame, k: float = 1.0) -> PortfolioResult:
         return run_portfolio(panel, w, start, end, costs.scaled(k), ex.initial_cash, ex.max_participation,
-                             ex.rebalance_threshold, ex.forced_exit_haircut)
+                             ex.rebalance_tolerance, ex.forced_exit_haircut)
 
     market = sig.index_ret
     btc = panel.benchmark["close"].pct_change(fill_method=None).fillna(0.0)
@@ -263,13 +264,14 @@ def evaluate(panel: Panel, cfg: StudyConfig, gates: dict, ordinal: int = 1, n_hy
         w = target_weights(panel, cfg, hyp, sig=sig)
         res = run(w)
         r, m = res.returns, _metrics(res)
+        if not np.isfinite(r.to_numpy()).all():
+            raise StudyError(f"{hyp.id}: non-finite returns; refusing to judge")
         mk, bt = market.loc[r.index], btc.loc[r.index]
         k = min(1.0, m["ann_vol"] / (float(mk.std(ddof=1)) * math.sqrt(PPY)))
         near = []
-        for name, key in (("lookback", "lookback_factors"), ("fraction", "fraction_factors")):
-            for f in st["robustness"][key] if name in hyp.params else []:
-                v = hyp.params[name] * f
-                p = {**hyp.params, name: round(v) if name == "lookback" else v}
+        for name, base in hyp.params.items():
+            for f in st["robustness_factors"]:
+                p = {**hyp.params, name: round(base * f) if isinstance(base, int) else base * f}
                 near.append(sharpe(run(target_weights(panel, cfg, hyp, p, sig)).returns.to_numpy(), PPY))
         rows[hyp.id] = {
             "metrics": m, "lookahead": check_causal(panel, cfg, hyp, w),
@@ -290,7 +292,6 @@ def evaluate(panel: Panel, cfg: StudyConfig, gates: dict, ordinal: int = 1, n_hy
         var = max(float(sr.var(ddof=1)) if len(sr) > 1 else 0.0, 1 / m["bars"])
         args = (m["sharpe_per_period"], m["bars"], m["skew"], m["kurtosis"])
         v["deflated_sharpe"] = deflated_sharpe(*args, max(n_ever, 2), var)
-        v["deflated_sharpe_with_all_v1_trials"] = deflated_sharpe(*args, max(n_ever + v1_trials, 2), var)  # reported
         hard = {"lookahead_free": v["lookahead"]["passed"],
                 "sharpe": m["sharpe"] >= h["min_oos_sharpe"],
                 "profit_factor": m["profit_factor"] >= h["min_oos_profit_factor"],
@@ -299,7 +300,7 @@ def evaluate(panel: Panel, cfg: StudyConfig, gates: dict, ordinal: int = 1, n_hy
                 "deflated_sharpe": v["deflated_sharpe"] >= h["min_deflated_sharpe"],
                 "param_stability": v["neighbour_positive_share"] >= h["min_param_stability"],
                 "trade_concentration": m["top5_trade_pnl_share"] <= h["max_top5_trade_profit_share"],
-                "both_halves": min(v["halves"]) >= h["min_walk_forward_sharpe"],
+                "both_halves": min(v["halves"]) > h["min_walk_forward_sharpe"],
                 "alpha_after_market": significant[hid]}
         soft = {"min_oos_trades": m["n_trades"] >= gates["soft"]["min_oos_trades"],
                 "beats_universe_sharpe": m["sharpe"] > v["benchmarks"]["universe_sharpe"],
@@ -333,8 +334,11 @@ class Study:
         self.cfg = StudyConfig(**self.raw)
         self.gates = load_yaml(config_dir / "validation.yaml")
 
-    def manifest(self, dataset_id: str) -> dict:
-        return {"config": self.raw, "gates": self.gates, "code_digest": code_digest(), "dataset_id": dataset_id}
+    def manifest(self, panel: Panel) -> dict:
+        if panel.build.get("data_config") != self.cfg.data:
+            raise StudyError("the panel was built with other data rules; run `aiq study data` again")
+        return {"config": self.raw, "gates": self.gates, "code_digest": code_digest(), "dataset_id": panel.dataset_id,
+                "data_build": panel.build, "libraries": {m.__name__: m.__version__ for m in (np, pd, scipy)}}
 
     @staticmethod
     def digest(manifest: dict) -> str:
@@ -351,7 +355,7 @@ class Study:
         self.reg.record_experiment(f"study:{self.cfg.study_id}", digest[:16], dataset_id, SPLIT, kind, payload)
 
     def register(self, panel: Panel) -> dict:
-        man = self.manifest(panel.dataset_id)
+        man = self.manifest(panel)
         dig = self.digest(man)
         old = self._of(REGISTERED)
         if old is not None:
@@ -361,11 +365,13 @@ class Study:
                              "a change needs a new study_id")
         self._record(REGISTERED, dig, panel.dataset_id, {"digest": dig, "manifest": man,
                                                          "hypotheses": [h.id for h in self.cfg.hypotheses]})
+        if json.loads(self._of(REGISTERED).payload)["digest"] != dig:     # the first record of a study id counts
+            raise StudyError(f"{self.cfg.study_id} was registered by another process with a different configuration")
         return {"study_id": self.cfg.study_id, "digest": dig, "status": "registered"}
 
     def run(self, panel: Panel) -> dict:
         reg = self._of(REGISTERED)
-        dig = self.digest(self.manifest(panel.dataset_id))
+        dig = self.digest(self.manifest(panel))
         if reg is None:
             raise StudyError("not registered: run `aiq study register` first")
         if json.loads(reg.payload)["digest"] != dig:
@@ -377,14 +383,17 @@ class Study:
             raise StudyError("experiment ledger does not verify")
         if self._of(STARTED) is None:           # an interrupted run may repeat: same digest, same numbers
             self._record(STARTED, dig, panel.dataset_id, {"digest": dig})
-        earlier = [r for r in self._rows(REGISTERED) if r.seq <= reg.seq]
-        ever = sum(len(json.loads(r.payload)["hypotheses"]) for r in earlier)
+        firsts: dict[str, ExperimentRow] = {}
+        for r in self._rows(REGISTERED):
+            firsts.setdefault(r.strategy_id, r)
+        ordinal = 1 + sum(r.seq < reg.seq for r in firsts.values())
+        ever = sum(len(json.loads(r.payload)["hypotheses"]) for r in firsts.values())   # also later, unevaluated ones
         v1 = self.reg.count_trials("grid_dev") + self.reg.count_trials("oos_validation")
-        out = evaluate(panel, self.cfg, self.gates, len(earlier), ever, v1)
+        out = evaluate(panel, self.cfg, self.gates, ordinal, ever, v1)
         out |= {"digest": dig, "dataset_id": panel.dataset_id, "evaluated_at": datetime.now(UTC).isoformat(),
                 "holdout_accessed": False}
         self._record(RESULT, dig, panel.dataset_id, out)
-        return out
+        return json.loads(self._of(RESULT).payload)       # the first result of a study is THE result
 
     def status(self) -> dict:
         reg, res = self._of(REGISTERED), self._of(RESULT)

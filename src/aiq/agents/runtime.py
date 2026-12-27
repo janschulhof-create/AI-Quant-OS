@@ -117,6 +117,9 @@ def build_handlers(settings: Settings, registry: Registry, llm: LLMGateway, tool
         return HandlerResult(out)
 
     def research_run(task: TaskRow) -> HandlerResult:
+        from ..research.loop import search_pause
+        if why := search_pause(settings.config_dir):
+            return HandlerResult({"action": "noop", "reason": f"search paused: {why}"})
         from ..orchestration.research_pipeline import run_research
         res = run_research(settings.data_dir, settings.config_dir, settings.database_url, settings.reports_dir,
                            workers=int(task.payload.get("workers", 2)))

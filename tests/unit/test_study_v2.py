@@ -56,8 +56,8 @@ def ts(s):
     return pd.Timestamp(s, tz="UTC")
 
 
-def simulate(panel, w, costs=FREE, threshold=0.0, haircut=0.1, part=1.0, end="2019-01-20"):
-    return run_portfolio(panel, w, ts("2019-01-01"), ts(end), costs, 1000.0, part, threshold, haircut)
+def simulate(panel, w, costs=FREE, tolerance=0.0, haircut=0.1, part=1.0, end="2019-01-20"):
+    return run_portfolio(panel, w, ts("2019-01-01"), ts(end), costs, 1000.0, part, tolerance, haircut)
 
 
 # ------------------------------------------------------------------------------------------------ panel
@@ -85,6 +85,29 @@ def test_panel_refuses_holdout_bars():
         pn.assemble({"AUSDT": bars(np.ones(10), start="2024-12-28")}, bars(np.ones(5), start="2024-12-01"), DATA)
     with pytest.raises(bv.DataIntegrityError, match="holdout"):
         pn.assemble({"AUSDT": bars(np.ones(5), start="2024-12-01")}, bars(np.ones(10), start="2024-12-28"), DATA)
+
+
+def test_no_configuration_can_reach_the_holdout(tmp_path, monkeypatch):
+    monkeypatch.setattr(bv, "list_symbols", lambda *a: pytest.fail("downloaded before the check"))
+    with pytest.raises(bv.DataIntegrityError, match="holdout"):
+        pn.build_panel(tmp_path, {**DATA, "last_month": "2025-06"})
+
+
+def test_negative_base_volume_does_not_drop_a_pair(tmp_path, monkeypatch):
+    (tmp_path / "raw" / bv.SOURCE_ID).mkdir(parents=True)
+    for s in ("BTTUSDT", "BADUSDT", "BTCUSDT"):
+        d = tmp_path / "raw" / bv.SOURCE_ID / s / "1d"
+        d.mkdir(parents=True)
+        (d / f"{s}-1d-2019-01.zip").touch()
+
+    def parse(path):
+        df = bars(np.full(20, 10.0)).assign(high=10.0, low=10.0, volume=1.0)
+        df.loc[df.index[3], "volume" if "BTT" in path.name else "close"] = -5.0 if "BTC" not in path.name else 10.0
+        return df
+    monkeypatch.setattr(bv, "parse_archive", parse)
+    m = pn.build_panel(tmp_path, {**DATA, "last_month": "2019-01"}, download=False)
+    assert m["instruments"] == 1 and list(m["left_out"]) == ["BADUSDT"]
+    assert pn.load_panel(tmp_path).build["left_out"].keys() == {"BADUSDT"}
 
 
 def test_download_never_requests_archives_after_last_month(tmp_path, monkeypatch):
@@ -149,6 +172,24 @@ def test_participation_cap_and_invalid_weights():
     for bad in (1.2, -0.1, np.nan):
         with pytest.raises(ValueError, match="weights"):
             simulate(p, frame(p, {ts("2019-01-02"): {"A#1": bad}}))
+
+
+def test_participation_uses_the_previous_days_volume():
+    a = bars([10.0] * 20, qv=1000)
+    a.loc[ts("2019-01-03"), "quote_volume"] = 1e9            # the fill day itself: unknown at its open
+    p = small_panel(A=a)
+    assert simulate(p, frame(p, {ts("2019-01-02"): {"A#1": 0.5}}), part=0.1).exposure.iloc[-1] == pytest.approx(0.1)
+
+
+def test_small_entries_and_small_derisking_are_traded():
+    p = small_panel(**{f"C{k}": bars([10.0] * 20) for k in range(30)})
+    first = {c: 0.030 for c in p.close.columns}
+    res = simulate(p, frame(p, {ts("2019-01-02"): {c: 0.008 for c in first}}), tolerance=0.1)
+    assert res.exposure.iloc[-1] == pytest.approx(0.24)
+    res = simulate(p, frame(p, {ts("2019-01-02"): first, ts("2019-01-06"): {c: 0.022 for c in first}}), tolerance=0.1)
+    assert res.exposure.iloc[-1] == pytest.approx(0.66)
+    res = simulate(p, frame(p, {ts("2019-01-02"): first, ts("2019-01-06"): {c: 0.0285 for c in first}}), tolerance=0.1)
+    assert res.exposure.iloc[-1] == pytest.approx(0.90)     # within 10 % of the target: left alone
 
 
 def test_reweighting_without_closing_still_counts_as_profit():
@@ -249,6 +290,9 @@ def test_registration_is_mandatory_exact_and_evaluated_once(study, registry, tmp
         changed.run(noise)
     with pytest.raises(ps.StudyError, match="new study_id"):
         changed.register(noise)
+    path.write_text(good.replace("max_open_jump: 1.5", "max_open_jump: 9.9"))
+    with pytest.raises(ps.StudyError, match="other data rules"):
+        ps.Study(registry, tmp_path / "config").run(noise)
     path.write_text(good)
     with pytest.raises(ps.StudyError, match="differ"):
         study.run(synthetic_panel(n=12, seed=9))                     # other data
@@ -261,7 +305,29 @@ def test_registration_is_mandatory_exact_and_evaluated_once(study, registry, tmp
     second.register(noise)
     out = second.run(noise)
     assert (out["ordinal"], out["n"]) == (2, 2 * len(CFG.hypotheses))   # earlier hypotheses stay in the count
+    with registry.sf() as s:                                            # two processes: the first record counts
+        from aiq.registry.db import ExperimentRow
+        assert s.query(ExperimentRow).filter_by(kind=ps.RESULT).count() == 2
     assert registry.verify_ledger()[0] and study.status()["evaluated_at"]
+
+
+def test_unevaluated_registrations_count_and_a_racing_registration_loses(study, registry, tmp_path, noise, monkeypatch):
+    monkeypatch.setattr(ps, "evaluate", lambda p, c, g, o, n, v1: {"ordinal": o, "n": n})
+    path = tmp_path / "config" / "study_v2.yaml"
+    good = path.read_text()
+    study.register(noise)
+    path.write_text(good.replace("study_id: v2-001", "study_id: v2-002"))
+    ps.Study(registry, tmp_path / "config").register(noise)
+    out = study.run(noise)
+    assert (out["ordinal"], out["n"]) == (1, 2 * len(CFG.hypotheses))
+    path.write_text(good.replace("study_id: v2-001", "study_id: v2-003"))
+    a = ps.Study(registry, tmp_path / "config")
+    path.write_text(path.read_text().replace("lookback: 90", "lookback: 80"))
+    b = ps.Study(registry, tmp_path / "config")
+    real, calls = b._of, []
+    monkeypatch.setattr(b, "_of", lambda kind: real(kind) if calls else calls.append(a.register(noise)))
+    with pytest.raises(ps.StudyError, match="another process"):
+        b.register(noise)
 
 
 def test_thresholds_are_part_of_the_registration(study, registry, tmp_path, noise):
@@ -295,3 +361,16 @@ def test_paused_search_starts_no_cycle_and_no_ai_run(tmp_path, registry):
         obj.clock = lambda: None
         res = getattr(obj, method)(None)
         assert isinstance(res, HandlerResult) and "paused" in str(res)
+
+
+def test_paused_search_blocks_the_manual_v1_validation_commands(tmp_path, monkeypatch, capsys):
+    from aiq.cli import main
+    from aiq.research.loop import search_pause
+    monkeypatch.setenv("AIQ_DATABASE_URL", f"sqlite:///{tmp_path / 'x.db'}")
+    monkeypatch.setenv("AIQ_DATA_DIR", str(tmp_path))
+    assert main(["research"]) == 1 and main(["ml", "study"]) == 1
+    assert capsys.readouterr().out.count("paused") == 2
+    shutil.copytree(REPO / "config", tmp_path / "config")
+    p = tmp_path / "config" / "research_loop.yaml"
+    p.write_text(p.read_text().replace("paused: true", "paused: false"))
+    assert search_pause(tmp_path / "config") is None

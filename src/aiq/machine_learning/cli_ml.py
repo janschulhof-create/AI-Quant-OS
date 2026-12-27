@@ -11,6 +11,11 @@ from ..config import Settings
 
 def ml_cli(s: Settings, a: Namespace) -> int:
     from .registry import open_registry
+    if a.action == "study":
+        from ..research.loop import search_pause
+        if why := search_pause(s.config_dir):
+            print(json.dumps({"error": f"v1 validation looks are paused: {why}"}))
+            return 1
     root = s.data_dir / "models"
     reg = open_registry(s)
     if a.action == "study":

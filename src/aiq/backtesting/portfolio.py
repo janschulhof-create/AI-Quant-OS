@@ -1,7 +1,8 @@
 """Deterministic long-only multi-asset spot backtester on a daily panel (study protocol v2).
 
 Timing: target weights decided at the close of day t are traded at the OPEN of day t+1. Sells go first; buys are scaled
-down together when cash is short. Every order is capped by a share of the day's quote volume. An instrument that stops
+down together when cash is short. Every order is capped by a share of the PREVIOUS day's quote volume
+(the fill day's volume is unknown at its open). An instrument that stops
 trading while held is sold at its last close minus `forced_exit_haircut` and costs: strategies cannot see it coming.
 No leverage, no shorts. Weights refer to instruments, never to pairs across a relisting."""
 from __future__ import annotations
@@ -31,10 +32,11 @@ class PortfolioResult:
 
 
 def run_portfolio(panel: Panel, weights: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp, costs: CostModel,
-                  initial_cash: float, max_participation: float, rebalance_threshold: float,
+                  initial_cash: float, max_participation: float, rebalance_tolerance: float,
                   forced_exit_haircut: float) -> PortfolioResult:
     """weights: rows = decision days (close), columns = panel instruments, values >= 0, row sum <= 1. Decisions from
-    before `start` are ignored: every run starts in cash."""
+    before `start` are ignored: every run starts in cash. `rebalance_tolerance`: a holding is left alone while it is within
+    this RELATIVE distance of its target; entries and exits always trade."""
     w = weights.to_numpy(dtype=float)
     if list(weights.columns) != list(panel.close.columns):
         raise ValueError("weights must have the panel's instruments as columns")
@@ -79,8 +81,8 @@ def run_portfolio(panel: Panel, weights: pd.DataFrame, start: pd.Timestamp, end:
             equity = cash + float(qty @ px)
             delta = target * equity - qty * px
             exits = (target == 0) & (qty > 0)
-            act = has & (exits | (np.abs(delta) > rebalance_threshold * equity))
-            cap = max_participation * np.nan_to_num(qv[i])
+            act = has & (exits | (np.abs(delta) > rebalance_tolerance * target * equity))
+            cap = max_participation * np.nan_to_num(qv[i - 1])
             delta = np.where(act, np.clip(delta, -cap, cap), 0.0)
             for k in np.flatnonzero(delta < 0):
                 sell = min(qty[k], -delta[k] / px[k])

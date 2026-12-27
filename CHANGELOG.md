@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.19.0 — 2026-12-27 (study protocol v2)
+- Owner decision: the mass search on BTC/ETH is paused (`historical_search.paused`), because 265 strategies had used up the
+  2023-2024 validation period (`docs/evidence/VALIDATION_FAILURE_ANALYSIS_2026-12-26.md`).
+- Study protocol v2 (`docs/STUDY_PROTOCOL_V2.md`): point-in-time panel of 464 USDT pairs including delisted ones, multi-asset
+  backtester, 6 fixed portfolio hypotheses, registration in the ledger, one evaluation per study. `aiq study
+  data|register|run|status`. Thresholds, risk limits, holdout and trading are unchanged. No real result exists yet.
+
 ## 0.18.0 — 2026-12-23 (sandbox kernel filter)
 - PR #30 squash `8231ca7`: reinstated paper strategies start from zero (merge record in
   `docs/evidence/CODE_REVIEW_2026-12-23.md`).

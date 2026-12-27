@@ -173,6 +173,10 @@ def main(argv: list[str] | None = None) -> int:
                                   "rows": m["quality"]["rows"], "missing_bars": m["quality"]["missing_bars"]}))
     elif a.cmd == "research":
         from .orchestration.research_pipeline import run_research
+        from .research.loop import search_pause
+        if why := search_pause(s.config_dir):
+            print(json.dumps({"error": f"v1 validation looks are paused: {why}"}))
+            return 1
         split = lambda v: v.split(",") if v else None
         out = run_research(s.data_dir, s.config_dir, s.database_url, s.reports_dir, split(a.strategies),
                            split(a.symbols), split(a.timeframes), a.workers)
@@ -185,7 +189,9 @@ def main(argv: list[str] | None = None) -> int:
         from .market_data.panel import build_panel, load_panel
         if a.action == "data":
             from .config import load_yaml
-            m = build_panel(s.data_dir, load_yaml(s.config_dir / "study_v2.yaml")["data"], download=not a.offline)
+            from .research.portfolio_study import StudyConfig
+            cfg = StudyConfig(**load_yaml(s.config_dir / "study_v2.yaml"))
+            m = build_panel(s.data_dir, cfg.data, download=not a.offline)
             print(json.dumps({k: v for k, v in m.items() if k != "data_config"}, indent=2, default=str))
             return 0
         from .registry.db import Registry, make_session_factory

@@ -11,7 +11,7 @@ data:
   max_gap_days: 2                    # a longer gap ends the instrument (delisting / token swap); a relisting is a new one
   max_open_jump: 1.5                 # open vs previous close beyond x1.5 or /1.5 = redenomination: new instrument
   exclude_traded_before: [BTC, ETH]  # already used by 265 validations: benchmark only, never held
-  exclude_pegged: [AEUR, AUD, BETH, BFUSD, BNSOL, BUSD, DAI, EUR, EURI, FDUSD, FRAX, GBP, PAX, PAXG, RLUSD, RWUSD, SUSD,
+  exclude_pegged: [AEUR, AUD, BETH, BFUSD, BKRW, BNSOL, BUSD, DAI, EUR, EURI, FDUSD, FRAX, GBP, PAX, PAXG, RLUSD, RWUSD, SUSD,
                    TUSD, USD1, USDC, USDE, USDP, USDS, USDSB, UST, USTC, WBETH, WBTC, XAUT, XUSD]
 evaluation: {start: "2019-07-01", end: "2024-12-31", split_half: "2022-04-01"}
 universe: {top_n: 30, min_names: 10, volume_window_days: 30, min_median_quote_volume: 1000000, min_age_days: 90}
@@ -20,15 +20,15 @@ execution:
   fee_bps: 10.0
   half_spread_bps: 5.0
   slippage_bps: 10.0                 # small coins: 25 bps per side in total, versus 15 bps for BTC/ETH in v1
-  max_participation: 0.01            # share of the day's quote volume per order
-  rebalance_threshold: 0.01
+  max_participation: 0.01            # share of the previous day's quote volume per order
+  rebalance_tolerance: 0.10          # a holding within 10 % (relative) of its target weight is left alone
   forced_exit_haircut: 0.10          # extra loss on a position whose pair stops trading
   initial_cash: 100000.0
 cost_stress_multipliers: [2.0, 3.0]
 statistics:
   family_alpha: 0.05                 # over ALL v2 studies: study j may spend family_alpha * 6 / (pi^2 * j^2)
   hac_lags: 10
-  robustness: {lookback_factors: [0.75, 1.25], fraction_factors: [0.75, 1.25]}   # reported, never used for selection
+  robustness_factors: [0.75, 1.25]   # every parameter is varied alone; never used for selection
 hypotheses:                          # at most 10; one fixed configuration each, no grid
   - id: xs_momentum
     rule: weekly equal-weight portfolio of the strongest 20 % of the universe by 28-day return

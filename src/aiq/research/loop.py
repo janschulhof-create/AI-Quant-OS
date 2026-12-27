@@ -136,6 +136,12 @@ class HistoricalSearch(BaseModel):
     reason: str = ""
 
 
+def search_pause(config_dir: Path) -> str | None:
+    """The reason if the owner paused the v1 search, else None. Every entry point that spends v1 validation looks asks."""
+    hs = HistoricalSearch(**load_yaml(config_dir / "research_loop.yaml").get("historical_search", {}))
+    return (hs.reason or "paused") if hs.paused else None
+
+
 class LoopConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: int

@@ -12,7 +12,7 @@ import hashlib
 import json
 import math
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -22,6 +22,7 @@ from . import binance_vision as bv
 from .quality import validate_ohlcv
 
 FIELDS = ("open", "close", "quote_volume")
+HOLDOUT_START = pd.Timestamp("2025-01-01", tz="UTC")     # config/research.yaml; no configuration can move it here
 
 
 @dataclass(frozen=True)
@@ -32,11 +33,13 @@ class Panel:
     quote_volume: pd.DataFrame
     benchmark: pd.DataFrame            # open / close of BTC, never tradable
     dataset_id: str
+    build: dict = field(default_factory=dict)    # data rules it was built with, pairs split or left out
 
     def until(self, ts: pd.Timestamp) -> Panel:
         """The panel as it was known at the close of `ts`."""
         keep = self.close.index <= ts
-        return Panel(self.open[keep], self.close[keep], self.quote_volume[keep], self.benchmark[keep], self.dataset_id)
+        return Panel(self.open[keep], self.close[keep], self.quote_volume[keep], self.benchmark[keep], self.dataset_id,
+                     self.build)
 
 
 def tradable_symbols(symbols: list[str], cfg: dict) -> list[str]:
@@ -69,8 +72,15 @@ def panel_hash(frames: list[pd.DataFrame]) -> str:
     return h.hexdigest()
 
 
-def assemble(series: dict[str, pd.DataFrame], benchmark: pd.DataFrame, cfg: dict) -> Panel:
+def _last_day(cfg: dict) -> pd.Timestamp:
     end = pd.Timestamp(cfg["last_month"], tz="UTC") + pd.offsets.MonthEnd(1)
+    if end >= HOLDOUT_START:
+        raise bv.DataIntegrityError(f"last_month {cfg['last_month']} reaches into the sealed holdout (2025-01-01 ->)")
+    return end
+
+
+def assemble(series: dict[str, pd.DataFrame], benchmark: pd.DataFrame, cfg: dict) -> Panel:
+    end = _last_day(cfg)
     parts: dict[str, dict[str, pd.Series]] = {f: {} for f in FIELDS}
     for sym in sorted(series):
         df = series[sym]
@@ -84,7 +94,7 @@ def assemble(series: dict[str, pd.DataFrame], benchmark: pd.DataFrame, cfg: dict
     idx = pd.date_range(min(s.index[0] for s in parts["close"].values()), end, freq="1D", tz="UTC", name="ts")
     wide = [pd.DataFrame(parts[f]).reindex(idx) for f in FIELDS]
     bench = benchmark[["open", "close"]].reindex(idx)
-    return Panel(*wide, bench, panel_hash([*wide, bench]))
+    return Panel(*wide, bench, panel_hash([*wide, bench]), {"data_config": cfg})
 
 
 def _paths(data_dir: Path) -> Path:
@@ -93,6 +103,7 @@ def _paths(data_dir: Path) -> Path:
 
 def build_panel(data_dir: Path, cfg: dict, workers: int = 12, download: bool = True) -> dict:
     """Download (checksum-verified), clean and store the panel. A pair with fatal quality issues is left out and listed."""
+    _last_day(cfg)                                  # refuse before anything is downloaded
     raw, tf, last = data_dir / "raw", cfg["timeframe"], cfg["last_month"]
     if download:
         listed = bv.list_symbols(cfg["quote"])
@@ -109,7 +120,9 @@ def build_panel(data_dir: Path, cfg: dict, workers: int = 12, download: bool = T
             return sym, None, "listed after the study period"
         df = pd.concat([bv.parse_archive(f) for f in files]).sort_index(kind="stable")
         df = df[df.index == df.index.normalize()]
-        rep = validate_ohlcv(df, sym, tf)
+        # Base volume is not used by the study and is negative in the archive on BTT's five busiest days: checking it
+        # would drop a large coin because of later data. Prices and quote volume are checked.
+        rep = validate_ohlcv(df.assign(volume=df["quote_volume"]), sym, tf)
         return (sym, None, f"fatal quality issue: {rep.to_dict()}") if rep.fatal else (sym, df, "")
 
     with ThreadPoolExecutor(workers) as ex:
@@ -137,6 +150,7 @@ def load_panel(data_dir: Path) -> Panel:
         raise FileNotFoundError(f"study panel missing in {out}; run `aiq study data`")
     frames = [pd.read_parquet(out / f"{n}.parquet") for n in (*FIELDS, "benchmark")]
     ds_id = panel_hash(frames)
-    if ds_id != json.loads((out / "manifest.json").read_text())["dataset_id"]:
+    manifest = json.loads((out / "manifest.json").read_text())
+    if ds_id != manifest["dataset_id"]:
         raise bv.DataIntegrityError("study panel does not match its manifest")
-    return Panel(*frames, ds_id)
+    return Panel(*frames, ds_id, {k: manifest[k] for k in ("data_config", "split_pairs", "left_out")})

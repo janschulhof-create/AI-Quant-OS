@@ -1,7 +1,7 @@
 # TEST_REPORT
 
 ## Latest run
-- Date: 2026-12-27. Study protocol v2 (branch `claude/project-thread-1wzbds`, on main `67c9005`): `uv run pytest` on PostgreSQL 16 + real datasets in three parallel parts at `c03dc70`: **775 passed, 2 skipped, 0 failed** (skips: the 2 opt-in real Claude API tests). After the review fixes `tests/unit/test_study_v2.py` (28, SYNTHETIC data) was re-run and passed; CI runs the whole suite on the PR head.
+- Date: 2026-12-27. Study protocol v2 (branch `claude/project-thread-1wzbds`, on main `67c9005`): `uv run pytest` on PostgreSQL 16 + real datasets in three parallel parts at `c03dc70`: **775 passed, 2 skipped, 0 failed** (skips: the 2 opt-in real Claude API tests). After the review fixes `tests/unit/test_study_v2.py` (29, SYNTHETIC data) was re-run and passed; CI runs the whole suite on the PR head.
 
 ## Run before that
 - Date: 2026-12-23. Sandbox kernel filter (branch `claude/project-thread-qtu9m7`, on main `8231ca7`): `uv run pytest` on PostgreSQL 16 in three parallel parts at `837deb1`: **743 passed, 5 skipped, 0 failed** (skips: 3 real-data tests without datasets here, 2 opt-in real Claude API tests). After the review fixes the sandbox, AI engine and review-regression tests were re-run and passed; CI runs the whole suite on the PR head. New `tests/security/test_sandbox_kernel_filter.py` (27, SYNTHETIC data).

@@ -120,8 +120,8 @@ def build_panel(data_dir: Path, cfg: dict, workers: int = 12, download: bool = T
             return sym, None, "listed after the study period"
         df = pd.concat([bv.parse_archive(f) for f in files]).sort_index(kind="stable")
         df = df[df.index == df.index.normalize()]
-        # Base volume is not used by the study and is negative in the archive on BTT's five busiest days: checking it
-        # would drop a large coin because of later data. Prices and quote volume are checked.
+        # Base volume is not used by the study and is negative in the archive for BTT on five days in early 2019: checking
+        # it would drop a large coin because of later data. Prices and quote volume are checked.
         rep = validate_ohlcv(df.assign(volume=df["quote_volume"]), sym, tf)
         return (sym, None, f"fatal quality issue: {rep.to_dict()}") if rep.fatal else (sym, df, "")
 

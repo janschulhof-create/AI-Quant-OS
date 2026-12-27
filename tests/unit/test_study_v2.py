@@ -269,6 +269,19 @@ def test_noise_is_rejected_and_a_planted_edge_passes(noise):
     assert all(more[k]["deflated_sharpe"] <= v["deflated_sharpe"] for k, v in out["hypotheses"].items())
 
 
+def test_the_weakest_parameter_decides_stability(noise, monkeypatch):
+    """Both lookback variants lose, all other variants equal the base: the share is 0, not 4 of 6."""
+    trend = next(h for h in CFG.hypotheses if h.id == "trend_vol_target")
+    cfg = CFG.model_copy(update={"hypotheses": [trend]})
+    seen = []
+    monkeypatch.setitem(ps.RULES, "trend_vol_target", lambda sig, p: seen.append(p) or ps._equal_weight(sig))
+    monkeypatch.setattr(ps, "sharpe", lambda r, ppy: -1.0 if seen[-1]["lookback"] != 28 else 1.0)
+    monkeypatch.setattr(ps, "check_causal", lambda *a: {"passed": True})
+    row = ps.evaluate(noise, cfg, GATES)["hypotheses"]["trend_vol_target"]
+    assert sorted(len(v) for v in row["neighbour_sharpes"].values()) == [2, 2, 2]
+    assert row["neighbour_positive_share"] == 0.0 and "param_stability" in row["failed_hard"]
+
+
 # ------------------------------------------------------------------------------------------------ preregistration
 @pytest.fixture
 def study(tmp_path, registry):

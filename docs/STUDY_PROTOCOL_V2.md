@@ -45,7 +45,7 @@ included: it would again be judged on used data.
 ## 5. Decision rule
 A hypothesis passes only if all hard gates hold:
 1. every applicable threshold of `config/validation.yaml` (Sharpe, profit factor, net return, net return at 2x costs,
-   deflated Sharpe, parameter stability, profit concentration, look-ahead check);
+   deflated Sharpe, parameter stability with every parameter moved by 25 % up and down, the weakest one deciding, profit concentration, look-ahead check);
 2. a Sharpe above zero in both halves of the period (replaces walk-forward: nothing is fitted);
 3. **new:** a positive return left after removing the BTC and universe returns (Newey-West t-test), significant after a
    Holm correction over the study. Merely holding a rising market does not pass.
@@ -87,6 +87,8 @@ of 0. v2 marks open holdings to market and divides each profit by the portfolio 
 A separate read-only reviewer attacked the first version (`c03dc70`) on synthetic panels, before any registration. No
 critical finding and no look-ahead in the signals.
 
+The same reviewer checked the fixes (`cb5ea76`): all closed, no new critical, high or medium finding.
+
 | Severity | Finding | Status |
 |---|---|---|
 | High | A trade threshold of 1 % of the portfolio blocked small positions, so the volatility rules did not follow their targets | Fixed: relative tolerance, entries always trade; tested |
@@ -99,4 +101,5 @@ critical finding and no look-ahead in the signals.
 | Medium | "Once" holds per database only | Documented (section 7) |
 | Medium | Manual v1 commands ignored the pause | Fixed, tested |
 | Low | Zero Sharpe passed a half; library versions missing from the digest; few parameters varied; a missing pegged coin; a misleading extra figure | Fixed |
+| Low (second pass) | Harmless parameters could outvote a fragile one in the stability gate | Fixed, tested |
 | Low | The variance floor ignores earlier studies; no minimum order size; open holdings are valued without exit costs | Accepted |

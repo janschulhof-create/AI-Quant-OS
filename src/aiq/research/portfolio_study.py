@@ -268,17 +268,18 @@ def evaluate(panel: Panel, cfg: StudyConfig, gates: dict, ordinal: int = 1, n_hy
             raise StudyError(f"{hyp.id}: non-finite returns; refusing to judge")
         mk, bt = market.loc[r.index], btc.loc[r.index]
         k = min(1.0, m["ann_vol"] / (float(mk.std(ddof=1)) * math.sqrt(PPY)))
-        near = []
+        near: dict[str, list[float]] = {}
         for name, base in hyp.params.items():
             for f in st["robustness_factors"]:
                 p = {**hyp.params, name: round(base * f) if isinstance(base, int) else base * f}
-                near.append(sharpe(run(target_weights(panel, cfg, hyp, p, sig)).returns.to_numpy(), PPY))
+                near.setdefault(name, []).append(sharpe(run(target_weights(panel, cfg, hyp, p, sig)).returns.to_numpy(), PPY))
         rows[hyp.id] = {
             "metrics": m, "lookahead": check_causal(panel, cfg, hyp, w),
             "alpha": hac_alpha(r.to_numpy(), np.column_stack([bt, mk]), int(st["hac_lags"])),
             "cost_stress": {str(c): _metrics(run(w, c))["net_return"] for c in cfg.cost_stress_multipliers},
             "halves": [sharpe(x.to_numpy(), PPY) for x in (r[r.index < half], r[r.index >= half])],
-            "neighbour_sharpes": near, "neighbour_positive_share": float(np.mean([s > 0 for s in near])),
+            "neighbour_sharpes": near, # the weakest parameter decides: near-copies from a harmless one cannot outvote a fragile one
+            "neighbour_positive_share": min(float(np.mean([s > 0 for s in v])) for v in near.values()),
             "benchmarks": {"universe_sharpe": sharpe(mk.to_numpy(), PPY), "btc_sharpe": sharpe(bt.to_numpy(), PPY),
                            "universe_vol_matched_return": float((1 + k * mk).prod() - 1)}}
     alpha = study_alpha(float(st["family_alpha"]), ordinal)

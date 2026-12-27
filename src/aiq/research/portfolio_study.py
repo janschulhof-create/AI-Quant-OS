@@ -278,7 +278,8 @@ def evaluate(panel: Panel, cfg: StudyConfig, gates: dict, ordinal: int = 1, n_hy
             "alpha": hac_alpha(r.to_numpy(), np.column_stack([bt, mk]), int(st["hac_lags"])),
             "cost_stress": {str(c): _metrics(run(w, c))["net_return"] for c in cfg.cost_stress_multipliers},
             "halves": [sharpe(x.to_numpy(), PPY) for x in (r[r.index < half], r[r.index >= half])],
-            "neighbour_sharpes": near, # the weakest parameter decides: near-copies from a harmless one cannot outvote a fragile one
+            "neighbour_sharpes": near,
+            # the weakest parameter decides: near-copies from a harmless one cannot outvote a fragile one
             "neighbour_positive_share": min(float(np.mean([s > 0 for s in v])) for v in near.values()),
             "benchmarks": {"universe_sharpe": sharpe(mk.to_numpy(), PPY), "btc_sharpe": sharpe(bt.to_numpy(), PPY),
                            "universe_vol_matched_return": float((1 + k * mk).prod() - 1)}}

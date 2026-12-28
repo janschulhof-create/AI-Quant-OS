@@ -669,7 +669,7 @@ def test_french_build_accepts_only_the_pinned_files(tmp_path, monkeypatch):
         pn.build_panel(tmp_path, CFG3.data, name="s3")
     sha = {n: __import__("hashlib").sha256(b).hexdigest() for n, b in blobs.items()}
     days = pd.bdate_range("1969-07-01", periods=30, tz="UTC", name="ts")
-    monkeypatch.setattr(french, "parse_daily", lambda b, section=None: pd.DataFrame(
+    monkeypatch.setattr(french, "parse_daily", lambda b, section=None, last_day=None: pd.DataFrame(
         {"A": 1.0, "B": 2.0} if section else {"Mkt-RF": 0.5, "RF": 0.1}, index=days))
     cfg = {**CFG3.data, "files": sha}
     m = pn.build_panel(tmp_path, cfg, name="s3")
@@ -776,6 +776,85 @@ def test_stricter_gates_of_v2_003_decide():
         row = ps.evaluate(industry_panel(seed=seed), CFG3, GATES, 3, 11)["hypotheses"]["xs_momentum"]
         assert [h["alpha_ann"] > 0 for h in row["alpha_halves"]] == [first, second]
         assert row["hard_gates"]["alpha_second_half"] is second
+
+
+RAW4, CFG4 = ps.load_study(REPO / "config", "v2-004")
+
+
+def region_panel(seed=0, edge=0.0, stale=0.0):
+    """SYNTHETIC percent returns: 3 regions of 15 portfolios with a world, a region and an own part. edge: slow drift per
+    portfolio. stale: share of a day's return that every portfolio reports a day late."""
+    from aiq.market_data import french
+    rng = np.random.default_rng(seed)
+    days = pd.bdate_range("1990-07-02", "2024-12-31", tz="UTC", name="ts")
+    t = len(days)
+    wild = np.repeat(np.exp(rng.normal(-0.1, 0.45, t // 250 + 1)), 250)[:t]
+    world = 0.018 + rng.normal(0, 0.8, t) * wild
+    region = np.repeat(rng.normal(0, 0.8, (t, 3)) * wild[:, None], 15, axis=1)
+    drift = np.repeat(rng.normal(0, 1, (t // 780 + 1, 45)), 780, axis=0)[:t] * edge
+    true = world[:, None] * rng.uniform(0.8, 1.2, 45) + region + drift + rng.normal(0, 1, (t, 45)) * rng.uniform(0.25, 0.6, 45)
+    seen = true * (1 - stale) + np.vstack([np.zeros(45), true[:-1]]) * stale
+    rf = np.full(t, 0.01)
+    names = [f"{r} P{k:02d}" for r in CFG4.data["regions"] for k in range(15)]
+    return french.to_panel(pd.DataFrame(seen + rf[:, None], index=days, columns=names),
+                           pd.DataFrame({"Mkt-RF": world + region.mean(axis=1), "RF": rf}, index=days), CFG4.data)
+
+
+def region_zip(days, sizes=("SMALL LoBM", "ME2 BM1", "ME3 BM1", "ME4 BM5", "BIG LoBM", "ME5 BM2"), sealed="7.00"):
+    import io
+    import zipfile
+    rows = [f"{d}, " + ", ".join((sealed if d > "20241231" else f"{k}.00") for k in range(len(sizes))) for d in days]
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("x.csv", "\n".join(["intro", "  Average Value Weighted Returns -- Daily", " ," + ",".join(sizes), *rows, "",
+                                       "  Average Equal Weighted Returns -- Daily", " ," + ",".join(sizes), *rows]))
+    return buf.getvalue()
+
+
+def test_regions_drop_sealed_rows_unread_and_keep_only_larger_companies(tmp_path, monkeypatch):
+    from aiq.market_data import french
+    days = ("19900702", "19900703", "20241231", "20250101", "20261030")
+    names = CFG4.data["regions"]
+    cfg = {**CFG4.data, "portfolios_per_region": 4}
+    # Numbers of the sealed holdout are not even parsed: text there would raise otherwise.
+    df = french.regions({f: region_zip(days, sealed="SEALED") for f in names.values()}, cfg)
+    assert df.index[-1] == ts("2024-12-31") and len(df) == 3
+    assert list(df.columns)[:5] == ["Europe ME3 BM1", "Europe ME4 BM5", "Europe BIG LoBM", "Europe ME5 BM2", "Japan ME3 BM1"]
+    assert df.iloc[0, :4].tolist() == [2, 3, 4, 5] and df.shape[1] == 12
+    with pytest.raises(ValueError, match="SEALED"):
+        french.parse_daily(region_zip(days, sealed="SEALED"), french.VALUE_WEIGHTED)
+    with pytest.raises(bv.DataIntegrityError, match="holdout"):         # second lock, should the cut ever be forgotten
+        ind = french.parse_daily(region_zip(days), french.VALUE_WEIGHTED)
+        french.to_panel(ind, pd.DataFrame({"Mkt-RF": 0.0, "RF": 0.0}, index=ind.index), cfg)
+    with pytest.raises(bv.DataIntegrityError, match="4 portfolios instead of 15"):
+        french.regions({f: region_zip(days) for f in names.values()}, CFG4.data)
+    blobs = {f: region_zip(days[k:]) for k, f in enumerate(names.values())}
+    with pytest.raises(bv.DataIntegrityError, match="different days"):
+        french.regions(blobs, cfg)
+
+
+def test_region_files_come_from_the_current_edition(tmp_path, monkeypatch):
+    from aiq.market_data import french
+    urls = []
+    monkeypatch.setattr(bv, "_get", lambda c, url, attempts=4: urls.append(url) or b"other edition")
+    with pytest.raises(bv.DataIntegrityError, match="not the file named"):
+        pn.build_panel(tmp_path, CFG4.data, name="s4")
+    assert urls[0].startswith(french.REGIONS_URL + "/") and not list((tmp_path / "raw" / "french_regions").iterdir())
+
+
+def test_v2_004_is_the_v2_003_rule_with_the_same_strict_gates():
+    a, b = CFG3.hypotheses[0], CFG4.hypotheses[0]
+    assert len(CFG4.hypotheses) == 1 and a.id == b.id == "xs_momentum" and a.params["fraction"] == b.params["fraction"]
+    assert a.params["lookback"] / CFG3.ppy == b.params["lookback"] / CFG4.ppy == 1 and CFG4.ppy == 261
+    keep = set(CFG3.statistics) - {"periods_per_year"}
+    assert {k: CFG3.statistics[k] for k in keep} == {k: CFG4.statistics[k] for k in keep}
+    p = region_panel(seed=1, edge=0.08)
+    assert ps.check_causal(p, CFG4, b, ps.target_weights(p, CFG4, b), cuts=4)["passed"]
+    row = ps.evaluate(p, CFG4, GATES, 4, 12)["hypotheses"]["xs_momentum"]
+    assert row["hard_gates"]["alpha_after_market"] and row["hard_gates"]["alpha_second_half"]
+    out = ps.evaluate(region_panel(seed=0), CFG4, GATES, 4, 12)
+    assert out["output"] == "NO TRADE" and out["study_alpha"] == pytest.approx(0.0019, abs=1e-4)
+    assert not out["hypotheses"]["xs_momentum"]["hard_gates"]["alpha_after_market"]
 
 
 def test_v2_003_rejects_noise_and_finds_a_planted_edge(industries):

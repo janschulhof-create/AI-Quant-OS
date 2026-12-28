@@ -1,6 +1,6 @@
+
 import numpy as np
 import pandas as pd
-import math
 
 PARAMS = {"rank_min": [0.0, 30.0, 50.0], "rank_max": [90.0, 100.0], "trail_mult": [2.5, 3.5]}
 

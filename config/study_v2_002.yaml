@@ -1,0 +1,47 @@
+# Study v2-002 (protocol: docs/STUDY_PROTOCOL_V2.md): new kinds of data on a wider universe. Owner decision 2026-12-28.
+# FROZEN once registered. Everything except the marked lines equals v2-001. No parameter was chosen by looking at strategy
+# returns; the six hypotheses of v2-001 (same coins, overlapping years) stay in the trial count.
+#   extras     order flow and funding rates: information that price and volume alone do not contain
+#   start      2020-07: the first half-year in which at least min_names coins of the universe have a perpetual
+#   top_n      100 instead of 30 coins (owner's request for more coins); the volume floor is unchanged
+protocol_version: 2
+study_id: v2-002
+data:
+  extras: [taker_buy_quote, funding]  # aggressive buying (spot klines) and perpetual funding rates
+  quote: USDT
+  timeframe: 1d
+  last_month: "2024-12"              # archives of the sealed holdout (2025-01 ->) are never downloaded
+  max_gap_days: 2                    # a longer gap ends the instrument (delisting / token swap); a relisting is a new one
+  max_open_jump: 1.5                 # open vs previous close beyond x1.5 or /1.5 = redenomination: new instrument
+  exclude_traded_before: [BTC, ETH]  # already used by 265 validations: benchmark only, never held
+  exclude_pegged: [AEUR, AUD, BETH, BFUSD, BKRW, BNSOL, BUSD, DAI, EUR, EURI, FDUSD, FRAX, GBP, PAX, PAXG, RLUSD, RWUSD, SUSD,
+                   TUSD, USD1, USDC, USDE, USDP, USDS, USDSB, UST, USTC, WBETH, WBTC, XAUT, XUSD]
+evaluation: {start: "2020-07-01", end: "2024-12-31", split_half: "2022-10-01"}
+universe: {top_n: 100, min_names: 10, volume_window_days: 30, min_median_quote_volume: 1000000, min_age_days: 90}
+execution:
+  rebalance_weekday: 6               # decide at Sunday's close, fill at Monday's open (UTC)
+  fee_bps: 10.0
+  half_spread_bps: 5.0
+  slippage_bps: 10.0                 # small coins: 25 bps per side in total, versus 15 bps for BTC/ETH in v1
+  max_participation: 0.01            # share of the previous day's quote volume per order
+  rebalance_tolerance: 0.10          # a holding within 10 % (relative) of its target weight is left alone
+  forced_exit_haircut: 0.10          # extra loss on a position whose pair stops trading
+  initial_cash: 100000.0
+cost_stress_multipliers: [2.0, 3.0]
+statistics:
+  family_alpha: 0.05                 # over ALL v2 studies: study j may spend family_alpha * 6 / (pi^2 * j^2)
+  hac_lags: 10
+  robustness_factors: [0.75, 1.25]   # every parameter is varied alone; never used for selection
+hypotheses:                          # three only: every further one raises the bar for all of them
+  - id: order_flow
+    rule: weekly equal-weight portfolio of the 20 % of coins with the strongest net aggressive buying over 28 days
+    source: "Order flow and cryptocurrency returns (2026), Journal of Financial Markets, doi:10.1016/j.finmar.2026.101047"
+    params: {lookback: 28, fraction: 0.2}
+  - id: low_funding
+    rule: weekly equal-weight portfolio of the 20 % of coins whose perpetual had the lowest mean funding over 28 days
+    source: "Schmeling, Schrimpf, Todorov (2023), Crypto carry, BIS Working Paper 1087 (crowded leveraged longs precede crashes)"
+    params: {lookback: 28, fraction: 0.2}
+  - id: uncrowded_market
+    rule: the equal-weight universe, but cash while the median coin's 7-day funding exceeds 20 % per year
+    source: "Schmeling, Schrimpf, Todorov (2023), Crypto carry, BIS Working Paper 1087 (crowded leveraged longs precede crashes)"
+    params: {lookback: 7, max_carry: 0.20}

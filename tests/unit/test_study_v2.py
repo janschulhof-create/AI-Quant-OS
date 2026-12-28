@@ -313,8 +313,8 @@ def test_registration_is_mandatory_exact_and_evaluated_once(study, registry, tmp
     assert (out["ordinal"], out["n"], out["holdout_accessed"]) == (1, len(CFG.hypotheses), False)
     with pytest.raises(ps.StudyError, match="already evaluated"):
         study.run(noise)
-    path.write_text(good.replace("study_id: v2-001", "study_id: v2-002"))
-    second = ps.Study(registry, tmp_path / "config")
+    path.with_name("study_v2_002.yaml").write_text(good.replace("study_id: v2-001", "study_id: v2-002"))
+    second = ps.Study(registry, tmp_path / "config", "v2-002")
     second.register(noise)
     out = second.run(noise)
     assert (out["ordinal"], out["n"]) == (2, 2 * len(CFG.hypotheses))   # earlier hypotheses stay in the count
@@ -329,14 +329,15 @@ def test_unevaluated_registrations_count_and_a_racing_registration_loses(study, 
     path = tmp_path / "config" / "study_v2.yaml"
     good = path.read_text()
     study.register(noise)
-    path.write_text(good.replace("study_id: v2-001", "study_id: v2-002"))
-    ps.Study(registry, tmp_path / "config").register(noise)
+    path.with_name("study_v2_002.yaml").write_text(good.replace("study_id: v2-001", "study_id: v2-002"))
+    ps.Study(registry, tmp_path / "config", "v2-002").register(noise)
     out = study.run(noise)
     assert (out["ordinal"], out["n"]) == (1, 2 * len(CFG.hypotheses))
+    path = path.with_name("study_v2_003.yaml")
     path.write_text(good.replace("study_id: v2-001", "study_id: v2-003"))
-    a = ps.Study(registry, tmp_path / "config")
+    a = ps.Study(registry, tmp_path / "config", "v2-003")
     path.write_text(path.read_text().replace("lookback: 90", "lookback: 80"))
-    b = ps.Study(registry, tmp_path / "config")
+    b = ps.Study(registry, tmp_path / "config", "v2-003")
     real, calls = b._of, []
     monkeypatch.setattr(b, "_of", lambda kind: real(kind) if calls else calls.append(a.register(noise)))
     with pytest.raises(ps.StudyError, match="another process"):
@@ -387,3 +388,162 @@ def test_paused_search_blocks_the_manual_v1_validation_commands(tmp_path, monkey
     p = tmp_path / "config" / "research_loop.yaml"
     p.write_text(p.read_text().replace("paused: true", "paused: false"))
     assert search_pause(tmp_path / "config") is None
+
+
+# ------------------------------------------------------------------------------------------------ v2-002: flow and funding
+RAW2, CFG2 = ps.load_study(REPO / "config", "v2-002")
+
+
+def extras_panel(n=40, seed=0, flow_edge=0.0, funding_edge=0.0):
+    """SYNTHETIC coins with order flow and funding; an edge makes a coin's slow drift visible in one of them."""
+    rng = np.random.default_rng(seed)
+    t = len(pd.date_range("2019-01-01", "2024-12-31", freq="1D"))
+    common = rng.normal(0, 0.02, t)
+
+    def slow():
+        return np.repeat(rng.normal(0, 1, t // 120 + 1), 120)[:t]
+    series = {}
+    for k in range(n):
+        a, b = slow(), slow()
+        df = bars(100 * np.exp(np.cumsum(common + a * flow_edge - b * funding_edge + rng.normal(0, 0.03, t))), qv=1e15)
+        df["taker_buy_quote"] = df["quote_volume"] * np.clip(0.5 + 0.02 * a + rng.normal(0, 0.02, t), 0, 1)
+        df["funding"] = 0.0003 + 0.0002 * b + rng.normal(0, 0.0002, t)
+        if k % 5 == 0:
+            df["funding"] = np.nan                                # no perpetual
+        series[f"C{k:02d}USDT"] = df
+    return pn.assemble(series, bars(100 * np.exp(np.cumsum(common))), CFG2.data)
+
+
+@pytest.fixture(scope="module")
+def noise2():
+    return extras_panel()
+
+
+def test_v2_002_shares_everything_but_the_declared_changes_with_v2_001():
+    raw1 = load_yaml(REPO / "config" / "study_v2.yaml")
+    assert {k: v for k, v in RAW2["data"].items() if k != "extras"} == raw1["data"]
+    assert {**RAW2["universe"], "top_n": 30} == raw1["universe"]
+    for k in ("execution", "statistics", "cost_stress_multipliers", "protocol_version"):
+        assert RAW2[k] == raw1[k]
+
+
+def test_perpetual_names_map_to_their_coin():
+    names = ("SOLUSDT", "1000SHIBUSDT", "1000000MOGUSDT", "1MBABYDOGEUSDT", "LUNA2USDT", "1INCHUSDT")
+    assert [pn.perp_base(s, "USDT") for s in names] == ["SOL", "SHIB", "MOG", "BABYDOGE", "LUNA", "1INCH"]
+    assert pn.perp_base("1000SATSUSDT", "USDT", {"1000SATSUSDT"}) == "1000SATS"
+
+
+def test_daily_funding_counts_a_rate_on_the_day_it_settles():
+    r = pd.Series([0.1, 0.2, 0.4, 0.8], index=pd.to_datetime(
+        ["2021-05-01 00:00:00.002", "2021-05-01 08:00", "2021-05-01 16:00", "2021-05-02 00:00"], utc=True, format="ISO8601"))
+    assert pn.daily_funding(r).tolist() == pytest.approx([0.7, 0.8])
+    with pytest.raises(bv.DataIntegrityError):
+        pn.daily_funding(pd.concat([r, r]))
+
+
+def test_archives_are_parsed_with_flow_and_funding(tmp_path):
+    import zipfile
+    f = tmp_path / "SOLUSDT-fundingRate-2021-05.zip"
+    with zipfile.ZipFile(f, "w") as z:
+        z.writestr("a.csv", "calc_time,funding_interval_hours,last_funding_rate\n1619827200002,8,0.0005\n")
+    s = bv.parse_funding(f)
+    assert s.tolist() == [0.0005] and s.index[0].floor("s") == ts("2021-05-01")
+    k = tmp_path / "SOLUSDT-1d-2021-05.zip"
+    with zipfile.ZipFile(k, "w") as z:
+        z.writestr("a.csv", "1619827200000,1,2,1,2,10,1619913599999,100,5,6,60,0\n")
+    assert "taker_buy_quote" not in bv.parse_archive(k)
+    assert bv.parse_archive(k, taker_buy=True)["taker_buy_quote"].tolist() == [60.0]
+
+
+def test_extras_are_part_of_the_dataset_id_and_survive_storage(tmp_path, monkeypatch):
+    for sym, kinds in (("AAAUSDT", ("1d", bv.FUNDING)), ("BBBUSDT", ("1d",)), ("BTCUSDT", ("1d",)),
+                       ("1000BBBUSDT", (bv.FUNDING,))):
+        for kind in kinds:
+            d = tmp_path / "raw" / bv.SOURCE_ID / sym / kind
+            d.mkdir(parents=True)
+            (d / f"{sym}-{kind}-2019-01.zip").touch()
+            (d / f"{sym}-{kind}-2025-01.zip").touch()                # sealed: must be ignored even if it is on disk
+    rate = {"v": 0.001}
+
+    def parse(path, taker_buy=False):
+        assert "2025" not in path.name
+        df = bars(np.full(20, 10.0)).assign(high=10.0, low=10.0, volume=1.0)
+        return df.assign(taker_buy_quote=6e7) if taker_buy else df
+
+    def funding(path):
+        assert "2025" not in path.name
+        return pd.Series(rate["v"], index=pd.date_range("2019-01-03", periods=9, freq="8h", tz="UTC"))
+    monkeypatch.setattr(bv, "parse_archive", parse)
+    monkeypatch.setattr(bv, "parse_funding", funding)
+    cfg = {**CFG2.data, "last_month": "2019-01"}
+    m = pn.build_panel(tmp_path, cfg, download=False, name="x")
+    p = pn.load_panel(tmp_path, "x")
+    assert m["instruments_with_funding"] == 2 and p.extra["funding"]["BBB#1"].sum() == pytest.approx(0.009)
+    assert p.extra["funding"]["AAA#1"].notna().sum() == 3 and (p.extra["taker_buy_quote"]["AAA#1"].dropna() == 6e7).all()
+    assert list(p.until(ts("2019-01-04")).extra["funding"].index[-1:]) == [ts("2019-01-04")]
+    rate["v"] = 0.002
+    assert pn.build_panel(tmp_path, cfg, download=False, name="x")["dataset_id"] != m["dataset_id"]
+
+
+def test_new_rules_are_causal_long_only_and_skip_coins_without_data(noise2):
+    sig = ps.Signals(noise2, CFG2)
+    for h in CFG2.hypotheses:
+        w = ps.target_weights(noise2, CFG2, h, sig=sig)
+        assert (w.to_numpy() >= 0).all() and 0 < w.sum(axis=1).max() <= 1 + 1e-9, h.id
+        assert ps.check_causal(noise2, CFG2, h, w, cuts=4)["passed"], h.id
+    low = ps.target_weights(noise2, CFG2, CFG2.hypotheses[1], sig=sig)
+    assert not low[[c for c in low if noise2.extra["funding"][c].isna().all()]].to_numpy().any()
+
+
+def test_flow_and_funding_directions_and_guards(noise2):
+    sig = ps.Signals(noise2, CFG2)
+    day, m = ts("2022-01-02"), sig.members.loc[ts("2022-01-02")]
+    order, low, crowd = CFG2.hypotheses
+    held = ps.target_weights(noise2, CFG2, order, sig=sig).loc[day] > 0
+    assert sig.flow(28).loc[day][held].min() >= sig.flow(28).loc[day][m & ~held].max()
+    held = ps.target_weights(noise2, CFG2, low, sig=sig).loc[day] > 0
+    assert sig.carry(28).loc[day][held].max() <= sig.carry(28).loc[day][m & ~held].min()
+    hot = pn.Panel(noise2.open, noise2.close, noise2.quote_volume, noise2.benchmark, "x", noise2.build,
+                   {**noise2.extra, "funding": noise2.extra["funding"] + 0.001})
+    assert ps.target_weights(noise2, CFG2, crowd).loc[day].sum() == pytest.approx(1)
+    assert ps.target_weights(hot, CFG2, crowd).loc[day].sum() == 0
+    few = noise2.extra["funding"].copy()
+    few.iloc[:, 5:] = np.nan                                       # 4 coins with data are too few to judge
+    thin = pn.Panel(noise2.open, noise2.close, noise2.quote_volume, noise2.benchmark, "x", noise2.build,
+                    {**noise2.extra, "funding": few})
+    for h in (low, crowd):
+        assert not ps.target_weights(thin, CFG2, h).to_numpy().any()
+    bad = noise2.extra["taker_buy_quote"].copy()
+    bad.loc[day, "C01#1"] = 1e18                                   # more bought than traded: that day is ignored
+    odd = pn.Panel(noise2.open, noise2.close, noise2.quote_volume, noise2.benchmark, "x", noise2.build,
+                   {**noise2.extra, "taker_buy_quote": bad})
+    assert -1 <= ps.Signals(odd, CFG2).flow(28).loc[day, "C01#1"] <= 1
+
+
+def test_v2_002_rejects_noise_and_finds_planted_edges(noise2):
+    args = (CFG2, GATES, 2, 9)
+    out = ps.evaluate(noise2, *args)
+    assert out["output"] == "NO TRADE" and out["study_alpha"] == pytest.approx(0.0076, abs=1e-4)
+    good = ps.evaluate(extras_panel(seed=5, flow_edge=0.006, funding_edge=0.006), *args)["hypotheses"]
+    assert good["order_flow"]["failed_hard"] == [] and good["low_funding"]["failed_hard"] == []
+
+
+def test_studies_are_selected_by_id_and_need_their_data(tmp_path, registry, noise2, monkeypatch, capsys):
+    monkeypatch.setattr(ps, "evaluate", lambda p, c, g, o, n, v1: {"ordinal": o, "n": n})
+    ps.Study(registry, REPO / "config").register(synthetic_panel(n=12))
+    s = ps.Study(registry, REPO / "config", "v2-002")
+    s.register(noise2)
+    out = s.run(noise2)
+    assert (out["ordinal"], out["n"]) == (2, 9)
+    with pytest.raises(ps.StudyError, match="invalid"):
+        ps.load_study(REPO / "config", "../x")
+    with pytest.raises(ps.StudyError, match="no configuration"):
+        ps.load_study(REPO / "config", "v2-999")
+    shutil.copy(REPO / "config" / "study_v2.yaml", tmp_path / "study_v2_003.yaml")
+    with pytest.raises(ps.StudyError, match="describes v2-001"):
+        ps.load_study(tmp_path, "v2-003")
+    with pytest.raises(ValueError, match="extras lacks"):
+        ps.StudyConfig(**{**RAW2, "data": {k: v for k, v in RAW2["data"].items() if k != "extras"}})
+    from aiq.cli import main
+    monkeypatch.setenv("AIQ_DATABASE_URL", f"sqlite:///{tmp_path / 'x.db'}")
+    assert main(["study", "status", "--study", "v2-999"]) == 1 and "no configuration" in capsys.readouterr().out

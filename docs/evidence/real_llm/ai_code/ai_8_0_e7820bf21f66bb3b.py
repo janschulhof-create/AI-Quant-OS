@@ -1,6 +1,7 @@
+import math
+
 import numpy as np
 import pandas as pd
-import math
 
 PARAMS = {"breakout_len": [20, 40], "squeeze_pct": [0.2, 0.3], "atr_mult": [3.0, 4.0], "time_stop": [60, 90]}
 

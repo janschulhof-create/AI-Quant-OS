@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -82,6 +83,9 @@ class StudyConfig(_Strict):
         ids = [h.id for h in self.hypotheses]
         if len(set(ids)) != len(ids) or set(ids) - set(RULES):
             raise ValueError(f"hypothesis ids must be unique and implemented: {ids}")
+        missing = {NEEDS[i] for i in ids if i in NEEDS} - set(self.data.get("extras", []))
+        if missing:
+            raise ValueError(f"data.extras lacks {sorted(missing)}")
         if self.evaluation["end"][:7] > self.data["last_month"] or self.data["last_month"] >= "2025-01":
             raise ValueError("a study never reaches into the sealed holdout (2025-01-01 ->)")
         return self
@@ -94,6 +98,8 @@ class Signals:
     def __init__(self, panel: Panel, cfg: StudyConfig):
         u = cfg.universe
         self.close = panel.close
+        self.quote_volume, self.extra = panel.quote_volume, panel.extra
+        self.min_names = u.min_names
         self.has_bar = panel.close.notna()
         self.filled = panel.close.ffill(limit=int(cfg.data["max_gap_days"]))
         self.ret = self.filled.pct_change(fill_method=None)
@@ -113,6 +119,18 @@ class Signals:
 
     def vol(self, n: int) -> pd.DataFrame:
         return self.ret.rolling(n, min_periods=n).std() * math.sqrt(PPY)
+
+    def flow(self, n: int) -> pd.DataFrame:
+        """Net aggressive buying over n days as a share of volume: -1 (all sells) .. +1 (all buys)."""
+        buy, total = self.extra["taker_buy_quote"], self.quote_volume
+        ok = (buy >= 0) & (buy <= total) & (total > 0)       # an impossible day is left out, not guessed
+        need = math.ceil(0.8 * n)
+        b, v = (x.where(ok).rolling(n, min_periods=need).sum() for x in (buy, total))
+        return 2 * b / v - 1
+
+    def carry(self, n: int) -> pd.DataFrame:
+        """Mean daily funding over n days, per year. Positive: leveraged longs pay shorts."""
+        return self.extra["funding"].rolling(n, min_periods=math.ceil(0.8 * n)).mean() * PPY
 
     def at(self, frame: pd.DataFrame) -> pd.DataFrame:
         return frame.loc[self.decisions]
@@ -179,8 +197,32 @@ def _vol_managed(sig: Signals, p: dict) -> pd.DataFrame:
     return _scale_to_vol(sig, _equal_weight(sig), int(p["lookback"]), p["target_vol"])
 
 
-RULES = {"xs_momentum": _momentum, "xs_momentum_market_filter": _momentum_filtered, "trend_vol_target": _trend,
+def _order_flow(sig: Signals, p: dict) -> pd.DataFrame:
+    return _top(sig.at(sig.flow(int(p["lookback"]))), sig.at(sig.members), p["fraction"])
+
+
+def _with_funding(sig: Signals, score: pd.DataFrame) -> pd.DataFrame:
+    """Members that have a score; none at all while fewer than `min_names` do."""
+    m = sig.members & score.notna()
+    return m & (m.sum(axis=1) >= sig.min_names).to_numpy()[:, None]
+
+
+def _low_funding(sig: Signals, p: dict) -> pd.DataFrame:
+    c = sig.carry(int(p["lookback"]))
+    return _top(-sig.at(c), sig.at(_with_funding(sig, c)), p["fraction"])
+
+
+def _uncrowded(sig: Signals, p: dict) -> pd.DataFrame:
+    c = sig.carry(int(p["lookback"]))
+    typical = c.where(_with_funding(sig, c)).median(axis=1)       # NaN (too few coins) compares False: cash
+    return _equal_weight(sig).mul((typical < p["max_carry"]).loc[sig.decisions].astype(float), axis=0)
+
+
+RULES = {"order_flow": _order_flow, "low_funding": _low_funding, "uncrowded_market": _uncrowded,
+         "xs_momentum": _momentum, "xs_momentum_market_filter": _momentum_filtered, "trend_vol_target": _trend,
          "near_high": _near_high, "low_volatility": _low_vol, "vol_managed_market": _vol_managed}
+
+NEEDS = {"order_flow": "taker_buy_quote", "low_funding": "funding", "uncrowded_market": "funding"}
 
 
 def target_weights(panel: Panel, cfg: StudyConfig, hyp: Hypothesis, params: dict | None = None,
@@ -329,11 +371,31 @@ def code_digest() -> str:
     return h.hexdigest()
 
 
+FIRST_STUDY = "v2-001"
+
+
+def panel_name(study_id: str) -> str:
+    """Name of a study's configuration file and panel directory; the first study keeps its original one."""
+    if not re.fullmatch(r"v2-\d{3}", study_id):
+        raise StudyError(f"invalid study id {study_id!r}")
+    return "study_v2" if study_id == FIRST_STUDY else f"study_{study_id.replace('-', '_')}"
+
+
+def load_study(config_dir: Path, study_id: str) -> tuple[dict, StudyConfig]:
+    path = config_dir / f"{panel_name(study_id)}.yaml"
+    if not path.exists():
+        raise StudyError(f"no configuration for {study_id}: {path.name}")
+    raw = load_yaml(path)
+    cfg = StudyConfig(**raw)
+    if cfg.study_id != study_id:
+        raise StudyError(f"{path.name} describes {cfg.study_id}, not {study_id}")
+    return raw, cfg
+
+
 class Study:
-    def __init__(self, reg: Registry, config_dir: Path):
+    def __init__(self, reg: Registry, config_dir: Path, study_id: str = FIRST_STUDY):
         self.reg = reg
-        self.raw = load_yaml(config_dir / "study_v2.yaml")
-        self.cfg = StudyConfig(**self.raw)
+        self.raw, self.cfg = load_study(config_dir, study_id)
         self.gates = load_yaml(config_dir / "validation.yaml")
 
     def manifest(self, panel: Panel) -> dict:

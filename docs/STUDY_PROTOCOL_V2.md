@@ -103,3 +103,42 @@ The same reviewer checked the fixes (`cb5ea76`): all closed, no new critical, hi
 | Low | Zero Sharpe passed a half; library versions missing from the digest; few parameters varied; a missing pegged coin; a misleading extra figure | Fixed |
 | Low (second pass) | Harmless parameters could outvote a fragile one in the stability gate | Fixed, tested |
 | Low | The variance floor ignores earlier studies; no minimum order size; open holdings are valued without exit costs | Accepted |
+
+## 9. Study v2-002: order flow and funding on a wider universe
+Owner decision of 2026-12-28 after v2-001 ended with NO TRADE: a new kind of data, and more coins. Configuration:
+`config/study_v2_002.yaml`. Commands: `aiq study data|register|run|status --study v2-002`. Procedure, gates, costs and holdout rules
+are those above. **Not registered and not evaluated yet; the run needs the owner's approval.**
+
+| | v2-001 | v2-002 |
+|---|---|---|
+| Information | price and volume | net aggressive buying (spot klines), funding rates of the perpetuals |
+| Universe | 30 most traded coins | 100 most traded coins, same volume floor |
+| Period | 2019-07 to 2024-12 | 2020-07 to 2024-12 (funding archives start in 2020) |
+| Hypotheses | 6 | 3 |
+| Error budget | 0.0304 | 0.0076 |
+| Hypotheses in the deflated Sharpe | 6 | 9 |
+
+**Data rules.** Funding rates come from the same archive with the same checksum and holdout checks. A rate counts on the UTC day it
+settles, so it is known at that day's close. Contracts quoted per 1,000 or 1,000,000 coins map to their coin. Coins without a
+perpetual cannot be held by `low_funding`; with fewer than 10 coins that have a rate, both funding rules hold cash. The perpetual is
+only a source of information: nothing but spot is held. Panel built on 2026-12-28: 480 instruments, 347 with funding, dataset
+`4c521768c8b77a49fd1bd703d23859e8c096cf4340d9585e71973606c2854ccc`. Only coverage, value ranges and the number of names or cash weeks were looked at;
+no strategy return was computed.
+
+**What it takes to pass.** With 4.5 years, 9 counted hypotheses and the smaller error budget, the deflated Sharpe needs an annual Sharpe
+of about 1.5, more than anything v2-001 reached. On SYNTHETIC panels (60 coins):
+
+| Planted edge | Mean Sharpe of the two selection rules | Passed all hard gates |
+|---|---|---|
+| none (16 panels) | 0.56 | 0 of 48 |
+| weak (8 panels) | 1.4 | 5 of 16 |
+| medium (8 panels) | 1.9 | 5 of 16 |
+| strong (8 panels) | 2.4 | 7 of 16 |
+
+The slow rise has a known cause: the deflation uses the spread of the Sharpe ratios inside the study, and a study with one strong and one
+weak rule has a wide spread. This rule was fixed in v2-001 and is kept, because relaxing it would make passing easier. A
+rejection of v2-002 is therefore weak evidence against a modest edge.
+
+**Further limits.** The same coins and years were used by v2-001. The cited order-flow paper uses flows from several fiat
+currencies, not Binance taker volume. The carry paper is about crashes of the market; applying it to the choice of coins is our
+extension. The author of these rules knows the broad history of 2020-2024, including the high funding of early 2021.

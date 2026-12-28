@@ -3,6 +3,7 @@
 _Last updated: 2026-12-28 (study v2-001 evaluated)_
 
 ## Completed (verified by tests or runs)
+- [x] Study v2-002 prepared (order flow, funding rates, 100 coins; `docs/STUDY_PROTOCOL_V2.md` section 9). Pending: owner approval, registration, single evaluation
 - [x] Validation failure analysis: 0 of 265 strategies pass, causes measured (`docs/evidence/VALIDATION_FAILURE_ANALYSIS_2026-12-26.md`)
 - [x] Study protocol v2 implemented and the mass search on BTC/ETH paused, owner decision 2026-12-27 (`docs/STUDY_PROTOCOL_V2.md`). PR #32 merged (`56ac3fe`), laptop updated, study v2-001 registered (`docs/evidence/STUDY_V2_001.md`). Evaluated once on 2026-12-28: 0 of 6 passed, NO TRADE
 - [x] Kernel filter (seccomp) for AI-written strategy code, effective in the unprivileged container; review (7 findings fixed) (`docs/evidence/SANDBOX_KERNEL_FILTER.md`).

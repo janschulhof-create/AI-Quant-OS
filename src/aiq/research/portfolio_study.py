@@ -272,6 +272,19 @@ def hac_alpha(y: np.ndarray, factors: np.ndarray, lags: int, ppy: int = PPY) -> 
     return {"alpha_ann": float(b[0]) * ppy, "t": t, "p": float(stats.norm.sf(t)), "betas": [float(v) for v in b[1:]]}
 
 
+def lagged(factors: np.ndarray, lags: int) -> np.ndarray:
+    """Factors of today and of the last `lags` days (Dimson). Thinly traded holdings react partly a day or more late; with
+    same-day factors only, the missing beta would look like alpha. The first `lags` rows are lost."""
+    n = len(factors)
+    return np.column_stack([factors[lags - k:n - k] for k in range(lags + 1)])
+
+
+def monthly_sharpe(r: pd.Series) -> float:
+    """Annual Sharpe of calendar-month returns. Late reactions make daily returns look too smooth; months hardly notice."""
+    m = (1 + r).groupby([r.index.year, r.index.month]).prod() - 1
+    return sharpe(m.to_numpy(), 12)
+
+
 def holm(p: dict[str, float], alpha: float) -> dict[str, bool]:
     """Holm step-down: which hypotheses are rejected at family-wise level alpha."""
     out, alive = {}, True
@@ -315,6 +328,13 @@ def evaluate(panel: Panel, cfg: StudyConfig, gates: dict, ordinal: int = 1, n_hy
         return run_portfolio(panel, w, start, end, costs.scaled(k), ex.initial_cash, ex.max_participation,
                              ex.rebalance_tolerance, ex.forced_exit_haircut, ppy)
 
+    lags = int(st.get("factor_lags", 0))
+
+    def alpha_of(r: pd.Series, factors: np.ndarray) -> dict:
+        if lags == 0:
+            return hac_alpha(r.to_numpy(), factors, int(st["hac_lags"]), ppy)
+        return hac_alpha(r.to_numpy()[lags:], lagged(factors, lags), int(st["hac_lags"]), ppy)
+
     market = sig.index_ret
     btc = panel.benchmark["close"].pct_change(fill_method=None).fillna(0.0)
     rows: dict[str, dict] = {}
@@ -333,7 +353,7 @@ def evaluate(panel: Panel, cfg: StudyConfig, gates: dict, ordinal: int = 1, n_hy
                 near.setdefault(name, []).append(sharpe(run(target_weights(panel, cfg, hyp, p, sig)).returns.to_numpy(), ppy))
         rows[hyp.id] = {
             "metrics": m, "lookahead": check_causal(panel, cfg, hyp, w),
-            "alpha": hac_alpha(r.to_numpy(), np.column_stack([bt, mk]), int(st["hac_lags"]), ppy),
+            "alpha": alpha_of(r, np.column_stack([bt, mk])),
             "cost_stress": {str(c): _metrics(run(w, c), ppy)["net_return"] for c in cfg.cost_stress_multipliers},
             "halves": [sharpe(x.to_numpy(), ppy) for x in (r[r.index < half], r[r.index >= half])],
             "neighbour_sharpes": near,
@@ -341,19 +361,29 @@ def evaluate(panel: Panel, cfg: StudyConfig, gates: dict, ordinal: int = 1, n_hy
             "neighbour_positive_share": min(float(np.mean([s > 0 for s in v])) for v in near.values()),
             "benchmarks": {"universe_sharpe": sharpe(mk.to_numpy(), ppy), f"{bench}_sharpe": sharpe(bt.to_numpy(), ppy),
                            "universe_vol_matched_return": float((1 + k * mk).prod() - 1)}}
+        # Stricter measurement, switched on per study (absent in v2-001 and v2-002, whose output stays the same).
+        if st.get("monthly_sharpe"):
+            m["monthly_sharpe"] = monthly_sharpe(r)
+            m["gate_sharpe"] = min(m["sharpe"], m["monthly_sharpe"])
+        if st.get("alpha_by_half"):
+            rows[hyp.id]["alpha_halves"] = [alpha_of(r[s], np.column_stack([bt[s], mk[s]]))
+                                            for s in (r.index < half, r.index >= half)]
     alpha = study_alpha(float(st["family_alpha"]), ordinal)
     significant = holm({i: v["alpha"]["p"] for i, v in rows.items()}, alpha)
     n_ever = n_hypotheses_ever or len(rows)
-    sr = np.array([v["metrics"]["sharpe_per_period"] for v in rows.values()])
+    # The gated Sharpe per period: the daily one, or the lower monthly one where the study asks for it.
+    per_period = {i: v["metrics"]["gate_sharpe"] / math.sqrt(ppy) if "gate_sharpe" in v["metrics"]
+                  else v["metrics"]["sharpe_per_period"] for i, v in rows.items()}
+    sr = np.array(list(per_period.values()))
     for hid, v in rows.items():
         m = v["metrics"]
         # Dispersion of trial Sharpes: never below its sampling variance under "no edge", so a small family of similar
         # hypotheses cannot make the deflation vanish.
         var = max(float(sr.var(ddof=1)) if len(sr) > 1 else 0.0, 1 / m["bars"])
-        args = (m["sharpe_per_period"], m["bars"], m["skew"], m["kurtosis"])
+        args = (per_period[hid], m["bars"], m["skew"], m["kurtosis"])
         v["deflated_sharpe"] = deflated_sharpe(*args, max(n_ever, 2), var)
         hard = {"lookahead_free": v["lookahead"]["passed"],
-                "sharpe": m["sharpe"] >= h["min_oos_sharpe"],
+                "sharpe": m.get("gate_sharpe", m["sharpe"]) >= h["min_oos_sharpe"],
                 "profit_factor": m["profit_factor"] >= h["min_oos_profit_factor"],
                 "net_return": m["net_return"] > h["min_oos_net_return"],
                 "net_return_2x_costs": v["cost_stress"]["2.0"] > h["min_net_return_at_2x_costs"],
@@ -362,6 +392,8 @@ def evaluate(panel: Panel, cfg: StudyConfig, gates: dict, ordinal: int = 1, n_hy
                 "trade_concentration": m["top5_trade_pnl_share"] <= h["max_top5_trade_profit_share"],
                 "both_halves": min(v["halves"]) > h["min_walk_forward_sharpe"],
                 "alpha_after_market": significant[hid]}
+        if "alpha_halves" in v:
+            hard["alpha_second_half"] = v["alpha_halves"][1]["alpha_ann"] > 0
         soft = {"min_oos_trades": m["n_trades"] >= gates["soft"]["min_oos_trades"],
                 "beats_universe_sharpe": m["sharpe"] > v["benchmarks"]["universe_sharpe"],
                 f"beats_{bench}_sharpe": m["sharpe"] > v["benchmarks"][f"{bench}_sharpe"],

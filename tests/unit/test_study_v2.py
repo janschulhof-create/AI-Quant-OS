@@ -594,3 +594,192 @@ def test_studies_are_selected_by_id_and_need_their_data(tmp_path, monkeypatch, c
     from aiq.cli import main
     monkeypatch.setenv("AIQ_DATABASE_URL", f"sqlite:///{tmp_path / 'x.db'}")
     assert main(["study", "status", "--study", "v2-999"]) == 1 and "no configuration" in capsys.readouterr().out
+
+
+# ------------------------------------------------------------------------------------------------ v2-003: US industries
+RAW3, CFG3 = ps.load_study(REPO / "config", "v2-003")
+
+
+def industry_panel(seed=0, edge=0.0, stale=0.0, trend=0.0):
+    """SYNTHETIC weekday returns in percent, in the shape of the French files. Industries differ in beta and volatility and the
+    market has calm and wild years. edge: slow, predictable drift per industry. trend: slow drift of the whole market.
+    stale: share of a day's return that the calmest industry reports a day late (none for the wildest)."""
+    from aiq.market_data import french
+    rng = np.random.default_rng(seed)
+    days = pd.bdate_range("1969-07-01", "2024-12-31", tz="UTC", name="ts")
+    t = len(days)
+    wild = np.repeat(np.exp(rng.normal(-0.1, 0.45, t // 250 + 1)), 250)[:t]
+    market = 0.028 + trend * np.repeat(rng.normal(0, 1, t // 500 + 1), 500)[:t] + rng.normal(0, 1.0, t) * wild
+    drift = np.repeat(rng.normal(0, 1, (t // 750 + 1, 49)), 750, axis=0)[:t] * edge
+    own = rng.permutation(np.linspace(0.4, 1.2, 49))
+    true = market[:, None] * rng.uniform(0.7, 1.3, 49) + drift + rng.normal(0, 1, (t, 49)) * own
+    late = stale * (own.max() - own) / (own.max() - own.min())
+    seen = true * (1 - late) + np.vstack([np.zeros(49), true[:-1]]) * late
+    rf = np.full(t, 0.018)
+    ind = pd.DataFrame(seen + rf[:, None], index=days, columns=[f"I{k:02d}" for k in range(49)])
+    return french.to_panel(ind, pd.DataFrame({"Mkt-RF": market, "RF": rf}, index=days), CFG3.data)
+
+
+@pytest.fixture(scope="module")
+def industries():
+    return industry_panel()
+
+
+def french_zip(tmp_path, days=("19690701", "19690702", "20241231"), header="Average Value Weighted Returns -- Daily"):
+    import io
+    import zipfile
+    body = "\r\n".join(["intro, with commas", "", f"  {header}", ",Agric,Food ",
+                        *(f"{d},   1.00, {('-99.99', '-2.00', '-999')[i]}" for i, d in enumerate(days)), "",
+                        "  Average Equal Weighted Returns -- Daily", ",Agric,Food ", *(f"{d},9,9" for d in days), "Copyright"])
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("x.csv", body)
+    return buf.getvalue()
+
+
+def test_french_file_is_parsed_by_section_with_missing_values(tmp_path):
+    from aiq.market_data import french
+    df = french.parse_daily(french_zip(tmp_path), "Average Value Weighted Returns -- Daily")
+    assert list(df.columns) == ["Agric", "Food"] and len(df) == 3 and df.index[0] == ts("1969-07-01")
+    assert df["Agric"].tolist() == [1, 1, 1] and np.isnan(df.iloc[0, 1]) and np.isnan(df.iloc[2, 1]) and df.iloc[1, 1] == -2
+    with pytest.raises(bv.DataIntegrityError, match="section"):
+        french.parse_daily(french_zip(tmp_path), "Something else")
+
+
+def test_french_panel_holds_excess_returns_and_refuses_the_holdout():
+    from aiq.market_data import french
+    days = pd.DatetimeIndex(["1969-06-30", "1969-07-01", "1969-07-02"], tz="UTC", name="ts")
+    ind = pd.DataFrame({"A": [9.0, 1.0, 2.0]}, index=days)
+    fac = pd.DataFrame({"Mkt-RF": [9.0, 0.5, -0.5], "RF": [9.0, 0.1, 0.2]}, index=days)
+    p = french.to_panel(ind, fac, CFG3.data)
+    assert p.close["A"].tolist() == pytest.approx([100.9, 100.9 * 1.018]) and p.open.equals(p.close)
+    assert p.benchmark["close"].tolist() == pytest.approx([100.5, 100.5 * 0.995])
+    late = pd.DatetimeIndex([*days[:2], ts("2025-01-02")], name="ts")
+    for bad, match in ((ind.set_axis(late), "holdout"), (ind.iloc[:2], "different days"), (ind * np.nan, "missing"),
+                       (ind * 60, "implausible")):
+        with pytest.raises(bv.DataIntegrityError, match=match):
+            french.to_panel(bad, fac.set_axis(late) if match == "holdout" else fac, CFG3.data)
+
+
+def test_french_build_accepts_only_the_pinned_files(tmp_path, monkeypatch):
+    from aiq.market_data import french
+    blobs = {n: n.encode() for n in RAW3["data"]["files"]}
+    monkeypatch.setattr(bv, "_get", lambda c, url, attempts=4: blobs[url.rsplit("/", 1)[1]])
+    with pytest.raises(bv.DataIntegrityError, match="not the file named"):
+        pn.build_panel(tmp_path, CFG3.data, name="s3")
+    sha = {n: __import__("hashlib").sha256(b).hexdigest() for n, b in blobs.items()}
+    days = pd.bdate_range("1969-07-01", periods=30, tz="UTC", name="ts")
+    monkeypatch.setattr(french, "parse_daily", lambda b, section=None: pd.DataFrame(
+        {"A": 1.0, "B": 2.0} if section else {"Mkt-RF": 0.5, "RF": 0.1}, index=days))
+    cfg = {**CFG3.data, "files": sha}
+    m = pn.build_panel(tmp_path, cfg, name="s3")
+    assert pn.load_panel(tmp_path, "s3").dataset_id == m["dataset_id"] and m["instruments"] == 2
+    monkeypatch.setattr(bv, "_get", lambda *a, **k: pytest.fail("downloaded in offline mode"))
+    assert pn.build_panel(tmp_path, cfg, name="s3", download=False)["dataset_id"] == m["dataset_id"]
+
+
+def test_monthly_decisions_fill_one_trading_day_later(industries):
+    sig = ps.Signals(industries, CFG3)
+    days = industries.close.index
+    assert sig.decisions.tz_localize(None).to_period("M").is_unique
+    d = sig.decisions[30]
+    i = days.get_loc(d)
+    assert days[i - 1].month != d.month
+    w = pd.DataFrame(0.0, index=[d], columns=industries.close.columns)
+    w.iloc[0, 0] = 1.0
+    r = run_portfolio(industries, w, d, days[i + 5], FREE, 1000.0, 1.0, 0.0, 0.1, 252).returns
+    own = industries.close.iloc[:, 0].pct_change()
+    assert r.loc[days[i + 1]] == 0 and r.loc[days[i + 2]] == pytest.approx(own.loc[days[i + 2]])
+
+
+def test_industry_rules_are_causal_and_metrics_use_trading_days(industries):
+    sig = ps.Signals(industries, CFG3)
+    for h in CFG3.hypotheses:
+        w = ps.target_weights(industries, CFG3, h, sig=sig)
+        assert w.loc["1971":].sum(axis=1).max() <= 1 + 1e-9 and w.loc["1971":].to_numpy().any(), h.id
+        assert ps.check_causal(industries, CFG3, h, w, cuts=4)["passed"], h.id
+    assert (CFG.ppy, CFG2.ppy, CFG3.ppy, CFG.benchmark, CFG3.benchmark) == (365, 365, 252, "btc", "us_market")
+
+
+def test_every_reported_number_of_a_stock_study_uses_trading_days(industries, monkeypatch):
+    """Recomputed here from the returned series, so 365 instead of 252 in any place is caught."""
+    runs = []
+    monkeypatch.setattr(ps, "run_portfolio", lambda *a, **k: runs.append(run_portfolio(*a, **k)) or runs[-1])
+    cfg = CFG3.model_copy(update={"hypotheses": CFG3.hypotheses[:1]})
+    row = ps.evaluate(industries, cfg, GATES, 3, 11)["hypotheses"]["xs_momentum"]
+    r, m = runs[0].returns, row["metrics"]
+
+    def ann(x):
+        return float(x.mean() / x.std(ddof=1)) * math.sqrt(252)
+    assert m["sharpe"] == pytest.approx(ann(r)) and m["ann_vol"] == pytest.approx(r.std(ddof=1) * math.sqrt(252))
+    half = ts(CFG3.evaluation["split_half"])
+    assert row["halves"] == pytest.approx([ann(r[r.index < half]), ann(r[r.index >= half])])
+    sig = ps.Signals(industries, CFG3)
+    mk, us = sig.index_ret.loc[r.index], industries.benchmark["close"].pct_change().loc[r.index]
+    assert row["benchmarks"]["universe_sharpe"] == pytest.approx(ann(mk))
+    assert row["benchmarks"]["us_market_sharpe"] == pytest.approx(ann(us))
+    assert row["soft_gates"]["beats_us_market_sharpe"] == (ann(r) > ann(us))
+    x = np.column_stack([np.ones(len(r) - 5)] + [f.shift(k).to_numpy()[5:] for k in range(6) for f in (us, mk)])
+    beta = np.linalg.lstsq(x, r.to_numpy()[5:], rcond=None)[0]
+    assert row["alpha"]["alpha_ann"] == pytest.approx(beta[0] * 252) and len(row["alpha"]["betas"]) == 12
+    monthly = (1 + r).groupby(r.index.tz_localize(None).to_period("M")).prod() - 1
+    assert m["monthly_sharpe"] == pytest.approx(float(monthly.mean() / monthly.std(ddof=1)) * math.sqrt(12))
+    assert m["gate_sharpe"] == min(m["sharpe"], m["monthly_sharpe"])
+    assert set(row["cost_stress"]) == {"2.0", "3.0", "5.0", "10.0"} and len(row["alpha_halves"]) == 2
+    free = run_portfolio(industries, ps.target_weights(industries, CFG3, CFG3.hypotheses[0]), ts("1971-01-01"), ts("2024-12-31"),
+                         FREE, 1000.0, 1.0, 0.1, 0.1, 252)
+    slow = run_portfolio(industries, ps.target_weights(industries, CFG3, CFG3.hypotheses[0]), ts("1971-01-01"), ts("2024-12-31"),
+                         FREE, 1000.0, 1.0, 0.1, 0.1, 504)
+    assert slow.turnover == pytest.approx(2 * free.turnover)
+    assert m["turnover_ann"] == pytest.approx(free.turnover, rel=0.05)   # costs change the traded amounts a little
+    trend = CFG3.hypotheses[1]
+    w = ps.target_weights(industries, CFG3, trend, sig=sig).loc["1971":]
+    day = w.index[w.sum(axis=1).between(0.05, 0.95)][10]
+    past = (sig.ret.loc[:day].tail(60) @ w.loc[day]).std(ddof=1) * math.sqrt(252)
+    assert past == pytest.approx(0.10)
+
+
+def test_late_reactions_are_not_mistaken_for_alpha_or_sharpe():
+    """SYNTHETIC null: the calmest half reacts up to 30 % a day late and has no alpha at all."""
+    p = industry_panel(seed=11, stale=0.3)
+    ret = p.close.pct_change().iloc[1:]
+    calm = ret[ret.std().nsmallest(10).index].mean(axis=1)
+    f = np.column_stack([p.benchmark["close"].pct_change().iloc[1:], ret.mean(axis=1)])
+    naive, fixed = ps.hac_alpha(calm.to_numpy(), f, 10, 252), ps.hac_alpha(calm.to_numpy()[5:], ps.lagged(f, 5), 10, 252)
+    assert naive["t"] - fixed["t"] > 1 and abs(fixed["t"]) < 2.5
+    assert ps.lagged(np.arange(8.0).reshape(4, 2), 1).tolist() == [[2, 3, 0, 1], [4, 5, 2, 3], [6, 7, 4, 5]]
+    assert ps.monthly_sharpe(calm) < ps.sharpe(calm.to_numpy(), 252)
+
+
+def test_code_digest_covers_every_data_reader(monkeypatch):
+    from pathlib import Path
+    base, read = ps.code_digest(), Path.read_text
+    for name in ("french.py", "panel.py", "binance_vision.py", "portfolio.py", "portfolio_study.py"):
+        monkeypatch.setattr(Path, "read_text", lambda self, *a, _n=name, **k: read(self, *a, **k) + "#" * (self.name == _n))
+        assert ps.code_digest() != base, name
+
+
+def test_stricter_gates_of_v2_003_decide():
+    """The gates must use the stricter numbers, not only report them. SYNTHETIC panels."""
+    st = CFG3.statistics
+    assert (st["factor_lags"], st["monthly_sharpe"], st["alpha_by_half"]) == (5, True, True)
+    rows = ps.evaluate(industry_panel(seed=304, trend=0.1), CFG3, GATES, 3, 11)["hypotheses"]
+    trend = rows["trend_vol_target"]
+    assert trend["metrics"]["sharpe"] >= 1 > trend["metrics"]["monthly_sharpe"] and not trend["hard_gates"]["sharpe"]
+    per_day = {k: v["metrics"]["gate_sharpe"] / math.sqrt(252) for k, v in rows.items()}
+    for k, v in rows.items():
+        m = v["metrics"]
+        var = max(float(np.var(list(per_day.values()), ddof=1)), 1 / m["bars"])
+        want = ps.deflated_sharpe(per_day[k], m["bars"], m["skew"], m["kurtosis"], 11, var)
+        assert v["deflated_sharpe"] == pytest.approx(want, abs=1e-12)
+    for seed, first, second in ((0, True, False), (101, False, True)):   # momentum alpha changes sign between the halves
+        row = ps.evaluate(industry_panel(seed=seed), CFG3, GATES, 3, 11)["hypotheses"]["xs_momentum"]
+        assert [h["alpha_ann"] > 0 for h in row["alpha_halves"]] == [first, second]
+        assert row["hard_gates"]["alpha_second_half"] is second
+
+
+def test_v2_003_rejects_noise_and_finds_a_planted_edge(industries):
+    out = ps.evaluate(industries, CFG3, GATES, 3, 11)
+    assert out["output"] == "NO TRADE" and out["study_alpha"] == pytest.approx(0.0034, abs=1e-4)
+    row = ps.evaluate(industry_panel(seed=4, edge=0.10), CFG3, GATES, 3, 11)["hypotheses"]["xs_momentum"]
+    assert row["failed_hard"] == [] and row["hard_gates"]["alpha_second_half"] and row["alpha_halves"][1]["alpha_ann"] > 0

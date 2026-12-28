@@ -136,9 +136,23 @@ def _paths(data_dir: Path, name: str = "study_v2") -> Path:
     return data_dir / "processed" / name
 
 
+def store(panel: Panel, data_dir: Path, name: str, manifest: dict) -> dict:
+    out = _paths(data_dir, name)
+    out.mkdir(parents=True, exist_ok=True)
+    for f in (*FIELDS, "benchmark"):
+        getattr(panel, f).to_parquet(out / f"{f}.parquet")
+    for f, frame in panel.extra.items():
+        frame.to_parquet(out / f"{f}.parquet")
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=2, default=str))
+    return manifest
+
+
 def build_panel(data_dir: Path, cfg: dict, workers: int = 12, download: bool = True, name: str = "study_v2") -> dict:
     """Download (checksum-verified), clean and store the panel. A pair with fatal quality issues is left out and listed."""
     _last_day(cfg)                                  # refuse before anything is downloaded
+    if cfg.get("source") == "french_industries":
+        from . import french
+        return french.build(data_dir, cfg, name, download)
     raw, tf, last = data_dir / "raw", cfg["timeframe"], cfg["last_month"]
     if download:
         listed = bv.list_symbols(cfg["quote"])
@@ -201,12 +215,6 @@ def build_panel(data_dir: Path, cfg: dict, workers: int = 12, download: bool = T
     if bench is None:
         raise bv.DataIntegrityError(f"benchmark unusable: {why}")
     panel = assemble({s: d for s, d, _ in pairs if d is not None}, bench, cfg)
-    out = _paths(data_dir, name)
-    out.mkdir(parents=True, exist_ok=True)
-    for f in (*FIELDS, "benchmark"):
-        getattr(panel, f).to_parquet(out / f"{f}.parquet")
-    for f, frame in panel.extra.items():
-        frame.to_parquet(out / f"{f}.parquet")
     manifest = {"dataset_id": panel.dataset_id, "source": bv.SOURCE_ID, "pairs_listed": len(listed),
                 "pairs_after_exclusions": len(symbols), "pairs_used": sum(d is not None for _, d, _ in pairs),
                 "instruments": panel.close.shape[1], "start": str(panel.close.index[0]), "end": str(panel.close.index[-1]),
@@ -215,8 +223,7 @@ def build_panel(data_dir: Path, cfg: dict, workers: int = 12, download: bool = T
     if "funding" in panel.extra:
         manifest["perpetuals"] = dict(sorted(perp_report.items()))
         manifest["instruments_with_funding"] = int(panel.extra["funding"].notna().any().sum())
-    (out / "manifest.json").write_text(json.dumps(manifest, indent=2, default=str))
-    return manifest
+    return store(panel, data_dir, name, manifest)
 
 
 def load_panel(data_dir: Path, name: str = "study_v2") -> Panel:

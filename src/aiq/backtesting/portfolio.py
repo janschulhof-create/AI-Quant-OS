@@ -33,7 +33,7 @@ class PortfolioResult:
 
 def run_portfolio(panel: Panel, weights: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp, costs: CostModel,
                   initial_cash: float, max_participation: float, rebalance_tolerance: float,
-                  forced_exit_haircut: float) -> PortfolioResult:
+                  forced_exit_haircut: float, periods_per_year: int = 365) -> PortfolioResult:
     """weights: rows = decision days (close), columns = panel instruments, values >= 0, row sum <= 1. Decisions from
     before `start` are ignored: every run starts in cash. `rebalance_tolerance`: a holding is left alone while it is within
     this RELATIVE distance of its target; entries and exits always trade."""
@@ -118,7 +118,7 @@ def run_portfolio(panel: Panel, weights: pd.DataFrame, start: pd.Timestamp, end:
         episodes.append((panel.close.columns[k], opened[k], days[-1], qty[k] * mark[k] - basis[k],
                          (qty[k] * mark[k] - basis[k]) / entry_equity[k], True))
     equity_s = pd.Series(eq, index=days)
-    years = len(days) / 365
+    years = len(days) / periods_per_year
     return PortfolioResult(equity_s, pd.Series(expo, index=days),
                            pd.DataFrame(episodes, columns=["instrument", "entry", "exit", "pnl", "contribution", "open"]),
                            traded / float(equity_s.mean()) / years, paid, forced)

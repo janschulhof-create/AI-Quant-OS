@@ -108,7 +108,7 @@ The same reviewer checked the fixes (`cb5ea76`): all closed, no new critical, hi
 ## 9. Study v2-002: order flow and funding on a wider universe
 Owner decision of 2026-12-28 after v2-001 ended with NO TRADE: a new kind of data, and more coins. Configuration:
 `config/study_v2_002.yaml`. Commands: `aiq study data|register|run|status --study v2-002`. Procedure, gates, costs and holdout rules
-are those above. **Not registered and not evaluated yet; the run needs the owner's approval.**
+are those above. **Evaluated once on 2026-12-28: 0 of 3 passed, NO TRADE** (`docs/evidence/STUDY_V2_002.md`).
 
 | | v2-001 | v2-002 |
 |---|---|---|
@@ -168,3 +168,84 @@ No look-ahead and no holdout leak found; no change to a hypothesis, parameter or
 | Low | Cost assumption for smaller coins | Documented above |
 
 The same reviewer checked the fixes (`fe45a71`): all closed, no open critical, high or medium finding; registration is acceptable.
+
+## 10. Study v2-003: US stocks as industry portfolios
+Owner's request of 2026-12-28 to widen the research to stocks. Configuration: `config/study_v2_003.yaml`. Commands: `aiq study
+data|register|run|status --study v2-003`. **Not registered and not evaluated yet; the run needs the owner's approval.**
+
+**Why industries and not single stocks.** No free source of single-stock prices that includes delisted companies was found, and without
+them results look better than they were. The Kenneth R. French data library publishes daily value-weighted returns of 49 industries that
+contain every listed US stock, delisted ones included. The archived December-2024 edition ends on 2024-12-31, so nothing of the sealed
+holdout is in the file. The files are copyrighted and are not committed; the configuration pins their SHA-256.
+
+| | v2-003 |
+|---|---|
+| Data | 49 industries, 1969-07 to 2024-12, 13,998 trading days, no gaps; dataset `c86f50394c044d4977452f82514210fe02b1a471aecea145bec8d6c161da028b` |
+| Evaluated | 1971-01 to 2024-12, halves split at 1998-01 |
+| Returns | in excess of T-bills, dividends included; idle cash earns the T-bill rate |
+| Trading | decided at the close of the first trading day of a month, filled at the NEXT close (the library has no opening prices) |
+| Costs | 10 bps per side; the 2x stress is a gate, 3x, 5x and 10x (100 bps per side) are reported |
+| Benchmarks | value-weighted US market, equal-weighted industries |
+| Hypotheses | 2: industry momentum, and trend with 10 % target volatility, both with a 12-month lookback |
+| Error budget | study 3: 0.0034; 11 hypotheses counted in the deflated Sharpe |
+
+**This is a replication on published data.** Both effects are known from papers on the same or similar data: momentum in industries since
+1999, and a long-only trend strategy on 48 of these industries with a reported Sharpe of 1.39 for 1926 to 2024 (discussed in
+arXiv:2412.14361). The trial count cannot account for the search behind published results. A PASS is not out-of-sample evidence;
+prospective validation stays mandatory.
+
+**Stricter measurement than in the first two studies** (switched on in the configuration). The Sharpe gate can only become harder;
+in 56 synthetic comparisons no hypothesis lost a failed gate, although single statistics can move slightly either way:
+- The alpha regression also contains the market and universe returns of the last 5 days. Portfolios of thinly traded stocks react
+  partly a day late; with same-day factors only, the missing beta looks like alpha.
+- The Sharpe gates use the lower of the daily and the monthly Sharpe, because late reactions make daily returns look too smooth.
+- New hard gate: a positive alpha in the second half (1998 on), after the momentum paper was published. Alpha is reported per half.
+
+Low volatility was prepared as a third hypothesis and dropped before registration. An industry can stay among the calmest for decades, so
+a few holdings carry most of the profit and the gate on the share of the five largest trades would probably reject the rule whatever its
+merit. Changing how that share is measured would make passing easier, which needs an owner decision. With two rules instead of three the other bars fall slightly (the smallest p-value needs t of about
+2.93 instead of 3.05); the fixed Sharpe gate of 1.0 still decides. No result existed when the rule was dropped.
+
+Code changes needed for this: trading-day annualisation, monthly decisions, a named benchmark, the measures above and the reader of the
+library. For v2-001 and v2-002 all of them keep their old values; their results on synthetic panels are byte-identical. The code digest has
+changed again, so reproducing the registration digest of v2-002 needs commit `d15acfc`.
+
+**What it takes to pass.** With 54 years the deflated Sharpe needs only about 0.45. The fixed gate of 1.0 (`config/validation.yaml`) is
+now the hard one, and it is unchanged. It is demanding for unleveraged long-only stocks. SYNTHETIC panels with different betas and
+volatilities per industry (`scripts/study_v2_003_calibration.py`), gated Sharpe and passes:
+
+| Panels | Industry momentum | Trend |
+|---|---|---|
+| no edge (8) | 0.24, 0 of 8 | 0.32, 0 of 8 |
+| no edge, up to 30 % of returns a day late (8) | 0.27, 0 of 8 | 0.34, 0 of 8 |
+| weak edge (4) | 0.48, 0 of 4 | 0.41, 0 of 4 |
+| medium edge (4) | 0.78, 0 of 4 | 0.63, 0 of 4 |
+| strong edge (4) | 1.26, 4 of 4 | 0.99, 3 of 4 |
+| slow trends of the whole market (4) | 0.26, 0 of 4 | 0.40, 0 of 4 |
+
+A real but medium edge would therefore be rejected, almost always by the Sharpe gate alone.
+
+**Limits.**
+- All returns, drawdowns and the net return are in excess of T-bills; they are not what an investor's account would show.
+- 10 bps per side is realistic for sector funds today and too low before about 2000. Fixed commissions lasted until 1975.
+- The portfolios are research constructs. Sector funds exist only since about 1999 and do not match them exactly. The industry scheme was
+  designed with hindsight. Trading inside the portfolios and taxes on dividends are not costed. Some industries held few stocks around 1970.
+- The library is rebuilt with revised data, so the history is not exactly what was known at the time.
+- The platform has no stock broker, market data feed or stock risk limits. Trading a passed study would need all three, which are owner
+  decisions.
+
+### Independent review of v2-003 (2026-12-28, before any registration)
+No look-ahead, holdout leak, parsing or accounting error found; an independent simulator matched the backtester. A second pass on the
+fixes found no critical or high problem; it asked for tests that the new gates decide, and those were added. The second-half gate asks
+only for a positive alpha, which a rule without an edge meets about half the time, so read the reported t-value too.
+
+| Severity | Finding | Status |
+|---|---|---|
+| High | The trade-concentration gate would reject low volatility even with a real edge | Hypothesis dropped; gate unchanged |
+| High | Late reactions of thinly traded stocks create false alpha and too high a daily Sharpe | Fixed: lagged factors, monthly Sharpe; tested |
+| Medium | Wrong claim that the cost stress covers the early decades | Corrected; 5x and 10x reported |
+| Medium | Both-halves gate says little for long-only stocks; decay after publication not visible | Fixed: alpha per half, second half is a gate |
+| Medium | Dependence on published results not stated in the configuration | Fixed |
+| Medium | Tests missed wrong annualisation and digest coverage | Fixed: every number is recomputed in the test |
+| Medium | Calibration table incomplete, panels too simple | Fixed |
+| Low | Citations, labels and limits | Fixed |

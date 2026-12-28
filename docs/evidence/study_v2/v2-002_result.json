@@ -1,0 +1,275 @@
+{
+  "dataset_id": "8abbf13e941fa2c32eac4ca005fa2c7c27b0190ec7c66f5d7990eb5385ddc78b",
+  "digest": "8161016e8f8e59e11a9acba7055018da4c9637dfac496ad54233da249a117332",
+  "evaluated_at": "2026-12-28T14:53:08.867275+00:00",
+  "gates_version": 1,
+  "holdout_accessed": false,
+  "hypotheses": {
+    "low_funding": {
+      "alpha": {
+        "alpha_ann": -0.08526626702717212,
+        "betas": [
+          0.05237258233024135,
+          0.9258567734867652
+        ],
+        "p": 0.7393281345583679,
+        "t": -0.641275458835016
+      },
+      "benchmarks": {
+        "btc_sharpe": 1.1442759102673612,
+        "universe_sharpe": 0.7831258492200422,
+        "universe_vol_matched_return": 2.68119465051522
+      },
+      "cost_stress": {
+        "2.0": 0.7988098614503252,
+        "3.0": 0.3808448530045434
+      },
+      "deflated_sharpe": 0.4633601546687672,
+      "failed_hard": [
+        "sharpe",
+        "deflated_sharpe",
+        "alpha_after_market"
+      ],
+      "failed_soft": [
+        "beats_universe_sharpe",
+        "beats_btc_sharpe",
+        "beats_vol_matched_return"
+      ],
+      "halves": [
+        0.9229560455124851,
+        0.34066199878614495
+      ],
+      "hard_gates": {
+        "alpha_after_market": false,
+        "both_halves": true,
+        "deflated_sharpe": false,
+        "lookahead_free": true,
+        "net_return": true,
+        "net_return_2x_costs": true,
+        "param_stability": true,
+        "profit_factor": true,
+        "sharpe": false,
+        "trade_concentration": true
+      },
+      "lookahead": {
+        "cuts": 6,
+        "passed": true,
+        "violations": []
+      },
+      "metrics": {
+        "ann_vol": 0.8971420443484248,
+        "bars": 1644,
+        "costs": 122857.8922965929,
+        "exposure": 0.9892801774554629,
+        "forced_exits": 6,
+        "kurtosis": 7.669248420378569,
+        "max_drawdown": -0.9376707503844386,
+        "n_trades": 865,
+        "net_return": 1.3709523652092015,
+        "profit_factor": 1.7102246952491618,
+        "sharpe": 0.6727785685097412,
+        "sharpe_per_period": 0.03521483973639976,
+        "skew": -0.5294291628228313,
+        "top5_trade_pnl_share": 0.14335466621739382,
+        "turnover_ann": 25.746032051160586
+      },
+      "neighbour_positive_share": 1.0,
+      "neighbour_sharpes": {
+        "fraction": [
+          0.6341545958966478,
+          0.7453929115644902
+        ],
+        "lookback": [
+          0.7032527741857635,
+          0.621494945974454
+        ]
+      },
+      "soft_gates": {
+        "beats_btc_sharpe": false,
+        "beats_universe_sharpe": false,
+        "beats_vol_matched_return": false,
+        "min_oos_trades": true
+      },
+      "verdict": "REJECTED"
+    },
+    "order_flow": {
+      "alpha": {
+        "alpha_ann": 0.20683701709828017,
+        "betas": [
+          0.10142268738935696,
+          0.8816501726102806
+        ],
+        "p": 0.07307319660018179,
+        "t": 1.4532786840136243
+      },
+      "benchmarks": {
+        "btc_sharpe": 1.1442759102673612,
+        "universe_sharpe": 0.7831258492200422,
+        "universe_vol_matched_return": 2.725286316087781
+      },
+      "cost_stress": {
+        "2.0": 5.985914361732671,
+        "3.0": 4.029980425896348
+      },
+      "deflated_sharpe": 0.7391957003560443,
+      "failed_hard": [
+        "deflated_sharpe",
+        "alpha_after_market"
+      ],
+      "failed_soft": [
+        "beats_btc_sharpe"
+      ],
+      "halves": [
+        1.491529950285715,
+        0.3919782766585527
+      ],
+      "hard_gates": {
+        "alpha_after_market": false,
+        "both_halves": true,
+        "deflated_sharpe": false,
+        "lookahead_free": true,
+        "net_return": true,
+        "net_return_2x_costs": true,
+        "param_stability": true,
+        "profit_factor": true,
+        "sharpe": true,
+        "trade_concentration": true
+      },
+      "lookahead": {
+        "cuts": 6,
+        "passed": true,
+        "violations": []
+      },
+      "metrics": {
+        "ann_vol": 0.8788902790225734,
+        "bars": 1644,
+        "costs": 462885.66290986375,
+        "exposure": 0.9844527833656145,
+        "forced_exits": 9,
+        "kurtosis": 8.196471388414215,
+        "max_drawdown": -0.8756864923628034,
+        "n_trades": 1252,
+        "net_return": 8.720364263847769,
+        "profit_factor": 1.9435591705099766,
+        "sharpe": 1.0228946463368038,
+        "sharpe_per_period": 0.053540752818213924,
+        "skew": -0.43396282284481646,
+        "top5_trade_pnl_share": 0.1102318597100751,
+        "turnover_ann": 30.111113515078888
+      },
+      "neighbour_positive_share": 1.0,
+      "neighbour_sharpes": {
+        "fraction": [
+          0.9731888104968035,
+          0.9010878589826765
+        ],
+        "lookback": [
+          0.9817372174961302,
+          0.9597835571426325
+        ]
+      },
+      "soft_gates": {
+        "beats_btc_sharpe": false,
+        "beats_universe_sharpe": true,
+        "beats_vol_matched_return": true,
+        "min_oos_trades": true
+      },
+      "verdict": "REJECTED"
+    },
+    "uncrowded_market": {
+      "alpha": {
+        "alpha_ann": -0.29256239968111675,
+        "betas": [
+          0.0936328725418245,
+          0.6030485027796468
+        ],
+        "p": 0.9044743500924004,
+        "t": -1.3074754133375697
+      },
+      "benchmarks": {
+        "btc_sharpe": 1.1442759102673612,
+        "universe_sharpe": 0.7831258492200422,
+        "universe_vol_matched_return": 2.8549120664491285
+      },
+      "cost_stress": {
+        "2.0": -0.34758854714980136,
+        "3.0": -0.426812846471496
+      },
+      "deflated_sharpe": 0.17431258794790133,
+      "failed_hard": [
+        "sharpe",
+        "net_return",
+        "net_return_2x_costs",
+        "deflated_sharpe",
+        "alpha_after_market"
+      ],
+      "failed_soft": [
+        "beats_universe_sharpe",
+        "beats_btc_sharpe",
+        "beats_vol_matched_return"
+      ],
+      "halves": [
+        0.36355205052413936,
+        0.1682094797060316
+      ],
+      "hard_gates": {
+        "alpha_after_market": false,
+        "both_halves": true,
+        "deflated_sharpe": false,
+        "lookahead_free": true,
+        "net_return": false,
+        "net_return_2x_costs": false,
+        "param_stability": true,
+        "profit_factor": true,
+        "sharpe": false,
+        "trade_concentration": true
+      },
+      "lookahead": {
+        "cuts": 6,
+        "passed": true,
+        "violations": []
+      },
+      "metrics": {
+        "ann_vol": 0.7225622161278099,
+        "bars": 1644,
+        "costs": 22799.41707699337,
+        "exposure": 0.7549007015031698,
+        "forced_exits": 20,
+        "kurtosis": 9.03762007311811,
+        "max_drawdown": -0.8909386361199763,
+        "n_trades": 2054,
+        "net_return": -0.2575711215007216,
+        "profit_factor": 1.3188907660593172,
+        "sharpe": 0.27392911033330813,
+        "sharpe_per_period": 0.014338104944230759,
+        "skew": -0.25072971983046466,
+        "top5_trade_pnl_share": 0.057465968837042185,
+        "turnover_ann": 11.779009829072795
+      },
+      "neighbour_positive_share": 1.0,
+      "neighbour_sharpes": {
+        "lookback": [
+          0.1449536719211589,
+          0.1381904051157449
+        ],
+        "max_carry": [
+          0.17921563162535295,
+          0.2503176770371882
+        ]
+      },
+      "soft_gates": {
+        "beats_btc_sharpe": false,
+        "beats_universe_sharpe": false,
+        "beats_vol_matched_return": false,
+        "min_oos_trades": true
+      },
+      "verdict": "REJECTED"
+    }
+  },
+  "n_hypotheses_ever": 9,
+  "ordinal": 2,
+  "output": "NO TRADE",
+  "prior_v1_trials_disclosed": 3228,
+  "study_alpha": 0.007599088773175335,
+  "study_id": "v2-002"
+}

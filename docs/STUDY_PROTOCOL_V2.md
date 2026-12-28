@@ -194,7 +194,8 @@ holdout is in the file. The files are copyrighted and are not committed; the con
 arXiv:2412.14361). The trial count cannot account for the search behind published results. A PASS is not out-of-sample evidence;
 prospective validation stays mandatory.
 
-**Stricter measurement than in the first two studies** (switched on in the configuration; it can only make passing harder):
+**Stricter measurement than in the first two studies** (switched on in the configuration). The Sharpe gate can only become harder;
+in 56 synthetic comparisons no hypothesis lost a failed gate, although single statistics can move slightly either way:
 - The alpha regression also contains the market and universe returns of the last 5 days. Portfolios of thinly traded stocks react
   partly a day late; with same-day factors only, the missing beta looks like alpha.
 - The Sharpe gates use the lower of the daily and the monthly Sharpe, because late reactions make daily returns look too smooth.
@@ -202,13 +203,14 @@ prospective validation stays mandatory.
 
 Low volatility was prepared as a third hypothesis and dropped before registration. An industry can stay among the calmest for decades, so
 a few holdings carry most of the profit and the gate on the share of the five largest trades would probably reject the rule whatever its
-merit. Changing how that share is measured would make passing easier, which needs an owner decision.
+merit. Changing how that share is measured would make passing easier, which needs an owner decision. With two rules instead of three the other bars fall slightly (the smallest p-value needs t of about
+2.93 instead of 3.05); the fixed Sharpe gate of 1.0 still decides. No result existed when the rule was dropped.
 
 Code changes needed for this: trading-day annualisation, monthly decisions, a named benchmark, the measures above and the reader of the
 library. For v2-001 and v2-002 all of them keep their old values; their results on synthetic panels are byte-identical. The code digest has
 changed again, so reproducing the registration digest of v2-002 needs commit `d15acfc`.
 
-**What it takes to pass.** With 54 years the deflated Sharpe needs only about 0.46. The fixed gate of 1.0 (`config/validation.yaml`) is
+**What it takes to pass.** With 54 years the deflated Sharpe needs only about 0.45. The fixed gate of 1.0 (`config/validation.yaml`) is
 now the hard one, and it is unchanged. It is demanding for unleveraged long-only stocks. SYNTHETIC panels with different betas and
 volatilities per industry (`scripts/study_v2_003_calibration.py`), gated Sharpe and passes:
 
@@ -233,7 +235,9 @@ A real but medium edge would therefore be rejected, almost always by the Sharpe 
   decisions.
 
 ### Independent review of v2-003 (2026-12-28, before any registration)
-No look-ahead, holdout leak, parsing or accounting error found; an independent simulator matched the backtester.
+No look-ahead, holdout leak, parsing or accounting error found; an independent simulator matched the backtester. A second pass on the
+fixes found no critical or high problem; it asked for tests that the new gates decide, and those were added. The second-half gate asks
+only for a positive alpha, which a rule without an edge meets about half the time, so read the reported t-value too.
 
 | Severity | Finding | Status |
 |---|---|---|

@@ -730,7 +730,8 @@ def test_every_reported_number_of_a_stock_study_uses_trading_days(industries, mo
                          FREE, 1000.0, 1.0, 0.1, 0.1, 252)
     slow = run_portfolio(industries, ps.target_weights(industries, CFG3, CFG3.hypotheses[0]), ts("1971-01-01"), ts("2024-12-31"),
                          FREE, 1000.0, 1.0, 0.1, 0.1, 504)
-    assert slow.turnover == pytest.approx(2 * free.turnover) and m["turnover_ann"] < 20
+    assert slow.turnover == pytest.approx(2 * free.turnover)
+    assert m["turnover_ann"] == pytest.approx(free.turnover, rel=0.05)   # costs change the traded amounts a little
     trend = CFG3.hypotheses[1]
     w = ps.target_weights(industries, CFG3, trend, sig=sig).loc["1971":]
     day = w.index[w.sum(axis=1).between(0.05, 0.95)][10]
@@ -756,6 +757,25 @@ def test_code_digest_covers_every_data_reader(monkeypatch):
     for name in ("french.py", "panel.py", "binance_vision.py", "portfolio.py", "portfolio_study.py"):
         monkeypatch.setattr(Path, "read_text", lambda self, *a, _n=name, **k: read(self, *a, **k) + "#" * (self.name == _n))
         assert ps.code_digest() != base, name
+
+
+def test_stricter_gates_of_v2_003_decide():
+    """The gates must use the stricter numbers, not only report them. SYNTHETIC panels."""
+    st = CFG3.statistics
+    assert (st["factor_lags"], st["monthly_sharpe"], st["alpha_by_half"]) == (5, True, True)
+    rows = ps.evaluate(industry_panel(seed=304, trend=0.1), CFG3, GATES, 3, 11)["hypotheses"]
+    trend = rows["trend_vol_target"]
+    assert trend["metrics"]["sharpe"] >= 1 > trend["metrics"]["monthly_sharpe"] and not trend["hard_gates"]["sharpe"]
+    per_day = {k: v["metrics"]["gate_sharpe"] / math.sqrt(252) for k, v in rows.items()}
+    for k, v in rows.items():
+        m = v["metrics"]
+        var = max(float(np.var(list(per_day.values()), ddof=1)), 1 / m["bars"])
+        want = ps.deflated_sharpe(per_day[k], m["bars"], m["skew"], m["kurtosis"], 11, var)
+        assert v["deflated_sharpe"] == pytest.approx(want, abs=1e-12)
+    for seed, first, second in ((0, True, False), (101, False, True)):   # momentum alpha changes sign between the halves
+        row = ps.evaluate(industry_panel(seed=seed), CFG3, GATES, 3, 11)["hypotheses"]["xs_momentum"]
+        assert [h["alpha_ann"] > 0 for h in row["alpha_halves"]] == [first, second]
+        assert row["hard_gates"]["alpha_second_half"] is second
 
 
 def test_v2_003_rejects_noise_and_finds_a_planted_edge(industries):

@@ -168,3 +168,47 @@ No look-ahead and no holdout leak found; no change to a hypothesis, parameter or
 | Low | Cost assumption for smaller coins | Documented above |
 
 The same reviewer checked the fixes (`fe45a71`): all closed, no open critical, high or medium finding; registration is acceptable.
+
+## 10. Study v2-003: US stocks as industry portfolios
+Owner's request of 2026-12-28 to widen the research to stocks. Configuration: `config/study_v2_003.yaml`. Commands: `aiq study
+data|register|run|status --study v2-003`. **Not registered and not evaluated yet; the run needs the owner's approval.**
+
+**Why industries and not single stocks.** No free source of single-stock prices that includes delisted companies was found, and without
+them results look better than they were. The Kenneth R. French data library publishes daily value-weighted returns of 49 industries that
+contain every listed US stock, delisted ones included. The archived December-2024 edition ends on 2024-12-31, so nothing of the sealed
+holdout is in the file. The files are copyrighted and are not committed; the configuration pins their SHA-256.
+
+| | v2-003 |
+|---|---|
+| Data | 49 industries, 1969-07 to 2024-12, 13,998 trading days, no gaps; dataset `c86f50394c044d4977452f82514210fe02b1a471aecea145bec8d6c161da028b` |
+| Evaluated | 1971-01 to 2024-12, halves split at 1998-01 |
+| Returns | in excess of T-bills, dividends included; idle cash earns the T-bill rate |
+| Trading | decided at the close of the first trading day of a month, filled at the NEXT close (the library has no opening prices) |
+| Costs | 10 bps per side, stressed 2 and 3 times |
+| Benchmarks | value-weighted US market, equal-weighted industries |
+| Hypotheses | 3: industry momentum, trend with 10 % target volatility, low volatility; 12-month lookbacks from the cited papers |
+| Error budget | study 3: 0.0034; 12 hypotheses counted in the deflated Sharpe |
+
+Code changes needed for this: trading-day annualisation, monthly decisions, a named benchmark and the reader of the library. For v2-001 and
+v2-002 all of them keep their old values; their results on synthetic panels are unchanged.
+
+**What it takes to pass.** With 54 years the deflated Sharpe needs only about 0.46. The fixed gate of 1.0 (`config/validation.yaml`) is
+now the hard one, and it is unchanged. It is demanding for unleveraged long-only stocks. SYNTHETIC panels
+(`scripts/study_v2_003_calibration.py`):
+
+| Planted edge | Mean Sharpe of industry momentum | Industry momentum passed |
+|---|---|---|
+| none (8 panels) | 0.30 | 0 of 8 (all three rules: 0 of 24) |
+| weak (4 panels) | 0.61 | 0 of 4 |
+| medium (4 panels) | 0.99 | 2 of 4 |
+| strong (4 panels) | 1.61 | 4 of 4 |
+
+**Limits.**
+- These effects were published on the same or similar data. Momentum in industries has been known since 1999, and a long-only trend
+  strategy on 48 of these industries has been reported with a Sharpe of 1.39 for 1926 to 2024 (discussed in arXiv:2412.14361). A PASS would
+  mostly confirm published history. Prospective validation stays mandatory.
+- The portfolios are research constructs. Sector funds exist only since about 1999 and do not match them exactly. Holding
+  hundreds of stocks directly would cost far more than 10 bps before about 2000.
+- The library is rebuilt with revised data, so the history is not exactly what was known at the time.
+- The platform has no stock broker, market data feed or stock risk limits. Trading a passed study would need all three, which are owner
+  decisions.

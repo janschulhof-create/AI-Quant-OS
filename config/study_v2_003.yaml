@@ -1,0 +1,49 @@
+# Study v2-003 (protocol: docs/STUDY_PROTOCOL_V2.md section 10): US stocks, held as 49 industry portfolios.
+# Owner's request of 2026-12-28 to widen the research to stocks. FROZEN once registered. No parameter was chosen by looking at
+# returns: rules are the ones of v2-001 with the lookbacks the cited papers use for stocks.
+protocol_version: 2
+study_id: v2-003
+prior_studies:                       # registrations that must be in the ledger
+  v2-001: a0a2454b97840082573087fb5a4834fc3ad65384b8761ace7c050d1ed834f0e1
+  v2-002: 8161016e8f8e59e11a9acba7055018da4c9637dfac496ad54233da249a117332
+data:
+  source: french_industries          # returns of all listed US stocks per industry, delisted companies included
+  benchmark_name: us_market          # value-weighted US market in excess of T-bills
+  last_month: "2024-12"              # the archived December-2024 edition; nothing of the sealed holdout exists in it
+  first_day: "1969-07-01"            # from here on all 49 industries have returns
+  max_gap_days: 2                    # not used: there are no gaps
+  industries_file: 49_Industry_Portfolios_daily_CSV.zip
+  factors_file: F-F_Research_Data_Factors_daily_CSV.zip
+  files:                             # SHA-256
+    49_Industry_Portfolios_daily_CSV.zip: 18c29af8ef5b7eb41a8d8e6c7653ac9319c9d3e7c27d88c252432fd1e08e2342
+    F-F_Research_Data_Factors_daily_CSV.zip: 2ea687afb4b1b8f75c67bcb8b414a6bc5510e42d36b8671335b0fced2ae3b985
+evaluation: {start: "1971-01-01", end: "2024-12-31", split_half: "1998-01-01"}
+universe: {top_n: 49, min_names: 49, volume_window_days: 30, min_median_quote_volume: 1, min_age_days: 60}
+execution:
+  rebalance_weekday: null            # decide at the close of the first trading day of a month, fill at the NEXT close
+  fee_bps: 5.0
+  half_spread_bps: 2.5
+  slippage_bps: 2.5                  # 10 bps per side in total; the 2x and 3x stress covers dearer decades
+  max_participation: 1.0             # the library has no volume
+  rebalance_tolerance: 0.10
+  forced_exit_haircut: 0.10          # not used: industries do not stop trading
+  initial_cash: 100000.0
+cost_stress_multipliers: [2.0, 3.0]
+statistics:
+  family_alpha: 0.05                 # over ALL v2 studies: study j may spend family_alpha * 6 / (pi^2 * j^2)
+  hac_lags: 10
+  robustness_factors: [0.75, 1.25]
+  periods_per_year: 252
+hypotheses:
+  - id: xs_momentum
+    rule: monthly equal-weight portfolio of the 20 % of industries with the best 12-month return
+    source: "Moskowitz, Grinblatt (1999), Do Industries Explain Momentum?, doi:10.1111/0022-1082.00146"
+    params: {lookback: 252, fraction: 0.2}
+  - id: trend_vol_target
+    rule: every industry with a positive 12-month excess return, inverse-volatility weights, scaled down to 10 % annual volatility
+    source: "Moskowitz, Ooi, Pedersen (2012), Time series momentum, doi:10.1016/j.jfineco.2011.11.003"
+    params: {lookback: 252, vol_window: 60, target_vol: 0.10}
+  - id: low_volatility
+    rule: monthly equal-weight portfolio of the 20 % of industries with the lowest 12-month volatility
+    source: "Frazzini, Pedersen (2014), Betting against beta, doi:10.1016/j.jfineco.2013.10.005"
+    params: {lookback: 252, fraction: 0.2}

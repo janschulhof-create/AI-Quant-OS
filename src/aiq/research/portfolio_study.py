@@ -50,7 +50,7 @@ class Universe(_Strict):
 
 
 class Execution(_Strict):
-    rebalance_weekday: int = Field(ge=0, le=6)
+    rebalance_weekday: int | None = Field(ge=0, le=6)      # None: the first trading day of each month
     fee_bps: float = Field(ge=0)
     half_spread_bps: float = Field(ge=0)
     slippage_bps: float = Field(ge=0)
@@ -78,6 +78,14 @@ class StudyConfig(_Strict):
     cost_stress_multipliers: list[float]
     statistics: dict
     hypotheses: list[Hypothesis] = Field(min_length=1, max_length=10)
+
+    @property
+    def ppy(self) -> int:
+        return int(self.statistics.get("periods_per_year", PPY))
+
+    @property
+    def benchmark(self) -> str:
+        return str(self.data.get("benchmark_name", "btc"))
 
     @model_validator(mode="after")
     def _known(self) -> StudyConfig:
@@ -114,7 +122,10 @@ class Signals:
         thin = self.members.sum(axis=1) < u.min_names
         self.members = self.members & ~thin.to_numpy()[:, None]
         days = panel.close.index
-        self.decisions = days[days.day_of_week == cfg.execution.rebalance_weekday]
+        weekday = cfg.execution.rebalance_weekday
+        month = days.year * 12 + days.month
+        self.ppy = cfg.ppy
+        self.decisions = days[1:][month[1:] != month[:-1]] if weekday is None else days[days.day_of_week == weekday]
         # Universe index: equal-weight return of YESTERDAY's members, before costs (benchmark and market filter).
         self.index_ret = self.ret.where(self.members.shift(1, fill_value=False)).mean(axis=1).fillna(0.0)
 
@@ -122,7 +133,7 @@ class Signals:
         return self.filled / self.filled.shift(n) - 1
 
     def vol(self, n: int) -> pd.DataFrame:
-        return self.ret.rolling(n, min_periods=n).std() * math.sqrt(PPY)
+        return self.ret.rolling(n, min_periods=n).std() * math.sqrt(self.ppy)
 
     def flow(self, n: int) -> pd.DataFrame:
         """Net aggressive buying over n days as a share of volume: -1 (all sells) .. +1 (all buys)."""
@@ -134,7 +145,7 @@ class Signals:
 
     def carry(self, n: int) -> pd.DataFrame:
         """Mean daily funding over n days, per year. Positive: leveraged longs pay shorts."""
-        return self.extra["funding"].rolling(n, min_periods=math.ceil(0.8 * n)).mean() * PPY
+        return self.extra["funding"].rolling(n, min_periods=math.ceil(0.8 * n)).mean() * self.ppy
 
     def at(self, frame: pd.DataFrame) -> pd.DataFrame:
         return frame.loc[self.decisions]
@@ -160,7 +171,7 @@ def _scale_to_vol(sig: Signals, w: pd.DataFrame, window: int, target: float) -> 
             out.iloc[i] = 0.0
             continue
         v = np.nan_to_num(r[t + 1 - window:t + 1, held]) @ row[held]
-        vol = float(v.std(ddof=1)) * math.sqrt(PPY)
+        vol = float(v.std(ddof=1)) * math.sqrt(sig.ppy)
         out.iloc[i] = row * (min(1.0, target / vol) if vol > 0 else 0.0)
     return out
 
@@ -246,7 +257,7 @@ def check_causal(panel: Panel, cfg: StudyConfig, hyp: Hypothesis, full: pd.DataF
 
 
 # ---------------------------------------------------------------------------------------------- statistics
-def hac_alpha(y: np.ndarray, factors: np.ndarray, lags: int) -> dict:
+def hac_alpha(y: np.ndarray, factors: np.ndarray, lags: int, ppy: int = PPY) -> dict:
     """OLS intercept of y on `factors` with a Newey-West standard error; one-sided p-value for alpha > 0."""
     x = np.column_stack([np.ones(len(y)), factors])
     inv = np.linalg.inv(x.T @ x)
@@ -258,7 +269,7 @@ def hac_alpha(y: np.ndarray, factors: np.ndarray, lags: int) -> dict:
         s += (1 - lag / (lags + 1)) * (g + g.T)
     se = math.sqrt(float((inv @ s @ inv)[0, 0]))
     t = float(b[0]) / se if se > 0 else 0.0
-    return {"alpha_ann": float(b[0]) * PPY, "t": t, "p": float(stats.norm.sf(t)), "betas": [float(v) for v in b[1:]]}
+    return {"alpha_ann": float(b[0]) * ppy, "t": t, "p": float(stats.norm.sf(t)), "betas": [float(v) for v in b[1:]]}
 
 
 def holm(p: dict[str, float], alpha: float) -> dict[str, bool]:
@@ -275,13 +286,13 @@ def study_alpha(family_alpha: float, ordinal: int) -> float:
     return family_alpha * 6 / (math.pi ** 2 * ordinal ** 2)
 
 
-def _metrics(res: PortfolioResult) -> dict:
+def _metrics(res: PortfolioResult, ppy: int = PPY) -> dict:
     r = res.returns.to_numpy()
     e = res.episodes["contribution"].to_numpy(dtype=float)
     wins, losses = float(e[e > 0].sum()), float(-e[e < 0].sum())
     sd = r.std(ddof=1)
-    return {"sharpe": sharpe(r, PPY), "sharpe_per_period": float(r.mean() / sd) if sd > 0 else 0.0, "bars": len(r),
-            "net_return": float(res.equity.iloc[-1] / res.equity.iloc[0] - 1), "ann_vol": float(sd * math.sqrt(PPY)),
+    return {"sharpe": sharpe(r, ppy), "sharpe_per_period": float(r.mean() / sd) if sd > 0 else 0.0, "bars": len(r),
+            "net_return": float(res.equity.iloc[-1] / res.equity.iloc[0] - 1), "ann_vol": float(sd * math.sqrt(ppy)),
             "max_drawdown": max_drawdown(res.equity), "exposure": float(res.exposure.mean()),
             "skew": float(stats.skew(r)) if sd > 0 else 0.0,
             "kurtosis": float(stats.kurtosis(r, fisher=False)) if sd > 0 else 3.0,
@@ -298,10 +309,11 @@ def evaluate(panel: Panel, cfg: StudyConfig, gates: dict, ordinal: int = 1, n_hy
     ex, st, h = cfg.execution, cfg.statistics, gates["hard"]
     costs = CostModel(fee_bps=ex.fee_bps, half_spread_bps=ex.half_spread_bps, slippage_bps=ex.slippage_bps)
     sig = Signals(panel, cfg)
+    ppy, bench = cfg.ppy, cfg.benchmark
 
     def run(w: pd.DataFrame, k: float = 1.0) -> PortfolioResult:
         return run_portfolio(panel, w, start, end, costs.scaled(k), ex.initial_cash, ex.max_participation,
-                             ex.rebalance_tolerance, ex.forced_exit_haircut)
+                             ex.rebalance_tolerance, ex.forced_exit_haircut, ppy)
 
     market = sig.index_ret
     btc = panel.benchmark["close"].pct_change(fill_method=None).fillna(0.0)
@@ -309,25 +321,25 @@ def evaluate(panel: Panel, cfg: StudyConfig, gates: dict, ordinal: int = 1, n_hy
     for hyp in cfg.hypotheses:
         w = target_weights(panel, cfg, hyp, sig=sig)
         res = run(w)
-        r, m = res.returns, _metrics(res)
+        r, m = res.returns, _metrics(res, ppy)
         if not np.isfinite(r.to_numpy()).all():
             raise StudyError(f"{hyp.id}: non-finite returns; refusing to judge")
         mk, bt = market.loc[r.index], btc.loc[r.index]
-        k = min(1.0, m["ann_vol"] / (float(mk.std(ddof=1)) * math.sqrt(PPY)))
+        k = min(1.0, m["ann_vol"] / (float(mk.std(ddof=1)) * math.sqrt(ppy)))
         near: dict[str, list[float]] = {}
         for name, base in hyp.params.items():
             for f in st["robustness_factors"]:
                 p = {**hyp.params, name: round(base * f) if isinstance(base, int) else base * f}
-                near.setdefault(name, []).append(sharpe(run(target_weights(panel, cfg, hyp, p, sig)).returns.to_numpy(), PPY))
+                near.setdefault(name, []).append(sharpe(run(target_weights(panel, cfg, hyp, p, sig)).returns.to_numpy(), ppy))
         rows[hyp.id] = {
             "metrics": m, "lookahead": check_causal(panel, cfg, hyp, w),
-            "alpha": hac_alpha(r.to_numpy(), np.column_stack([bt, mk]), int(st["hac_lags"])),
-            "cost_stress": {str(c): _metrics(run(w, c))["net_return"] for c in cfg.cost_stress_multipliers},
-            "halves": [sharpe(x.to_numpy(), PPY) for x in (r[r.index < half], r[r.index >= half])],
+            "alpha": hac_alpha(r.to_numpy(), np.column_stack([bt, mk]), int(st["hac_lags"]), ppy),
+            "cost_stress": {str(c): _metrics(run(w, c), ppy)["net_return"] for c in cfg.cost_stress_multipliers},
+            "halves": [sharpe(x.to_numpy(), ppy) for x in (r[r.index < half], r[r.index >= half])],
             "neighbour_sharpes": near,
             # the weakest parameter decides: near-copies from a harmless one cannot outvote a fragile one
             "neighbour_positive_share": min(float(np.mean([s > 0 for s in v])) for v in near.values()),
-            "benchmarks": {"universe_sharpe": sharpe(mk.to_numpy(), PPY), "btc_sharpe": sharpe(bt.to_numpy(), PPY),
+            "benchmarks": {"universe_sharpe": sharpe(mk.to_numpy(), ppy), f"{bench}_sharpe": sharpe(bt.to_numpy(), ppy),
                            "universe_vol_matched_return": float((1 + k * mk).prod() - 1)}}
     alpha = study_alpha(float(st["family_alpha"]), ordinal)
     significant = holm({i: v["alpha"]["p"] for i, v in rows.items()}, alpha)
@@ -352,7 +364,7 @@ def evaluate(panel: Panel, cfg: StudyConfig, gates: dict, ordinal: int = 1, n_hy
                 "alpha_after_market": significant[hid]}
         soft = {"min_oos_trades": m["n_trades"] >= gates["soft"]["min_oos_trades"],
                 "beats_universe_sharpe": m["sharpe"] > v["benchmarks"]["universe_sharpe"],
-                "beats_btc_sharpe": m["sharpe"] > v["benchmarks"]["btc_sharpe"],
+                f"beats_{bench}_sharpe": m["sharpe"] > v["benchmarks"][f"{bench}_sharpe"],
                 "beats_vol_matched_return": m["net_return"] > v["benchmarks"]["universe_vol_matched_return"]}
         v["hard_gates"], v["soft_gates"] = hard, soft
         v["failed_hard"] = [g for g, ok in hard.items() if not ok]
@@ -368,7 +380,7 @@ def code_digest() -> str:
     from .. import backtesting, market_data
     here = Path(__file__)
     files = [here, *(Path(backtesting.__file__).parent / f for f in ("portfolio.py", "metrics.py", "costs.py")),
-             *(Path(market_data.__file__).parent / f for f in ("panel.py", "binance_vision.py"))]
+             *(Path(market_data.__file__).parent / f for f in ("panel.py", "binance_vision.py", "french.py"))]
     h = hashlib.sha256()
     for f in files:
         h.update(f.name.encode() + b"\0" + f.read_text(encoding="utf-8").encode() + b"\0")

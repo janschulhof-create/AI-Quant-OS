@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Fewer failed Claude calls: output limits of market_intelligence (2,500 to 5,000), strategy_developer (6,000 to 12,000)
+  and quant_research (5,000 to 8,000) leave room for the model's thinking; text that only people read is shortened with a
+  mark instead of rejecting a paid reply; after a cut-off the fallback model thinks one step less
+  (`docs/evidence/LLM_OUTPUT_FAILURES_2026-12-28.md`). USD caps and per-agent daily token budgets are unchanged.
 - PR #35 squash `c3071cb`. Study v2-004 evaluated once: 0 of 1 passed, NO TRADE (`docs/evidence/STUDY_V2_004.md`)
 - Study v2-004 prepared: the momentum rule of v2-003 on 45 stock portfolios outside the US, 1 hypothesis
 - PR #34 squash `fc85002`. Study v2-003 evaluated once: 0 of 2 passed, NO TRADE (`docs/evidence/STUDY_V2_003.md`)

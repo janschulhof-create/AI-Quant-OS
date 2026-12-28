@@ -26,19 +26,21 @@ tiers:                     # primary model first, then fallbacks (verified again
   cheap: [claude-haiku-5-5, claude-sonnet-5-5]
 # Model choice by task complexity: adversarial review gets the strongest model; code starts on Sonnet and ESCALATES to
 # Opus after a failed attempt (escalation_tier); planning and parameter suggestions use the cheap tier.
+# max_tokens limits thinking PLUS answer (these models think by default and thinking is billed as output). It is only a
+# ceiling: unused tokens cost nothing, but the ceiling is what the budget reservation holds while a call is open.
 agents:
   research_orchestrator: {tier: cheap, effort: medium, max_tokens: 4000}
   alpha_discovery: {tier: general, effort: high, max_tokens: 6000}
-  quant_research: {tier: general, escalation_tier: reasoning, effort: high, max_tokens: 5000}
-  strategy_developer: {tier: general, escalation_tier: reasoning, effort: high, max_tokens: 6000}  # retry -> Opus
+  quant_research: {tier: general, escalation_tier: reasoning, effort: high, max_tokens: 8000}
+  strategy_developer: {tier: general, escalation_tier: reasoning, effort: high, max_tokens: 12000}  # retry -> Opus
   optimization: {tier: cheap, effort: medium, max_tokens: 2000}
   critic: {tier: reasoning, effort: high, max_tokens: 4000}
-  market_intelligence: {tier: cheap, effort: low, max_tokens: 2500}   # 4 runs/day, Haiku
+  market_intelligence: {tier: cheap, effort: low, max_tokens: 5000}   # 4 runs/day, Haiku
 pricing_usd_per_mtok:      # conservative list prices; Haiku uses its >100K-prompt rate as worst case
   claude-opus-5-5: {input: 4.0, output: 20.0}
   claude-sonnet-5-5: {input: 2.0, output: 10.0}
   claude-haiku-5-5: {input: 0.5, output: 2.5}
 retries_per_model: 2       # bounded; the SDK's own retries are disabled so this is the only retry layer
 cache_ttl_seconds: 86400
-request_timeout_seconds: 180
+request_timeout_seconds: 300   # room for 12000 output tokens; a timed-out call is charged at its worst case
 max_untrusted_chars: 40000

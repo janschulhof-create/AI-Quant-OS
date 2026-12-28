@@ -8,10 +8,12 @@ optimization, critic.
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from .llm import LLMGateway
+from .prose import Prose, ProseList
 from .untrusted import UntrustedContent
 
 
@@ -75,7 +77,7 @@ class FeatureDef(BaseModel):
 class StrategyDesign(BaseModel):
     model_config = ConfigDict(extra="forbid")
     approach: Approach
-    reject_reason: str = Field(default="", max_length=800)
+    reject_reason: Annotated[str, Prose(800)] = Field(default="", max_length=800)
     symbol: str = Field(pattern=r"^(BTCUSDT|ETHUSDT)$")
     timeframe: str = Field(pattern=r"^(1h|4h|1d)$")
     features: list[FeatureDef] = Field(default_factory=list, max_length=6)
@@ -83,9 +85,10 @@ class StrategyDesign(BaseModel):
     exit_logic: str = Field(max_length=1200)
     sizing_logic: str = Field(max_length=600)
     parameters: list[ParamDef] = Field(default_factory=list, max_length=4)
-    failure_modes: list[str] = Field(default_factory=list, max_length=10, description="at most 10 items")
-    expected_time_in_market: str = Field(max_length=600, description="one short sentence")
-    novelty_vs_memory: str = Field(max_length=800)
+    failure_modes: Annotated[list[str], ProseList(10)] = Field(default_factory=list, max_length=10,
+                                                              description="at most 10 items")
+    expected_time_in_market: Annotated[str, Prose(600)] = Field(max_length=600, description="one short sentence")
+    novelty_vs_memory: Annotated[str, Prose(800)] = Field(max_length=800)
 
 
 QUANT = """You are the Quantitative Research agent. Turn ONE hypothesis into a precise, testable strategy design for
@@ -100,8 +103,8 @@ is not testable with OHLCV or repeats something memory already refuted."""
 class StrategyCode(BaseModel):
     model_config = ConfigDict(extra="forbid")
     code: str = Field(min_length=50, max_length=20000)
-    causality_argument: str = Field(min_length=20, max_length=1500)
-    notes: str = Field(default="", max_length=1000)
+    causality_argument: Annotated[str, Prose(1500)] = Field(min_length=20, max_length=1500)
+    notes: Annotated[str, Prose(1000)] = Field(default="", max_length=1000)
 
 
 SANDBOX_CONTRACT = """Code contract (enforced by a static checker and an isolated sandbox without network or files):

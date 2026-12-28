@@ -334,3 +334,50 @@ the study for registration.
 | Medium | Tests missed five deliberate errors in the reader and the costs | Fixed: holdout limit built into the reader, tests extended |
 | Low | No fixed reading for the report inside regions (second pass) | Fixed above |
 | Low | Power, T-bill rounding, data vintage, benchmark scope, old digest | Disclosed |
+
+## 12. Forward watch: two frozen rules on data that do not exist yet
+Owner's choice of 2026-12-28 after v2-004. No money, no orders, no paper account. **Frozen by the commit that adds this section to `main`.**
+
+**What is frozen.** The code, configuration and gates of commit `c3071cb`:
+
+| | Coins | US stocks |
+|---|---|---|
+| Rule | `order_flow` as in `config/study_v2_002.yaml` | `xs_momentum` as in `config/study_v2_003.yaml` |
+| Why this one | Sharpe 1.02 in v2-002, not significant | the only significant alpha so far (v2-003); not confirmed outside the US (v2-004) |
+| First data used | 2027-01-01 | 2027-01-01 |
+| Measured from | 2027-05-01 (after 90 days of required history and the 28-day lookback) | 2028-02-01 (after the 12-month lookback) |
+| Decisions | after 5 and 10 years: data to 2032-04 and 2037-04 | after 5 and 10 years: data to 2033-01 and 2038-01 |
+
+Nothing before 2027 is read, not even to start the signals, so the sealed holdout (2025 and 2026) stays sealed.
+
+**Nothing has to run until the first report.** The Binance archive and the French library keep collecting the data. A service would add cost
+and risk without adding evidence. Only the date limits, the holdout guard for these dates and the address and hashes of the new files may
+be changed in the code; any other change ends the watch of that rule.
+
+**Error budget.** 2.5 % per rule, 1.25 % per decision, one-sided. This is separate from the budget of the historical studies, and the watch
+is never extended or restarted for the same rule.
+
+**Decision**, on all data since the start of the measurement:
+- *Supported:* alpha after the market (same regression as in the rule's study) with p at most 0.0125, and a positive net return at twice the
+  costs. The rule then becomes a candidate that must still pass every gate of `config/validation.yaml` and the mandatory prospective
+  validation. No threshold is relaxed for it.
+- *Dropped:* the t-value of alpha is below -1 in any yearly report. This can only end a watch early, never pass it.
+- *Otherwise:* the watch continues, and after 10 years it ends as not supported.
+
+**Yearly report** each January: coins from 2028, US stocks from 2029. It shows return, alpha, t-value, costs and drawdown. It decides nothing
+except the drop rule.
+
+**What to expect.** Even if the old alpha is real and stays the same, the chance to support it is limited (information ratio taken from
+the study's t-value, which is optimistic because the rules were picked for their results):
+
+| Rule | After 5 years | By 10 years | Years for an 80 % chance at a plain 5 % test |
+|---|---|---|---|
+| `order_flow` | 24 % | 50 % | 13 |
+| `xs_momentum`, effect of 1971 to 2024 | 10 % | 23 % | 32 |
+| `xs_momentum`, weaker effect since 1998 | 6 % | 13 % | 64 |
+
+The watch is cheap protection against fooling ourselves, not a way to a tradable strategy soon.
+
+**Risks.** The sources may stop, change format or revise history; the edition available at the report is used and its hash recorded. If data for
+more than 5 % of the days are missing, that report decides nothing. The laptop and this repository may not exist in ten years: the frozen rule
+is defined by the commit alone.

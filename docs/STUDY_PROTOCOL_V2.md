@@ -300,8 +300,9 @@ therefore weak evidence against the effect.
 **How the result will be read** (fixed now)
 - All gates pass: candidate for prospective validation, nothing more.
 - Both alpha gates and the 2x-cost gate pass, another gate fails: "momentum across regional size and value portfolios is supported". Output
-  stays NO TRADE. The source may be timing of regions and currencies instead of momentum among the portfolios; the report inside regions
-  shows which is more likely. The rule may then be one building block of a later, separately registered combination.
+  stays NO TRADE. The source may be timing of regions and currencies instead of momentum among the portfolios. If the rule inside regions
+  has a positive alpha with t above 1.65, momentum among the portfolios is likely; otherwise timing of regions and currencies cannot be
+  excluded. Costs alone push that t to about -3 when there is no edge. This report never changes the verdict. The rule may then be one building block of a later, separately registered combination.
 - Anything else: not confirmed. The rule is not tested again on other history.
 
 **Limits.**
@@ -322,7 +323,8 @@ The code digest changed again: reproducing the registration digest of v2-003 nee
 
 ### Independent review of v2-004 (2026-12-28, before any registration)
 No critical or high finding: no sealed value reaches the panel, no look-ahead, no false alpha in 72 no-edge panels with stale prices or
-permanent regional differences.
+permanent regional differences. A second pass on the fixes approved
+the study for registration.
 
 | Severity | Finding | Status |
 |---|---|---|
@@ -330,4 +332,5 @@ permanent regional differences.
 | Medium | A fill at the next close is not possible on Tokyo holidays | Counted and disclosed |
 | Medium | Cost level not justified, alpha never stressed | Disclosed; alpha at 2x and 3x costs reported |
 | Medium | Tests missed five deliberate errors in the reader and the costs | Fixed: holdout limit built into the reader, tests extended |
+| Low | No fixed reading for the report inside regions (second pass) | Fixed above |
 | Low | Power, T-bill rounding, data vintage, benchmark scope, old digest | Disclosed |

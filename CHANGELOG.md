@@ -1,7 +1,8 @@
 # Changelog
 
 ## Unreleased
-- Study v2-003 prepared, not registered: 49 US industry portfolios 1971-2024 from the Kenneth R. French library, 2 hypotheses
+- PR #34 squash `fc85002`. Study v2-003 evaluated once: 0 of 2 passed, NO TRADE (`docs/evidence/STUDY_V2_003.md`)
+- Study v2-003 prepared: 49 US industry portfolios 1971-2024 from the Kenneth R. French library, 2 hypotheses
   (`docs/STUDY_PROTOCOL_V2.md` section 10).
 - PR #32 squash `56ac3fe`. Study v2-001 registered and evaluated once on real data: 0 of 6 hypotheses passed, NO TRADE
   (`docs/evidence/STUDY_V2_001.md`).

@@ -29,4 +29,29 @@ The digest was computed on a second machine before the registration, and matches
 when this file was committed.
 
 ## Result
-Not evaluated yet.
+**NO TRADE: both hypotheses REJECTED.** Evaluated once on the owner's laptop, 2026-12-28T15:38:24Z, exit 0, after the registration was
+in git (`e6b7f69`).
+
+| Hypothesis | Gated Sharpe (needs 1.0) | Deflated Sharpe (needs 0.95) | Sharpe 1971-1997 / 1998-2024 | Alpha per year, t, p (Holm limit 0.0017 for the smallest) | Alpha t per half | Net excess return per year | Max drawdown | Failed hard gates |
+|---|---|---|---|---|---|---|---|---|
+| `xs_momentum` | 0.63 | 0.999 | 0.75 / 0.56 | 3.6 %, 3.22, 0.0006 | 3.41 / 1.62 | 10.3 % | -55 % | sharpe |
+| `trend_vol_target` | 0.51 | 0.98 | 0.65 / 0.43 | 1.1 %, 1.29, 0.0986 | 2.09 / 0.21 | 5.4 % | -32 % | sharpe, alpha_after_market |
+
+Benchmarks over the same period: US market Sharpe 0.45, equal-weighted industries 0.48. Returns are historical simulations after 10 bps per
+side, in excess of T-bills.
+
+### Reading
+- Industry momentum is the first v2 hypothesis with a significant alpha, and it fails only the fixed Sharpe gate of 1.0. That gate was known
+  before the run and stays. The rule is mostly market exposure with a modest extra return, and it lost 55 % at its worst.
+- The effect is weaker after publication: 2.9 % a year with t = 1.62 since 1998, which alone is not significant at the usual 5 %.
+- Being a replication on published data, this is not independent evidence. Only unseen data or markets can add some.
+- The trend rule has no reliable return beyond the market, and almost none since 1998.
+- Costs do not decide the result: both rules keep a positive excess return at 100 bps per side. That says nothing about their alpha there.
+- Changing either rule and testing it again on these data would be selection on seen data.
+
+### Ledger and integrity
+- `study_started`: seq 11735, record hash `a39bdb1be7b5500ad8838fc2a74031dffa1e2ef278cb1d0f1b54370c5f36fade`.
+- `study_result`: seq 11736, record hash `27d3a9ed466dc36388c305493f4633804709157f69124783671f66830c799643`.
+- Full result: `study_v2/v2-003_result.json`, SHA-256 `a057ca5b8880dd4dc6844bb859d359de07df3d12d9e76877bd7fdc99aebca55f`,
+  identical to the file on the laptop. Deflated Sharpe values and the Holm decisions were re-derived from its numbers and match.
+- After the run: ledger chain OK (11,736 records), 0 holdout accesses, kill switch unchanged, services healthy.

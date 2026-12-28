@@ -171,7 +171,7 @@ The same reviewer checked the fixes (`fe45a71`): all closed, no open critical, h
 
 ## 10. Study v2-003: US stocks as industry portfolios
 Owner's request of 2026-12-28 to widen the research to stocks. Configuration: `config/study_v2_003.yaml`. Commands: `aiq study
-data|register|run|status --study v2-003`. **Not registered and not evaluated yet; the run needs the owner's approval.**
+data|register|run|status --study v2-003`. **Evaluated once on 2026-12-28: 0 of 2 passed, NO TRADE (`docs/evidence/STUDY_V2_003.md`).**
 
 **Why industries and not single stocks.** No free source of single-stock prices that includes delisted companies was found, and without
 them results look better than they were. The Kenneth R. French data library publishes daily value-weighted returns of 49 industries that
@@ -249,3 +249,88 @@ only for a positive alpha, which a rule without an edge meets about half the tim
 | Medium | Tests missed wrong annualisation and digest coverage | Fixed: every number is recomputed in the test |
 | Medium | Calibration table incomplete, panels too simple | Fixed |
 | Low | Citations, labels and limits | Fixed |
+
+## 11. Study v2-004: the momentum rule on markets outside the US
+Owner's choice of 2026-12-28 after v2-003. Configuration: `config/study_v2_004.yaml`. Commands: `aiq study data|register|run|status
+--study v2-004`. **Not registered and not evaluated yet; the run needs the owner's approval.**
+
+**Question.** In v2-003 industry momentum had a significant return beyond the market but failed the Sharpe gate. Does the same rule, with
+nothing tuned, earn a return beyond the market where this project has not looked yet? The answer is the alpha test. **Passing all gates is
+not expected:** a long-only stock portfolio rarely reaches a Sharpe of 1.0, and that gate is unchanged.
+
+| | v2-004 |
+|---|---|
+| Data | 45 portfolios: Europe, Japan and Asia-Pacific without Japan, each split by company size and book-to-market; US dollars; 1990-07 to 2024-12, 9,002 weekdays, no gaps; dataset `bcc4f0424f62f57a0c970f63de38c8a25f47a9db66104d1314770de845d83403` |
+| Evaluated | 1992-01 to 2024-12, halves split at 2008-07 |
+| Trading | decided at the close of the first weekday of a month, filled at the NEXT listed close (see holidays below) |
+| Costs | 20 bps per side, twice the US study; the net return at 2x is a gate; net return at 3x and 5x and alpha at 2x and 3x are reported |
+| Benchmarks | value-weighted developed markets without the US (they contain Canada, the portfolios do not), equal-weighted portfolios |
+| Hypothesis | 1: hold the 20 % of portfolios with the best 12-month return |
+| Error budget | study 4: 0.0019; 12 hypotheses counted in the deflated Sharpe |
+| Measurement | as strict as v2-003: lagged factors, lower of daily and monthly Sharpe, positive alpha in the second half |
+| Reported only | the same rule ranked inside each region with equal money per region, so that it cannot move between regions |
+
+**Choices made before any return was computed**
+- One hypothesis, so the whole error budget goes to the question asked.
+- Industries outside the US are not in the library. Size and book-to-market portfolios are formed once a year, so little trading is hidden
+  inside them. The library's ready-made momentum portfolios were not used: their internal trading is large and not visible.
+- The two smallest of the five size groups are left out. They are expensive to trade and are priced late.
+- 12 months are 261 bars instead of 252 because this library lists every weekday.
+
+**Sealed holdout.** For regions outside the US only the current edition exists (202610), and it runs to October 2026. The reader drops every
+row after 2024-12-31 by its date, before any number in it is read; a second check refuses a panel that reaches 2025. A test plants
+unreadable text in the sealed rows to prove it. The files are pinned by SHA-256, are copyrighted and are not committed. The library replaces
+them every few weeks, so a later rebuild needs the stored copies.
+
+**Power.** SYNTHETIC panels (`scripts/study_v2_004_calibration.py`), 16 per row:
+
+| Panels | Sharpe | Alpha per year | Mean t | Alpha found | All gates passed |
+|---|---|---|---|---|---|
+| no edge | 0.23 | -1.3 % (costs) | -0.77 | 0 | 0 |
+| no edge, 30 % of returns a day late | 0.28 | -1.1 % | -0.66 | 0 | 0 |
+| edge 0.02 | 0.37 | 1.5 % | 0.97 | 0 | 0 |
+| edge 0.03 | 0.51 | 4.0 % | 2.67 | 7 | 0 |
+| edge 0.05 | 0.84 | 10.1 % | 7.31 | 16 | 5 |
+| edge 0.08 | 1.39 | 19.8 % | 16.03 | 16 | 15 |
+
+An edge of the size seen in the US (3.6 % a year) would be found in fewer than half of these cases. Scaled from the t-values of v2-003 to 33
+years, the chance is about 35 % for the whole-period effect and only about 13 % for the weaker effect since 1998. A missing alpha is
+therefore weak evidence against the effect.
+
+**How the result will be read** (fixed now)
+- All gates pass: candidate for prospective validation, nothing more.
+- Both alpha gates and the 2x-cost gate pass, another gate fails: "momentum across regional size and value portfolios is supported". Output
+  stays NO TRADE. The source may be timing of regions and currencies instead of momentum among the portfolios. If the rule inside regions
+  has a positive alpha with t above 1.65, momentum among the portfolios is likely; otherwise timing of regions and currencies cannot be
+  excluded. Costs alone push that t to about -3 when there is no edge. This report never changes the verdict. The rule may then be one building block of a later, separately registered combination.
+- Anything else: not confirmed. The rule is not tested again on other history.
+
+**Limits.**
+- Momentum outside the US has been published since 1998, so this is a replication, not out-of-sample evidence. It is not independent of v2-003
+  either: the years overlap and stock markets move together.
+- Holidays: the library lists every weekday. The fill day was a holiday in Tokyo in 44 of 396 months (20 in January, 15 in May, 9 in
+  November), once in Europe and never in Asia-Pacific; in 25 of the 44 the decision day was one too. The simulated trade then gets the last
+  local price and earns the reopening move. The effect should be small; its direction is unknown.
+- 20 bps is optimistic for the 1990s, for Asia and for markets with a tax on share purchases. At a turnover of about 6 a year, each extra
+  20 bps costs about 1.2 % a year. Trading inside the portfolios and other taxes are not costed.
+- The edition was built in 2026 from Bloomberg with revised data. How completely it covers companies delisted in the 1990s is not known.
+- The T-bill rate in these files is rounded to 0.01 % a day, up to about one percentage point in a single year; over the whole period it
+  matches the US file. It largely cancels in the alpha.
+- Regions trade at different hours, and returns in dollars include currency moves.
+- One day has a suspicious jump (Asia-Pacific ME4 BM3, 1997-10-29, +39 % and -24 % the next day); it is kept as published.
+
+The code digest changed again: reproducing the registration digest of v2-003 needs commit `fc85002`.
+
+### Independent review of v2-004 (2026-12-28, before any registration)
+No critical or high finding: no sealed value reaches the panel, no look-ahead, no false alpha in 72 no-edge panels with stale prices or
+permanent regional differences. A second pass on the fixes approved
+the study for registration.
+
+| Severity | Finding | Status |
+|---|---|---|
+| Medium | The reading rules claimed more than the test can show; moving between regions alone can pass | Reworded, all cases covered, report inside regions added |
+| Medium | A fill at the next close is not possible on Tokyo holidays | Counted and disclosed |
+| Medium | Cost level not justified, alpha never stressed | Disclosed; alpha at 2x and 3x costs reported |
+| Medium | Tests missed five deliberate errors in the reader and the costs | Fixed: holdout limit built into the reader, tests extended |
+| Low | No fixed reading for the report inside regions (second pass) | Fixed above |
+| Low | Power, T-bill rounding, data vintage, benchmark scope, old digest | Disclosed |

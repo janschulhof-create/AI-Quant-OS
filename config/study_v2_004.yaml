@@ -1,0 +1,55 @@
+# Study v2-004 (protocol: docs/STUDY_PROTOCOL_V2.md section 11): the momentum rule of v2-003 on stock markets outside the US.
+# Owner's choice of 2026-12-28. FROZEN once registered. One hypothesis: the v2-003 rule with nothing tuned. The markets are new to
+# THIS project, not to the literature (momentum outside the US is published since 1998): a REPLICATION, not out-of-sample evidence.
+protocol_version: 2
+study_id: v2-004
+prior_studies:                       # registrations that must be in the ledger
+  v2-001: a0a2454b97840082573087fb5a4834fc3ad65384b8761ace7c050d1ed834f0e1
+  v2-002: 8161016e8f8e59e11a9acba7055018da4c9637dfac496ad54233da249a117332
+  v2-003: b253018429b9568b0ca23b8622facd8ffe730951e1af7999c9365441b70d0c0c
+data:
+  source: french_regions             # US-dollar returns of size and book-to-market portfolios per region
+  benchmark_name: world_ex_us        # value-weighted developed markets without the US (with Canada), in excess of T-bills
+  last_month: "2024-12"
+  last_day: "2024-12-31"             # the only edition runs into the sealed holdout: later rows are dropped unread, by their date
+  first_day: "1990-07-02"            # first day of the library
+  max_gap_days: 2                    # not used: there are no gaps
+  regions:
+    Europe: Europe_25_Portfolios_ME_BE-ME_daily_CSV.zip
+    Japan: Japan_25_Portfolios_ME_BE-ME_daily_CSV.zip
+    Asia_Pacific: Asia_Pacific_ex_Japan_25_Portfolios_ME_BE-ME_daily_CSV.zip
+  size_groups: [ME3, ME4, ME5, BIG]  # the two smallest of five size groups are left out: costly to trade and priced late
+  portfolios_per_region: 15
+  factors_file: Developed_ex_US_3_Factors_Daily_CSV.zip
+  files:                             # SHA-256, edition 202610
+    Europe_25_Portfolios_ME_BE-ME_daily_CSV.zip: 46b47fce90f088077cac3ab7e32c74eb9fdd1542191035920c0ff3dbfbc67a0d
+    Japan_25_Portfolios_ME_BE-ME_daily_CSV.zip: 7cdcd0796a69045374aaeee6a6c7f67f63c3789d467befaa2e42d7c6cf59e8a5
+    Asia_Pacific_ex_Japan_25_Portfolios_ME_BE-ME_daily_CSV.zip: 00029955b83235b4e1fcf27304344eb6be5b3329eac28cb524c407dbb2732622
+    Developed_ex_US_3_Factors_Daily_CSV.zip: 96f4ea8fa22333718ece91f139e1ba38b372e3d3bd5f3277da30a289d91f8bd3
+evaluation: {start: "1992-01-01", end: "2024-12-31", split_half: "2008-07-01"}
+universe: {top_n: 45, min_names: 45, volume_window_days: 30, min_median_quote_volume: 1, min_age_days: 60}
+execution:
+  rebalance_weekday: null            # decide at the close of the first weekday of a month, fill at the NEXT listed close (section 11: holidays)
+  fee_bps: 5.0
+  half_spread_bps: 7.5
+  slippage_bps: 7.5                  # 20 bps per side in total: twice the US study, still optimistic for the 1990s and for Asia
+  max_participation: 1.0             # the library has no volume
+  rebalance_tolerance: 0.10
+  forced_exit_haircut: 0.10          # not used: portfolios do not stop trading
+  initial_cash: 100000.0
+cost_stress_multipliers: [2.0, 3.0, 5.0]         # 2x is a gate; the others (up to 100 bps per side) are reported only
+statistics:
+  family_alpha: 0.05                 # over ALL v2 studies: study j may spend family_alpha * 6 / (pi^2 * j^2)
+  hac_lags: 10
+  robustness_factors: [0.75, 1.25]
+  periods_per_year: 261              # the library lists every weekday
+  factor_lags: 5
+  monthly_sharpe: true
+  alpha_by_half: true
+  report_alpha_at_costs: [2.0, 3.0]  # reported only: alpha after 40 and 60 bps per side
+  report_within_groups: true         # reported only: the same rule ranked inside each region, so regions cannot be timed
+hypotheses:
+  - id: xs_momentum
+    rule: monthly equal-weight portfolio of the 20 % of portfolios with the best 12-month return, all regions ranked together
+    source: "the rule of study v2-003; momentum outside the US: Rouwenhorst (1998), International Momentum Strategies, doi:10.1111/0022-1082.95722"
+    params: {lookback: 261, fraction: 0.2}

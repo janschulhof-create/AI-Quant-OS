@@ -150,7 +150,7 @@ def store(panel: Panel, data_dir: Path, name: str, manifest: dict) -> dict:
 def build_panel(data_dir: Path, cfg: dict, workers: int = 12, download: bool = True, name: str = "study_v2") -> dict:
     """Download (checksum-verified), clean and store the panel. A pair with fatal quality issues is left out and listed."""
     _last_day(cfg)                                  # refuse before anything is downloaded
-    if cfg.get("source") == "french_industries":
+    if cfg.get("source") in ("french_industries", "french_regions"):
         from . import french
         return french.build(data_dir, cfg, name, download)
     raw, tf, last = data_dir / "raw", cfg["timeframe"], cfg["last_month"]

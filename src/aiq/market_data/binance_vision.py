@@ -57,10 +57,21 @@ def _get(client: httpx.Client, url: str, attempts: int = 4) -> bytes:
     raise DataIntegrityError(f"download failed after {attempts} attempts: {url}: {last}")
 
 
+FUNDING, PERP_BARS = "funding", "perp_1d"     # pseudo-timeframes: funding rates / daily bars of the USDT-margined perpetual
+
+
+def archive_prefix(symbol: str, timeframe: str) -> str:
+    if timeframe == FUNDING:
+        return f"data/futures/um/monthly/fundingRate/{symbol}/"
+    if timeframe == PERP_BARS:
+        return f"data/futures/um/monthly/klines/{symbol}/1d/"
+    return f"data/spot/monthly/klines/{symbol}/{timeframe}/"
+
+
 def list_monthly_archives(symbol: str, timeframe: str, client: httpx.Client | None = None) -> list[str]:
     if not _SYMBOL_RE.match(symbol):
         raise ValueError(f"invalid symbol {symbol!r}")
-    prefix = f"data/spot/monthly/klines/{symbol}/{timeframe}/"
+    prefix = archive_prefix(symbol, timeframe)
     own = client is None
     client = client or _client()
     try:
@@ -126,9 +137,10 @@ def _expected_checksum(client: httpx.Client, key: str, checksum_path: Path) -> s
     return expected
 
 
-def list_symbols(quote: str = "USDT", client: httpx.Client | None = None) -> list[str]:
-    """Every spot pair the archive has ever published for `quote`, INCLUDING delisted pairs (no survivorship bias)."""
-    prefix, marker, found = "data/spot/monthly/klines/", "", set()
+def list_symbols(quote: str = "USDT", client: httpx.Client | None = None,
+                 prefix: str = "data/spot/monthly/klines/") -> list[str]:
+    """Every pair the archive has ever published for `quote`, INCLUDING delisted pairs (no survivorship bias)."""
+    marker, found = "", set()
     own = client is None
     client = client or _client()
     try:
@@ -187,13 +199,24 @@ def _to_utc(values: pd.Series) -> pd.DatetimeIndex:
     return pd.DatetimeIndex(pd.to_datetime(us, unit="us", utc=True))
 
 
-def parse_archive(path: Path) -> pd.DataFrame:
+def _read_csv(path: Path) -> bytes:
     with zipfile.ZipFile(path) as zf:
         names = [n for n in zf.namelist() if n.endswith(".csv")]
         if len(names) != 1:
             raise DataIntegrityError(f"{path.name}: expected one csv, got {names}")
-        raw = zf.read(names[0])
-    df = pd.read_csv(io.BytesIO(raw), header=None)
+        return zf.read(names[0])
+
+
+def parse_funding(path: Path) -> pd.Series:
+    """Funding rates indexed by settlement time (UTC). A rate is known when it settles."""
+    df = pd.read_csv(io.BytesIO(_read_csv(path)))
+    if not {"calc_time", "last_funding_rate"} <= set(df.columns):
+        raise DataIntegrityError(f"{path.name}: unexpected columns {list(df.columns)}")
+    return pd.Series(df["last_funding_rate"].to_numpy(dtype=float), index=_to_utc(df["calc_time"]), name="funding")
+
+
+def parse_archive(path: Path, taker_buy: bool = False) -> pd.DataFrame:
+    df = pd.read_csv(io.BytesIO(_read_csv(path)), header=None)
     if isinstance(df.iloc[0, 0], str):  # some archives carry a header row
         df = df.iloc[1:].reset_index(drop=True)
     if df.shape[1] != len(RAW_COLUMNS):
@@ -205,6 +228,8 @@ def parse_archive(path: Path) -> pd.DataFrame:
         "volume": df["volume"].astype(float), "quote_volume": df["quote_volume"].astype(float),
         "trades": df["trades"].astype("int64"),
     })
+    if taker_buy:
+        out["taker_buy_quote"] = df["taker_buy_quote"].astype(float)
     out.index = _to_utc(df["open_time"])
     out.index.name = "ts"
     return out

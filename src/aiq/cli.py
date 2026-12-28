@@ -28,6 +28,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--workers", type=int, default=4)
     st = sub.add_parser("study", help="study protocol v2 (preregistered portfolio hypotheses): data | register | run | status")
     st.add_argument("action", choices=["data", "register", "run", "status"])
+    st.add_argument("--study", default="v2-001", help="study id, e.g. v2-002")
     st.add_argument("--offline", action="store_true", help="data: rebuild from local raw archives only")
     sub.add_parser("verify-ledger", help="verify the tamper-evident experiment ledger")
     au = sub.add_parser("autonomy", help="§26 Full Autonomy Mode: status / authorize (owner only) / revoke")
@@ -187,22 +188,20 @@ def main(argv: list[str] | None = None) -> int:
                   f"OOS SR={row.get('oos_sharpe', float('nan')):6.2f} fails={row.get('failed_hard', '')}")
     elif a.cmd == "study":
         from .market_data.panel import build_panel, load_panel
-        if a.action == "data":
-            from .config import load_yaml
-            from .research.portfolio_study import StudyConfig
-            cfg = StudyConfig(**load_yaml(s.config_dir / "study_v2.yaml"))
-            m = build_panel(s.data_dir, cfg.data, download=not a.offline)
-            print(json.dumps({k: v for k, v in m.items() if k != "data_config"}, indent=2, default=str))
-            return 0
-        from .registry.db import Registry, make_session_factory
-        from .research.portfolio_study import Study, StudyError
-        study = Study(Registry(make_session_factory(s.database_url)), s.config_dir)
+        from .research.portfolio_study import Study, StudyError, load_study, panel_name
         try:
-            if a.action == "status":
-                out = study.status()
+            if a.action == "data":
+                _, cfg = load_study(s.config_dir, a.study)
+                m = build_panel(s.data_dir, cfg.data, download=not a.offline, name=panel_name(a.study))
+                out = {k: v for k, v in m.items() if k not in ("data_config", "perpetuals")}
             else:
-                panel = load_panel(s.data_dir)
-                out = study.register(panel) if a.action == "register" else study.run(panel)
+                from .registry.db import Registry, make_session_factory
+                study = Study(Registry(make_session_factory(s.database_url)), s.config_dir, a.study)
+                if a.action == "status":
+                    out = study.status()
+                else:
+                    panel = load_panel(s.data_dir, panel_name(a.study))
+                    out = study.register(panel) if a.action == "register" else study.run(panel)
         except (StudyError, FileNotFoundError) as exc:
             print(json.dumps({"error": str(exc)}))
             return 1

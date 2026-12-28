@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -69,6 +70,7 @@ class Hypothesis(_Strict):
 class StudyConfig(_Strict):
     protocol_version: int
     study_id: str = Field(pattern=r"^v2-\d{3}$")
+    prior_studies: dict[str, str] = Field(default_factory=dict)     # every earlier study id -> its registration digest
     data: dict
     evaluation: dict[str, str]
     universe: Universe
@@ -82,6 +84,12 @@ class StudyConfig(_Strict):
         ids = [h.id for h in self.hypotheses]
         if len(set(ids)) != len(ids) or set(ids) - set(RULES):
             raise ValueError(f"hypothesis ids must be unique and implemented: {ids}")
+        missing = {NEEDS[i] for i in ids if i in NEEDS} - set(self.data.get("extras", []))
+        if missing:
+            raise ValueError(f"data.extras lacks {sorted(missing)}")
+        earlier = {f"v2-{n:03d}" for n in range(1, int(self.study_id[3:]))}
+        if set(self.prior_studies) != earlier:
+            raise ValueError(f"{self.study_id} must name the registration of every earlier study: {sorted(earlier)}")
         if self.evaluation["end"][:7] > self.data["last_month"] or self.data["last_month"] >= "2025-01":
             raise ValueError("a study never reaches into the sealed holdout (2025-01-01 ->)")
         return self
@@ -94,6 +102,8 @@ class Signals:
     def __init__(self, panel: Panel, cfg: StudyConfig):
         u = cfg.universe
         self.close = panel.close
+        self.quote_volume, self.extra = panel.quote_volume, panel.extra
+        self.min_names = u.min_names
         self.has_bar = panel.close.notna()
         self.filled = panel.close.ffill(limit=int(cfg.data["max_gap_days"]))
         self.ret = self.filled.pct_change(fill_method=None)
@@ -113,6 +123,18 @@ class Signals:
 
     def vol(self, n: int) -> pd.DataFrame:
         return self.ret.rolling(n, min_periods=n).std() * math.sqrt(PPY)
+
+    def flow(self, n: int) -> pd.DataFrame:
+        """Net aggressive buying over n days as a share of volume: -1 (all sells) .. +1 (all buys)."""
+        buy, total = self.extra["taker_buy_quote"], self.quote_volume
+        ok = (buy >= 0) & (buy <= total) & (total > 0)       # an impossible day is left out, not guessed
+        need = math.ceil(0.8 * n)
+        b, v = (x.where(ok).rolling(n, min_periods=need).sum() for x in (buy, total))
+        return 2 * b / v - 1
+
+    def carry(self, n: int) -> pd.DataFrame:
+        """Mean daily funding over n days, per year. Positive: leveraged longs pay shorts."""
+        return self.extra["funding"].rolling(n, min_periods=math.ceil(0.8 * n)).mean() * PPY
 
     def at(self, frame: pd.DataFrame) -> pd.DataFrame:
         return frame.loc[self.decisions]
@@ -179,8 +201,32 @@ def _vol_managed(sig: Signals, p: dict) -> pd.DataFrame:
     return _scale_to_vol(sig, _equal_weight(sig), int(p["lookback"]), p["target_vol"])
 
 
-RULES = {"xs_momentum": _momentum, "xs_momentum_market_filter": _momentum_filtered, "trend_vol_target": _trend,
+def _order_flow(sig: Signals, p: dict) -> pd.DataFrame:
+    return _top(sig.at(sig.flow(int(p["lookback"]))), sig.at(sig.members), p["fraction"])
+
+
+def _with_funding(sig: Signals, score: pd.DataFrame) -> pd.DataFrame:
+    """Members that have a score; none at all while fewer than `min_names` do."""
+    m = sig.members & score.notna()
+    return m & (m.sum(axis=1) >= sig.min_names).to_numpy()[:, None]
+
+
+def _low_funding(sig: Signals, p: dict) -> pd.DataFrame:
+    c = sig.carry(int(p["lookback"]))
+    return _top(-sig.at(c), sig.at(_with_funding(sig, c)), p["fraction"])
+
+
+def _uncrowded(sig: Signals, p: dict) -> pd.DataFrame:
+    c = sig.carry(int(p["lookback"]))
+    typical = c.where(_with_funding(sig, c)).median(axis=1)       # NaN (too few coins) compares False: cash
+    return _equal_weight(sig).mul((typical < p["max_carry"]).loc[sig.decisions].astype(float), axis=0)
+
+
+RULES = {"order_flow": _order_flow, "low_funding": _low_funding, "uncrowded_market": _uncrowded,
+         "xs_momentum": _momentum, "xs_momentum_market_filter": _momentum_filtered, "trend_vol_target": _trend,
          "near_high": _near_high, "low_volatility": _low_vol, "vol_managed_market": _vol_managed}
+
+NEEDS = {"order_flow": "taker_buy_quote", "low_funding": "funding", "uncrowded_market": "funding"}
 
 
 def target_weights(panel: Panel, cfg: StudyConfig, hyp: Hypothesis, params: dict | None = None,
@@ -322,18 +368,38 @@ def code_digest() -> str:
     from .. import backtesting, market_data
     here = Path(__file__)
     files = [here, *(Path(backtesting.__file__).parent / f for f in ("portfolio.py", "metrics.py", "costs.py")),
-             Path(market_data.__file__).parent / "panel.py"]
+             *(Path(market_data.__file__).parent / f for f in ("panel.py", "binance_vision.py"))]
     h = hashlib.sha256()
     for f in files:
         h.update(f.name.encode() + b"\0" + f.read_text(encoding="utf-8").encode() + b"\0")
     return h.hexdigest()
 
 
+FIRST_STUDY = "v2-001"
+
+
+def panel_name(study_id: str) -> str:
+    """Name of a study's configuration file and panel directory; the first study keeps its original one."""
+    if not re.fullmatch(r"v2-\d{3}", study_id):
+        raise StudyError(f"invalid study id {study_id!r}")
+    return "study_v2" if study_id == FIRST_STUDY else f"study_{study_id.replace('-', '_')}"
+
+
+def load_study(config_dir: Path, study_id: str) -> tuple[dict, StudyConfig]:
+    path = config_dir / f"{panel_name(study_id)}.yaml"
+    if not path.exists():
+        raise StudyError(f"no configuration for {study_id}: {path.name}")
+    raw = load_yaml(path)
+    cfg = StudyConfig(**raw)
+    if cfg.study_id != study_id:
+        raise StudyError(f"{path.name} describes {cfg.study_id}, not {study_id}")
+    return raw, cfg
+
+
 class Study:
-    def __init__(self, reg: Registry, config_dir: Path):
+    def __init__(self, reg: Registry, config_dir: Path, study_id: str = FIRST_STUDY):
         self.reg = reg
-        self.raw = load_yaml(config_dir / "study_v2.yaml")
-        self.cfg = StudyConfig(**self.raw)
+        self.raw, self.cfg = load_study(config_dir, study_id)
         self.gates = load_yaml(config_dir / "validation.yaml")
 
     def manifest(self, panel: Panel) -> dict:
@@ -356,8 +422,25 @@ class Study:
     def _record(self, kind: str, digest: str, dataset_id: str, payload: dict) -> None:
         self.reg.record_experiment(f"study:{self.cfg.study_id}", digest[:16], dataset_id, SPLIT, kind, payload)
 
+    def _counts(self, before: int | None = None) -> dict:
+        """Place of this study in the error budget. The ledger must hold every earlier study exactly as registered:
+        on an empty or wrong database the gates would silently be easier."""
+        firsts: dict[str, ExperimentRow] = {}
+        for r in self._rows(REGISTERED):
+            firsts.setdefault(r.strategy_id, r)
+        for sid, digest in self.cfg.prior_studies.items():
+            row = firsts.get(f"study:{sid}")
+            if row is None or json.loads(row.payload)["digest"] != digest or (before is not None and row.seq > before):
+                raise StudyError(f"this ledger does not hold the registration of {sid}; use the ledger of the earlier studies")
+        ordinal = 1 + len(self.cfg.prior_studies)
+        mine = f"study:{self.cfg.study_id}"
+        ever = sum(len(json.loads(r.payload)["hypotheses"]) for k, r in firsts.items() if k != mine) + len(self.cfg.hypotheses)
+        return {"ordinal": ordinal, "study_alpha": study_alpha(float(self.cfg.statistics["family_alpha"]), ordinal),
+                "n_hypotheses_ever": ever}
+
     def register(self, panel: Panel) -> dict:
         man = self.manifest(panel)
+        counts = self._counts()
         dig = self.digest(man)
         old = self._of(REGISTERED)
         if old is not None:
@@ -366,10 +449,10 @@ class Study:
             raise StudyError(f"{self.cfg.study_id} is registered with another configuration, code or dataset; "
                              "a change needs a new study_id")
         self._record(REGISTERED, dig, panel.dataset_id, {"digest": dig, "manifest": man,
-                                                         "hypotheses": [h.id for h in self.cfg.hypotheses]})
+                                                         "hypotheses": [h.id for h in self.cfg.hypotheses], **counts})
         if json.loads(self._of(REGISTERED).payload)["digest"] != dig:     # the first record of a study id counts
             raise StudyError(f"{self.cfg.study_id} was registered by another process with a different configuration")
-        return {"study_id": self.cfg.study_id, "digest": dig, "status": "registered"}
+        return {"study_id": self.cfg.study_id, "digest": dig, "status": "registered", **counts}
 
     def run(self, panel: Panel) -> dict:
         reg = self._of(REGISTERED)
@@ -383,15 +466,11 @@ class Study:
             raise StudyError(f"{self.cfg.study_id} was already evaluated at {done.ts}; one evaluation per study")
         if not self.reg.verify_ledger()[0]:
             raise StudyError("experiment ledger does not verify")
+        counts = self._counts(before=reg.seq)
         if self._of(STARTED) is None:           # an interrupted run may repeat: same digest, same numbers
             self._record(STARTED, dig, panel.dataset_id, {"digest": dig})
-        firsts: dict[str, ExperimentRow] = {}
-        for r in self._rows(REGISTERED):
-            firsts.setdefault(r.strategy_id, r)
-        ordinal = 1 + sum(r.seq < reg.seq for r in firsts.values())
-        ever = sum(len(json.loads(r.payload)["hypotheses"]) for r in firsts.values())   # also later, unevaluated ones
         v1 = self.reg.count_trials("grid_dev") + self.reg.count_trials("oos_validation")
-        out = evaluate(panel, self.cfg, self.gates, ordinal, ever, v1)
+        out = evaluate(panel, self.cfg, self.gates, counts["ordinal"], counts["n_hypotheses_ever"], v1)
         out |= {"digest": dig, "dataset_id": panel.dataset_id, "evaluated_at": datetime.now(UTC).isoformat(),
                 "holdout_accessed": False}
         self._record(RESULT, dig, panel.dataset_id, out)

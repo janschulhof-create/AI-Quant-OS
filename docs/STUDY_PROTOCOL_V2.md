@@ -66,6 +66,7 @@ of 0. v2 marks open holdings to market and divides each profit by the portfolio 
 3. `aiq study run` refuses anything that differs from the registration, and refuses a second evaluation.
    The digest is committed to git before the run.
 4. A correction after registration needs a new `study_id`. The earlier hypotheses stay in the count.
+5. Study numbers are consecutive: a later study can be registered only after every earlier one.
 
 ## 7. Limits
 - The coins move with BTC, so the new data are not fully independent of what v1 saw.
@@ -165,3 +166,5 @@ No look-ahead and no holdout leak found; no change to a hypothesis, parameter or
 | Medium | Tests did not notice a shift by one day while the panel is built | Fixed: every day has its own value in the test |
 | Low | Reason for the start date, calibration script, two renamed contracts, manifest and code digest | Fixed |
 | Low | Cost assumption for smaller coins | Documented above |
+
+The same reviewer checked the fixes (`fe45a71`): all closed, no open critical, high or medium finding; registration is acceptable.

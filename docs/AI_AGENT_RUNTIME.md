@@ -17,10 +17,10 @@ no shell and no credentials._
 All agents use structured outputs (a JSON schema in `output_config.format`). Each output is re-validated
 independently.
 
-"Max output" covers the model's thinking plus its answer. The API does not enforce text or list lengths, so text that
-only people read is shortened with the mark `[…]` (`agents/prose.py`) instead of rejecting the whole paid
-reply. Code, parameters and strategy rules are never shortened: a reply that breaks their limits is still rejected.
-When a reply is cut off at the limit, the fallback model is asked with one step less thinking effort.
+"Max output" covers the model's thinking plus its answer. The API does not enforce text or list lengths, so descriptive
+fields ask for a length in their description and enforce only a generous limit. Code, parameters and strategy rules keep
+strict limits. When a reply is cut off at the output limit, the fallback model is asked with one step less thinking
+effort (agents that already run at `low` stay there).
 
 ## Credentials (secure configuration)
 Sources, first match wins (`aiq/agents/credentials.py`):

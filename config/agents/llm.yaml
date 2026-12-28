@@ -42,5 +42,5 @@ pricing_usd_per_mtok:      # conservative list prices; Haiku uses its >100K-prom
   claude-haiku-5-5: {input: 0.5, output: 2.5}
 retries_per_model: 2       # bounded; the SDK's own retries are disabled so this is the only retry layer
 cache_ttl_seconds: 86400
-request_timeout_seconds: 300   # room for 12000 output tokens; a timed-out call is charged at its worst case
+request_timeout_seconds: 180
 max_untrusted_chars: 40000

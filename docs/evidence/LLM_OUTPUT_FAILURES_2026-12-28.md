@@ -35,18 +35,21 @@ Output tokens of successful calls:
 
 ## Changes
 - Limits: market_intelligence 5,000, strategy_developer 12,000. quant_research goes from 5,000 to 8,000, because a
-  successful Haiku reply on 2026-12-12 used 4,463. Request timeout 180 s to 300 s.
-- After a cut-off, the fallback model is asked with one step less effort.
-- Descriptive text and lists are shortened with a mark and a log entry (`agents/prose.py`). Code, parameters and
-  entry/exit/sizing rules are still rejected.
-- The stored detail names every failed field, without the model's text.
+  successful Haiku reply on 2026-12-12 used 4,463. The timeout stays at
+  180 s: 12,000 tokens take about 120 s at the slowest speed recorded on 2026-12-12 (Opus, about 100 tokens/s).
+- After a cut-off, the fallback model is asked with one step less effort. This does not help market_intelligence, which
+  already runs at `low`, and a repeated task attempt starts again at the normal effort.
+- Descriptive text and lists keep the wanted length in the field description and get a generous enforced limit. Nothing
+  is cut, so the claim check still sees the full text. Code, parameters and entry/exit/sizing rules stay strict.
+- The stored detail lists the failed fields (up to 440 characters) without the model's text.
 - The placeholder hypothesis is still rejected on purpose: it is not a usable answer.
 
 ## Budget
 The caps of 2 USD/day and 30 USD/month, the per-agent daily token budgets and the reservation mechanism are unchanged.
 The amount reserved per call follows `max_tokens`, so it rises while a call is open: for example strategy_developer on
 Opus from 0.12 to 0.24 USD of output, on Sonnet from 0.06 to 0.12 USD. Billing is by tokens actually used. Close to a cap, a
-call is therefore refused somewhat earlier than before.
+call is therefore refused somewhat earlier than before. A timed-out call is charged at its worst case, so a series of
+timeouts uses up the daily cap about twice as fast and pauses AI research earlier; the cap itself holds.
 
 ## Not verified
 - No real API call was possible from the development container (HTTP 403), so the effect must be confirmed from `llm_usage`
@@ -54,3 +57,9 @@ call is therefore refused somewhat earlier than before.
 - The data do not show how long the cut-off replies would have been. For market_intelligence the tight limit explains
   the failures well. For strategy_developer the four failures belong to one task, so the higher limit may not be
   enough for a similar design.
+
+## Independent review
+A separate reviewer found no critical or high defect, 2 medium and 5 low. Both medium findings came from a first version
+that shortened long text: a cut claim could pass the claim check, and omitted risk warnings were not visible. That
+version was replaced by the generous limits above. The timeout increase was withdrawn, and the statements about effort,
+timeouts and error details were corrected.

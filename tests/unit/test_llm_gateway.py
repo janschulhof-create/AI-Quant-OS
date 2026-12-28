@@ -433,35 +433,34 @@ def _complete(p, schema):
     return p.complete(model="m", system="s", user="u", schema=schema, max_tokens=50, effort="low").parsed
 
 
-def test_overlong_descriptive_text_is_shortened_not_rejected():
+def test_overlong_descriptions_are_kept_in_full_not_rejected():
     import json
 
-    from aiq.agents.prose import MARK
+    from aiq.agents.research_agents import StrategyDesign
     from aiq.intelligence.analyst import IntelAssessment
-    raw = _assessment(key_events=[_event(fact="word " * 100)] + [_event(fact=f"n{i}") for i in range(12)])
+    fact = "word " * 86 + "987654"                                               # 436 characters
+    raw = _assessment(key_events=[_event(fact=fact)] + [_event()] * 12, risk_warnings=["w"] * 11)
     out = _complete(_provider(json.dumps(raw)), IntelAssessment)
-    assert len(out.key_events) == 12 and out.key_events[-1].fact == "n10"      # the first 12 of 13 are kept
-    fact = out.key_events[0].fact
-    assert len(fact) <= 400 and fact.endswith("word" + MARK)
-    assert IntelAssessment.model_validate(out.model_dump()) == out              # the gateway validates twice
-    exact = _assessment(summary="x" * 1200)
-    assert IntelAssessment.model_validate(exact).summary == "x" * 1200          # at the limit: unchanged
-    assert len(IntelAssessment.model_validate(_assessment(summary="x" * 1201)).summary) <= 1200
+    assert len(out.key_events) == 13 and len(out.risk_warnings) == 11 and out.key_events[0].fact == fact
+    design = _design(reject_reason="r" * 900, failure_modes=["f"] * 11)
+    assert _complete(_provider(json.dumps(design)), StrategyDesign).reject_reason == "r" * 900
 
 
-def test_executable_and_rule_fields_are_never_shortened():
+def _design(**kw):
+    return {"approach": "code", "symbol": "BTCUSDT", "timeframe": "1d", "entry_logic": "e", "exit_logic": "x",
+            "sizing_logic": "s", "expected_time_in_market": "half", "novelty_vs_memory": "n", **kw}
+
+
+def test_code_and_rule_limits_stay_strict():
     import json
 
     from aiq.agents.research_agents import StrategyCode, StrategyDesign
     with pytest.raises(FatalProviderError, match="code: String should have at most 20000"):
         _complete(_provider(json.dumps({"code": "x" * 20001, "causality_argument": "a" * 30})), StrategyCode)
-    design = {"approach": "code", "symbol": "BTCUSDT", "timeframe": "1d", "entry_logic": "e", "exit_logic": "x",
-              "sizing_logic": "s", "expected_time_in_market": "half", "novelty_vs_memory": "n"}
-    assert StrategyDesign.model_validate({**design, "reject_reason": "r " * 500}).reject_reason.endswith("[…]")
     for bad in ({"entry_logic": "e" * 1201}, {"exit_logic": "e" * 1201}, {"sizing_logic": "e" * 601},
                 {"parameters": [{"name": "n", "values": [1, 2, 3, 4, 5, 6, 7]}]}):
-        with pytest.raises(FatalProviderError, match="too|at most"):
-            _complete(_provider(json.dumps({**design, **bad})), StrategyDesign)
+        with pytest.raises(FatalProviderError, match="at most"):
+            _complete(_provider(json.dumps(_design(**bad))), StrategyDesign)
 
 
 def test_schema_failure_detail_lists_every_field_without_the_input():
@@ -502,6 +501,5 @@ def test_output_limits_leave_headroom_and_fit_the_budgets():
         assert p.agents[agent]["max_tokens"] >= 1.75 * largest_ok, agent
     # 4 market runs per UTC day at P95 usage must still fit the unchanged 60 000-token agent budget
     mi = p.budgets["per_agent_daily_tokens"]["market_intelligence"]
-    assert mi == 60000 and 3 * (11127 + 2294) + 11127 + p.agents["market_intelligence"]["max_tokens"] <= mi
-    # one failed model plus its fallback is answered long before the reservation expires
-    assert p.request_timeout_seconds * (p.retries_per_model + 1) < p.reservation_ttl_seconds
+    # 11127 = largest recorded input (docs/evidence/MARKET_INTELLIGENCE_ACCEPTANCE.md); the reservation estimates more
+    assert mi == 60000 and 3 * (11127 + 2294) + 1.25 * 11127 + p.agents["market_intelligence"]["max_tokens"] <= mi

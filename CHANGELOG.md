@@ -3,7 +3,7 @@
 ## Unreleased
 - PR #32 squash `56ac3fe`. Study v2-001 registered and evaluated once on real data: 0 of 6 hypotheses passed, NO TRADE
   (`docs/evidence/STUDY_V2_001.md`).
-- Study v2-002 prepared, not registered: order flow and perpetual funding rates, 100 coins, 3 hypotheses
+- PR #33 squash `d15acfc`. Study v2-002 evaluated once: 0 of 3 passed, NO TRADE (`docs/evidence/STUDY_V2_002.md`): order flow and perpetual funding rates, 100 coins, 3 hypotheses
   (`docs/STUDY_PROTOCOL_V2.md` section 9). `aiq study ... --study <id>`. The v2-001 panel keeps its dataset id.
 
 ## 0.19.0 — 2026-12-27 (study protocol v2)

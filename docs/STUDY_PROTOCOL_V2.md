@@ -108,7 +108,7 @@ The same reviewer checked the fixes (`cb5ea76`): all closed, no new critical, hi
 ## 9. Study v2-002: order flow and funding on a wider universe
 Owner decision of 2026-12-28 after v2-001 ended with NO TRADE: a new kind of data, and more coins. Configuration:
 `config/study_v2_002.yaml`. Commands: `aiq study data|register|run|status --study v2-002`. Procedure, gates, costs and holdout rules
-are those above. **Not registered and not evaluated yet; the run needs the owner's approval.**
+are those above. **Evaluated once on 2026-12-28: 0 of 3 passed, NO TRADE** (`docs/evidence/STUDY_V2_002.md`).
 
 | | v2-001 | v2-002 |
 |---|---|---|

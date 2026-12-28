@@ -28,4 +28,29 @@ The digest was computed on a second machine from a separately downloaded panel b
 return had been computed on this dataset when this file was committed.
 
 ## Result
-Not evaluated yet.
+**NO TRADE: all 3 hypotheses REJECTED.** Evaluated once on the owner's laptop, 2026-12-28T14:53:08Z, exit 0, after the
+registration was in git (`8125a4e`).
+
+| Hypothesis | Sharpe (needs 1.0) | Deflated Sharpe (needs 0.95) | Sharpe 2020-07..2022-09 / 2022-10..2024-12 | Alpha p-value | Net return | Max drawdown | Failed hard gates |
+|---|---|---|---|---|---|---|---|
+| `order_flow` | 1.02 | 0.74 | 1.49 / 0.39 | 0.0731 | 872 % | -88 % | deflated_sharpe, alpha_after_market |
+| `low_funding` | 0.67 | 0.46 | 0.92 / 0.34 | 0.7393 | 137 % | -94 % | sharpe, deflated_sharpe, alpha_after_market |
+| `uncrowded_market` | 0.27 | 0.17 | 0.36 / 0.17 | 0.9045 | -26 % | -89 % | sharpe, net_return, net_return_2x_costs, deflated_sharpe, alpha_after_market |
+
+Benchmarks over the same period: BTC Sharpe 1.14, equal-weighted universe 0.78. Returns are historical simulations after
+25 bps per side.
+
+### Reading
+- `order_flow` is the first v2 hypothesis above the fixed Sharpe gate (1.02), and it beats the universe. It still fails: the deflated
+  Sharpe is 0.74, the return left after the market is not significant (p = 0.073, Holm limit 0.0025), BTC had a higher Sharpe, and most of
+  the result comes from the first half. It is a lead at most, not a candidate.
+- Both funding rules did worse than simply holding the universe. Avoiding crowded markets cost return in this period.
+- Look-ahead and parameter checks passed for all three. Power was low (protocol section 9), so a modest edge in order flow is not excluded.
+- Changing `order_flow` and testing it again on these data would be selection on seen data. Only new data can confirm it.
+
+### Ledger and integrity
+- `study_started`: seq 11732, record hash `5a32b68e95269120b29cf49eb7621a22b6aea513d300042518ea99d036b8530b`.
+- `study_result`: seq 11733, record hash `a9fe0e80099cc7b86afd5ee8e185165eab073f9e7fef2e120ca5bfee50ba2bc0`.
+- Full result: `study_v2/v2-002_result.json`, SHA-256 `27e27338317190f929c320769c9e8f30151ab60b8c121a716a7cc7a82e352fe8`,
+  identical to the file on the laptop. Deflated Sharpe values and the Holm decisions were re-derived from its numbers and match.
+- After the run: ledger chain OK (11,733 records), 0 holdout accesses, kill switch unchanged, services healthy.

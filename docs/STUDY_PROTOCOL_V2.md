@@ -262,12 +262,13 @@ not expected:** a long-only stock portfolio rarely reaches a Sharpe of 1.0, and 
 |---|---|
 | Data | 45 portfolios: Europe, Japan and Asia-Pacific without Japan, each split by company size and book-to-market; US dollars; 1990-07 to 2024-12, 9,002 weekdays, no gaps; dataset `bcc4f0424f62f57a0c970f63de38c8a25f47a9db66104d1314770de845d83403` |
 | Evaluated | 1992-01 to 2024-12, halves split at 2008-07 |
-| Trading | decided at the close of the first weekday of a month, filled at the NEXT close |
-| Costs | 20 bps per side, twice the US study; 2x is a gate, 3x and 5x are reported |
-| Benchmarks | value-weighted developed markets without the US, equal-weighted portfolios |
+| Trading | decided at the close of the first weekday of a month, filled at the NEXT listed close (see holidays below) |
+| Costs | 20 bps per side, twice the US study; the net return at 2x is a gate; net return at 3x and 5x and alpha at 2x and 3x are reported |
+| Benchmarks | value-weighted developed markets without the US (they contain Canada, the portfolios do not), equal-weighted portfolios |
 | Hypothesis | 1: hold the 20 % of portfolios with the best 12-month return |
 | Error budget | study 4: 0.0019; 12 hypotheses counted in the deflated Sharpe |
 | Measurement | as strict as v2-003: lagged factors, lower of daily and monthly Sharpe, positive alpha in the second half |
+| Reported only | the same rule ranked inside each region with equal money per region, so that it cannot move between regions |
 
 **Choices made before any return was computed**
 - One hypothesis, so the whole error budget goes to the question asked.
@@ -292,15 +293,41 @@ them every few weeks, so a later rebuild needs the stored copies.
 | edge 0.05 | 0.84 | 10.1 % | 7.31 | 16 | 5 |
 | edge 0.08 | 1.39 | 19.8 % | 16.03 | 16 | 15 |
 
-An edge of the size seen in the US (3.6 % a year) would be found in fewer than half of the cases. A missing alpha is therefore weak evidence
-against the effect; a significant one would be real support.
+An edge of the size seen in the US (3.6 % a year) would be found in fewer than half of these cases. Scaled from the t-values of v2-003 to 33
+years, the chance is about 35 % for the whole-period effect and only about 13 % for the weaker effect since 1998. A missing alpha is
+therefore weak evidence against the effect.
 
 **How the result will be read** (fixed now)
 - All gates pass: candidate for prospective validation, nothing more.
-- Only the alpha gates pass: the effect is confirmed on a second set of markets. Output stays NO TRADE. It may then be used as one
-  building block of a later, separately registered combination.
-- No significant alpha: not confirmed. The rule is not tested again on other history.
+- Both alpha gates and the 2x-cost gate pass, another gate fails: "momentum across regional size and value portfolios is supported". Output
+  stays NO TRADE. The source may be timing of regions and currencies instead of momentum among the portfolios; the report inside regions
+  shows which is more likely. The rule may then be one building block of a later, separately registered combination.
+- Anything else: not confirmed. The rule is not tested again on other history.
 
-**Limits.** Momentum outside the US has been published since 1998, so this is a replication, not out-of-sample evidence. Regions trade at
-different hours. Returns are in dollars and include currency moves. One day has a suspicious jump (Asia-Pacific ME4 BM3, 1997-10-29,
-+39 % and -24 % the next day); it is kept as published. Taxes and trading inside the portfolios are not costed.
+**Limits.**
+- Momentum outside the US has been published since 1998, so this is a replication, not out-of-sample evidence. It is not independent of v2-003
+  either: the years overlap and stock markets move together.
+- Holidays: the library lists every weekday. The fill day was a holiday in Tokyo in 44 of 396 months (20 in January, 15 in May, 9 in
+  November), once in Europe and never in Asia-Pacific; in 25 of the 44 the decision day was one too. The simulated trade then gets the last
+  local price and earns the reopening move. The effect should be small; its direction is unknown.
+- 20 bps is optimistic for the 1990s, for Asia and for markets with a tax on share purchases. At a turnover of about 6 a year, each extra
+  20 bps costs about 1.2 % a year. Trading inside the portfolios and other taxes are not costed.
+- The edition was built in 2026 from Bloomberg with revised data. How completely it covers companies delisted in the 1990s is not known.
+- The T-bill rate in these files is rounded to 0.01 % a day, up to about one percentage point in a single year; over the whole period it
+  matches the US file. It largely cancels in the alpha.
+- Regions trade at different hours, and returns in dollars include currency moves.
+- One day has a suspicious jump (Asia-Pacific ME4 BM3, 1997-10-29, +39 % and -24 % the next day); it is kept as published.
+
+The code digest changed again: reproducing the registration digest of v2-003 needs commit `fc85002`.
+
+### Independent review of v2-004 (2026-12-28, before any registration)
+No critical or high finding: no sealed value reaches the panel, no look-ahead, no false alpha in 72 no-edge panels with stale prices or
+permanent regional differences.
+
+| Severity | Finding | Status |
+|---|---|---|
+| Medium | The reading rules claimed more than the test can show; moving between regions alone can pass | Reworded, all cases covered, report inside regions added |
+| Medium | A fill at the next close is not possible on Tokyo holidays | Counted and disclosed |
+| Medium | Cost level not justified, alpha never stressed | Disclosed; alpha at 2x and 3x costs reported |
+| Medium | Tests missed five deliberate errors in the reader and the costs | Fixed: holdout limit built into the reader, tests extended |
+| Low | Power, T-bill rounding, data vintage, benchmark scope, old digest | Disclosed |

@@ -1,15 +1,18 @@
 """Stock portfolios of the Kenneth R. French data library as study panels (docs/STUDY_PROTOCOL_V2.md sections 10 and 11).
 
 US industries, built by the library from CRSP: value-weighted daily returns of all NYSE, AMEX and NASDAQ stocks per industry,
-including companies that were later delisted. Only the ARCHIVED December-2024 edition is used: it ends before the sealed holdout. The library is
-copyrighted by Eugene F. Fama and Kenneth R. French: its files stay in the gitignored data directory and are never committed.
+including companies that were later delisted. Only the ARCHIVED December-2024 edition is used: it ends before the sealed
+holdout. The library is copyrighted by Eugene F. Fama and Kenneth R. French: its files stay in the gitignored data directory and
+are never committed.
 
 The library has returns, not prices, so the panel holds growth indices of returns IN EXCESS of the T-bill rate. Cash then earns
 exactly zero and every Sharpe ratio is an excess-return Sharpe. There are no opening prices either: `open` equals `close`, so an
-order decided at one close is filled at the NEXT day's close, a full trading day later.
+order decided at one close is filled at the NEXT listed close, a full trading day later in the US files.
 
 Regions outside the US (built from Bloomberg, in US dollars) exist only in the current edition, which runs into the sealed
-holdout. Their rows after `last_day` are dropped as text, by their date alone, before any number in them is read.
+holdout. Their rows after `last_day` are dropped as text, by their date alone, before any number in them is read. These
+files list every weekday: on a local holiday a region shows only the currency move, and a fill then happens at the last local
+price.
 """
 from __future__ import annotations
 
@@ -52,8 +55,9 @@ def _fetch(cfg: dict, raw: Path, download: bool, base_url: str = BASE_URL) -> di
 
 def parse_daily(blob: bytes, section: str | None = None, last_day: str | None = None) -> pd.DataFrame:
     """Daily table in PERCENT, missing values as NaN. `section`: title line above the table when a file has several.
-    `last_day` (YYYY-MM-DD): later rows are skipped without reading their numbers."""
-    limit = last_day.replace("-", "") if last_day else "99999999"
+    `last_day` (YYYY-MM-DD): later rows are skipped without reading their numbers. Rows of the sealed holdout always are."""
+    sealed = (HOLDOUT_START - pd.Timedelta(days=1)).strftime("%Y%m%d")
+    limit = min(last_day.replace("-", ""), sealed) if last_day else sealed
     with zipfile.ZipFile(io.BytesIO(blob)) as z:
         lines = z.read(z.namelist()[0]).decode("latin1").splitlines()
     start = 0

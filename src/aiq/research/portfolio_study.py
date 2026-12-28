@@ -180,6 +180,14 @@ def _momentum(sig: Signals, p: dict) -> pd.DataFrame:
     return _top(sig.at(sig.momentum(int(p["lookback"]))), sig.at(sig.members), p["fraction"])
 
 
+def _momentum_within_groups(sig: Signals, p: dict) -> pd.DataFrame:
+    """The momentum rule inside each group of instruments (first word of the name), equal money per group. Report only."""
+    score, members = sig.at(sig.momentum(int(p["lookback"]))), sig.at(sig.members)
+    group = pd.Index([c.split()[0] for c in members.columns])
+    parts = [_top(score, members & (group == g), p["fraction"]) for g in group.unique()]
+    return sum(parts) / len(parts)
+
+
 def _momentum_filtered(sig: Signals, p: dict) -> pd.DataFrame:
     idx = (1 + sig.index_ret).cumprod()
     n = int(p["market_window"])
@@ -368,6 +376,19 @@ def evaluate(panel: Panel, cfg: StudyConfig, gates: dict, ordinal: int = 1, n_hy
         if st.get("alpha_by_half"):
             rows[hyp.id]["alpha_halves"] = [alpha_of(r[s], np.column_stack([bt[s], mk[s]]))
                                             for s in (r.index < half, r.index >= half)]
+        # Reported next to the gates, never part of them.
+        extra = {}
+        if st.get("report_alpha_at_costs"):
+            extra["alpha_at_costs"] = {str(c): alpha_of(run(w, c).returns, np.column_stack([bt, mk]))
+                                       for c in st["report_alpha_at_costs"]}
+        if st.get("report_within_groups"):
+            if hyp.id != "xs_momentum":
+                raise StudyError("report_within_groups is implemented for xs_momentum only")
+            inside = run(_momentum_within_groups(sig, hyp.params)).returns
+            extra["within_groups"] = {"sharpe": sharpe(inside.to_numpy(), ppy),
+                                      "alpha": alpha_of(inside, np.column_stack([bt, mk]))}
+        if extra:
+            rows[hyp.id]["reported_only"] = extra
     alpha = study_alpha(float(st["family_alpha"]), ordinal)
     significant = holm({i: v["alpha"]["p"] for i, v in rows.items()}, alpha)
     n_ever = n_hypotheses_ever or len(rows)

@@ -9,7 +9,7 @@ prior_studies:                       # registrations that must be in the ledger
   v2-003: b253018429b9568b0ca23b8622facd8ffe730951e1af7999c9365441b70d0c0c
 data:
   source: french_regions             # US-dollar returns of size and book-to-market portfolios per region
-  benchmark_name: world_ex_us        # value-weighted developed markets without the US, in excess of T-bills
+  benchmark_name: world_ex_us        # value-weighted developed markets without the US (with Canada), in excess of T-bills
   last_month: "2024-12"
   last_day: "2024-12-31"             # the only edition runs into the sealed holdout: later rows are dropped unread, by their date
   first_day: "1990-07-02"            # first day of the library
@@ -29,10 +29,10 @@ data:
 evaluation: {start: "1992-01-01", end: "2024-12-31", split_half: "2008-07-01"}
 universe: {top_n: 45, min_names: 45, volume_window_days: 30, min_median_quote_volume: 1, min_age_days: 60}
 execution:
-  rebalance_weekday: null            # decide at the close of the first weekday of a month, fill at the NEXT close
+  rebalance_weekday: null            # decide at the close of the first weekday of a month, fill at the NEXT listed close (section 11: holidays)
   fee_bps: 5.0
   half_spread_bps: 7.5
-  slippage_bps: 7.5                  # 20 bps per side in total, twice the US study: several exchanges and currencies
+  slippage_bps: 7.5                  # 20 bps per side in total: twice the US study, still optimistic for the 1990s and for Asia
   max_participation: 1.0             # the library has no volume
   rebalance_tolerance: 0.10
   forced_exit_haircut: 0.10          # not used: portfolios do not stop trading
@@ -46,6 +46,8 @@ statistics:
   factor_lags: 5
   monthly_sharpe: true
   alpha_by_half: true
+  report_alpha_at_costs: [2.0, 3.0]  # reported only: alpha after 40 and 60 bps per side
+  report_within_groups: true         # reported only: the same rule ranked inside each region, so regions cannot be timed
 hypotheses:
   - id: xs_momentum
     rule: monthly equal-weight portfolio of the 20 % of portfolios with the best 12-month return, all regions ranked together

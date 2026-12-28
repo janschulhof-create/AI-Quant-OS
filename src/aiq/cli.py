@@ -193,7 +193,7 @@ def main(argv: list[str] | None = None) -> int:
             if a.action == "data":
                 _, cfg = load_study(s.config_dir, a.study)
                 m = build_panel(s.data_dir, cfg.data, download=not a.offline, name=panel_name(a.study))
-                out = {k: v for k, v in m.items() if k != "data_config"}
+                out = {k: v for k, v in m.items() if k not in ("data_config", "perpetuals")}
             else:
                 from .registry.db import Registry, make_session_factory
                 study = Study(Registry(make_session_factory(s.database_url)), s.config_dir, a.study)

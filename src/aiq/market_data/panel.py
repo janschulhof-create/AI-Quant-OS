@@ -22,6 +22,7 @@ from . import binance_vision as bv
 from .quality import validate_ohlcv
 
 FUNDING_PREFIX = "data/futures/um/monthly/fundingRate/"
+PERP_ALIASES = {"LUNA2": "LUNA", "DODOX": "DODO", "RAYSOL": "RAY"}     # contracts renamed by the exchange
 EXTRAS = ("taker_buy_quote", "funding")
 FIELDS = ("open", "close", "quote_volume")
 HOLDOUT_START = pd.Timestamp("2025-01-01", tz="UTC")     # config/research.yaml; no configuration can move it here
@@ -85,14 +86,20 @@ def perp_base(symbol: str, quote: str, spot: set[str] | frozenset[str] = frozens
         if base.startswith(m) and len(base) > len(m):
             base = base.removeprefix(m)
             break
-    return {"LUNA2": "LUNA"}.get(base, base)
+    return PERP_ALIASES.get(base, base)
 
 
-def daily_funding(rates: pd.Series) -> pd.Series:
-    """Sum of the rates settled during each UTC day; all of them are known at that day's close."""
+def daily_funding(rates: pd.Series, volume: pd.Series) -> pd.Series:
+    """Sum of the rates settled during each UTC day; all of them are known at that day's close. Days without any trade in the
+    contract are dropped: after closing a contract the archive goes on publishing a constant placeholder rate. The archive of
+    bars has holes of its own (five dates in 2022, for example): a missing bar takes the last known volume for up to 5 days."""
     if rates.index.has_duplicates or not np.isfinite(rates.to_numpy()).all():
         raise bv.DataIntegrityError("duplicate or non-finite funding rates")
-    return rates.groupby(rates.index.normalize()).sum()
+    daily = rates.groupby(rates.index.normalize()).sum()
+    if daily.empty or volume.empty:
+        return daily.iloc[:0]
+    known = volume.reindex(pd.date_range(volume.index.min(), max(daily.index.max(), volume.index.max()), tz="UTC")).ffill(limit=5)
+    return daily[known.reindex(daily.index).gt(0)]
 
 
 def _last_day(cfg: dict) -> pd.Timestamp:
@@ -147,16 +154,29 @@ def build_panel(data_dir: Path, cfg: dict, workers: int = 12, download: bool = T
         for p in found:
             perps.setdefault(perp_base(p, cfg["quote"], set(symbols)) + cfg["quote"], []).append(p)
 
+    perp_report: dict[str, dict] = {}
+
+    def perp_files(perp: str, kind: str) -> list[Path]:
+        if download:
+            bv.download_archives(perp, kind, raw, last_month=last)
+        return [f for f in sorted((raw / bv.SOURCE_ID / perp / kind).glob("*.zip")) if bv.archive_month(f.name) <= last]
+
     def funding(sym: str) -> pd.Series:
         """Daily funding of the coin's perpetual(s); empty when it has none. One contract per day: the first with data."""
         out = pd.Series(dtype=float, index=pd.DatetimeIndex([], tz="UTC"))
         for perp in perps.get(sym, []):
-            if download:
-                bv.download_archives(perp, bv.FUNDING, raw, last_month=last)
-            files = [f for f in sorted((raw / bv.SOURCE_ID / perp / bv.FUNDING).glob("*.zip"))
-                     if bv.archive_month(f.name) <= last]
-            if files:
-                out = out.combine_first(daily_funding(pd.concat([bv.parse_funding(f) for f in files])))
+            rates, traded = perp_files(perp, bv.FUNDING), perp_files(perp, bv.PERP_BARS)
+            if not rates or not traded:
+                continue
+            all_rates = pd.concat([bv.parse_funding(f) for f in rates])
+            volume = pd.concat([bv.parse_archive(f)["quote_volume"] for f in traded])
+            volume = volume[~volume.index.duplicated()]
+            daily = daily_funding(all_rates, volume)
+            active = set(volume[volume > 0].index.strftime("%Y-%m"))
+            perp_report[perp] = {"pair": sym, "days": len(daily),
+                                 "untraded_days_dropped": all_rates.index.normalize().nunique() - len(daily),
+                                 "traded_months_without_rates": sorted(active - {bv.archive_month(f.name) for f in rates})}
+            out = out.combine_first(daily)
         return out
 
     def load(sym: str) -> tuple[str, pd.DataFrame | None, str]:
@@ -193,6 +213,7 @@ def build_panel(data_dir: Path, cfg: dict, workers: int = 12, download: bool = T
                 "split_pairs": sorted(c for c in panel.close.columns if not c.endswith("#1")),
                 "left_out": {s: w for s, d, w in pairs if d is None and "after" not in w}, "data_config": cfg}
     if "funding" in panel.extra:
+        manifest["perpetuals"] = dict(sorted(perp_report.items()))
         manifest["instruments_with_funding"] = int(panel.extra["funding"].notna().any().sum())
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2, default=str))
     return manifest
@@ -209,5 +230,6 @@ def load_panel(data_dir: Path, name: str = "study_v2") -> Panel:
     if ds_id != manifest["dataset_id"]:
         raise bv.DataIntegrityError("study panel does not match its manifest")
     k = len(FIELDS) + 1
-    return Panel(*frames[:k], ds_id, {k: manifest[k] for k in ("data_config", "split_pairs", "left_out")},
+    keep = [x for x in ("data_config", "split_pairs", "left_out", "perpetuals") if x in manifest]
+    return Panel(*frames[:k], ds_id, {x: manifest[x] for x in keep},
                  dict(zip(extras, frames[k:], strict=True)))

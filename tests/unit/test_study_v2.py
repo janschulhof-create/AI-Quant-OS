@@ -283,6 +283,15 @@ def test_the_weakest_parameter_decides_stability(noise, monkeypatch):
 
 
 # ------------------------------------------------------------------------------------------------ preregistration
+def later(text, registry, study_id):
+    """The first study's configuration under a later id, naming the registrations `registry` holds."""
+    from aiq.registry.db import ExperimentRow
+    with registry.sf() as s:
+        prior = {r.strategy_id[6:]: __import__("json").loads(r.payload)["digest"]
+                 for r in s.query(ExperimentRow).filter_by(kind=ps.REGISTERED)}
+    return text.replace("study_id: v2-001", f"study_id: {study_id}\nprior_studies: {prior}")
+
+
 @pytest.fixture
 def study(tmp_path, registry):
     shutil.copytree(REPO / "config", tmp_path / "config")
@@ -313,7 +322,7 @@ def test_registration_is_mandatory_exact_and_evaluated_once(study, registry, tmp
     assert (out["ordinal"], out["n"], out["holdout_accessed"]) == (1, len(CFG.hypotheses), False)
     with pytest.raises(ps.StudyError, match="already evaluated"):
         study.run(noise)
-    path.with_name("study_v2_002.yaml").write_text(good.replace("study_id: v2-001", "study_id: v2-002"))
+    path.with_name("study_v2_002.yaml").write_text(later(good, registry, "v2-002"))
     second = ps.Study(registry, tmp_path / "config", "v2-002")
     second.register(noise)
     out = second.run(noise)
@@ -329,12 +338,12 @@ def test_unevaluated_registrations_count_and_a_racing_registration_loses(study, 
     path = tmp_path / "config" / "study_v2.yaml"
     good = path.read_text()
     study.register(noise)
-    path.with_name("study_v2_002.yaml").write_text(good.replace("study_id: v2-001", "study_id: v2-002"))
+    path.with_name("study_v2_002.yaml").write_text(later(good, registry, "v2-002"))
     ps.Study(registry, tmp_path / "config", "v2-002").register(noise)
     out = study.run(noise)
     assert (out["ordinal"], out["n"]) == (1, 2 * len(CFG.hypotheses))
     path = path.with_name("study_v2_003.yaml")
-    path.write_text(good.replace("study_id: v2-001", "study_id: v2-003"))
+    path.write_text(later(good, registry, "v2-003"))
     a = ps.Study(registry, tmp_path / "config", "v2-003")
     path.write_text(path.read_text().replace("lookback: 90", "lookback: 80"))
     b = ps.Study(registry, tmp_path / "config", "v2-003")
@@ -430,15 +439,22 @@ def test_v2_002_shares_everything_but_the_declared_changes_with_v2_001():
 def test_perpetual_names_map_to_their_coin():
     names = ("SOLUSDT", "1000SHIBUSDT", "1000000MOGUSDT", "1MBABYDOGEUSDT", "LUNA2USDT", "1INCHUSDT")
     assert [pn.perp_base(s, "USDT") for s in names] == ["SOL", "SHIB", "MOG", "BABYDOGE", "LUNA", "1INCH"]
+    assert [pn.perp_base(s, "USDT") for s in ("DODOXUSDT", "RAYSOLUSDT")] == ["DODO", "RAY"]
     assert pn.perp_base("1000SATSUSDT", "USDT", {"1000SATSUSDT"}) == "1000SATS"
 
 
 def test_daily_funding_counts_a_rate_on_the_day_it_settles():
     r = pd.Series([0.1, 0.2, 0.4, 0.8], index=pd.to_datetime(
         ["2021-05-01 00:00:00.002", "2021-05-01 08:00", "2021-05-01 16:00", "2021-05-02 00:00"], utc=True, format="ISO8601"))
-    assert pn.daily_funding(r).tolist() == pytest.approx([0.7, 0.8])
+    vol = pd.Series([5.0, 5.0], index=pd.date_range("2021-05-01", periods=2, tz="UTC"))
+    assert pn.daily_funding(r, vol).tolist() == pytest.approx([0.7, 0.8])
+    assert pn.daily_funding(r, vol * [1, 0]).index.tolist() == [ts("2021-05-01")]     # closed contract: placeholder rate
+    late = pd.Series(0.1, index=pd.date_range("2021-05-01 08:00", periods=9, tz="UTC"))
+    assert pn.daily_funding(late, vol.iloc[:1]).index[-1] == ts("2021-05-06")            # a hole of up to 5 days is bridged
+    assert pn.daily_funding(late, vol.iloc[1:]).index[0] == ts("2021-05-02")             # never backwards in time
+    assert pn.daily_funding(late, vol.iloc[:0]).empty
     with pytest.raises(bv.DataIntegrityError):
-        pn.daily_funding(pd.concat([r, r]))
+        pn.daily_funding(pd.concat([r, r]), vol)
 
 
 def test_archives_are_parsed_with_flow_and_funding(tmp_path):
@@ -455,33 +471,49 @@ def test_archives_are_parsed_with_flow_and_funding(tmp_path):
     assert bv.parse_archive(k, taker_buy=True)["taker_buy_quote"].tolist() == [60.0]
 
 
-def test_extras_are_part_of_the_dataset_id_and_survive_storage(tmp_path, monkeypatch):
-    for sym, kinds in (("AAAUSDT", ("1d", bv.FUNDING)), ("BBBUSDT", ("1d",)), ("BTCUSDT", ("1d",)),
-                       ("1000BBBUSDT", (bv.FUNDING,))):
+def test_extras_keep_their_dates_and_are_part_of_the_dataset_id(tmp_path, monkeypatch):
+    """Every day has its own value, so a shift by one day anywhere between archive and panel is caught."""
+    spot = {"AAAUSDT": 0, "BBBUSDT": 100, "BTCUSDT": 200}
+    perps = {"AAAUSDT": (0, 10), "1000BBBUSDT": (0, 4), "BBBUSDT": (3, 10)}          # BBB: two contracts, days they traded
+    for sym, kinds in [(s, ("1d",)) for s in spot] + [(p, (bv.FUNDING, bv.PERP_BARS)) for p in perps]:
         for kind in kinds:
             d = tmp_path / "raw" / bv.SOURCE_ID / sym / kind
-            d.mkdir(parents=True)
-            (d / f"{sym}-{kind}-2019-01.zip").touch()
-            (d / f"{sym}-{kind}-2025-01.zip").touch()                # sealed: must be ignored even if it is on disk
-    rate = {"v": 0.001}
+            d.mkdir(parents=True, exist_ok=True)
+            for month in ("2019-01", "2025-01"):                     # 2025 is sealed: ignored even if it is on disk
+                (d / f"{sym}-{month}.zip").touch()
+    scale = {"v": 1.0}
 
     def parse(path, taker_buy=False):
         assert "2025" not in path.name
+        sym, n = path.parts[-3], np.arange(20)
+        if path.parts[-2] == bv.PERP_BARS:
+            lo, hi = perps[sym]
+            return bars(np.full(20, 10.0), qv=np.where((n >= lo) & (n < hi), 1.0, 0.0))
         df = bars(np.full(20, 10.0)).assign(high=10.0, low=10.0, volume=1.0)
-        return df.assign(taker_buy_quote=6e7) if taker_buy else df
+        if sym == "AAAUSDT":
+            df = df.drop(df.index[4:8])                              # relisted after a gap: a second instrument
+        return df.assign(taker_buy_quote=(spot[sym] + n + 1.0)[(df.index - df.index[0]).days]) if taker_buy else df
 
     def funding(path):
         assert "2025" not in path.name
-        return pd.Series(rate["v"], index=pd.date_range("2019-01-03", periods=9, freq="8h", tz="UTC"))
+        idx = pd.date_range("2019-01-01", periods=20, tz="UTC") + pd.Timedelta("8h")
+        return pd.Series(scale["v"] * (np.arange(20) + 1 + 1000 * (path.parts[-3] == "BBBUSDT")), index=idx)
     monkeypatch.setattr(bv, "parse_archive", parse)
     monkeypatch.setattr(bv, "parse_funding", funding)
     cfg = {**CFG2.data, "last_month": "2019-01"}
     m = pn.build_panel(tmp_path, cfg, download=False, name="x")
     p = pn.load_panel(tmp_path, "x")
-    assert m["instruments_with_funding"] == 2 and p.extra["funding"]["BBB#1"].sum() == pytest.approx(0.009)
-    assert p.extra["funding"]["AAA#1"].notna().sum() == 3 and (p.extra["taker_buy_quote"]["AAA#1"].dropna() == 6e7).all()
-    assert list(p.until(ts("2019-01-04")).extra["funding"].index[-1:]) == [ts("2019-01-04")]
-    rate["v"] = 0.002
+
+    def days(frame, col):
+        return {d.day: v for d, v in frame[col].dropna().items()}
+    f, b = p.extra["funding"], p.extra["taker_buy_quote"]
+    assert days(f, "AAA#1") == {1: 1, 2: 2, 3: 3, 4: 4} and days(f, "AAA#2") == {9: 9, 10: 10}
+    # the first contract with trades counts; the other one fills only the days the first did not trade
+    assert days(f, "BBB#1") == {1: 1, 2: 2, 3: 3, 4: 4} | {d: 1000 + d for d in range(5, 11)}
+    assert days(b, "AAA#1") == {1: 1, 2: 2, 3: 3, 4: 4} and days(b, "BBB#1") == {d: 100 + d for d in range(1, 21)}
+    assert m["perpetuals"]["AAAUSDT"]["untraded_days_dropped"] == 10 and p.build["perpetuals"] == m["perpetuals"]
+    assert p.until(ts("2019-01-04")).extra["funding"].index[-1] == ts("2019-01-04")
+    scale["v"] = 2.0
     assert pn.build_panel(tmp_path, cfg, download=False, name="x")["dataset_id"] != m["dataset_id"]
 
 
@@ -528,13 +560,28 @@ def test_v2_002_rejects_noise_and_finds_planted_edges(noise2):
     assert good["order_flow"]["failed_hard"] == [] and good["low_funding"]["failed_hard"] == []
 
 
-def test_studies_are_selected_by_id_and_need_their_data(tmp_path, registry, noise2, monkeypatch, capsys):
+def test_a_later_study_needs_the_ledger_of_the_earlier_ones(tmp_path, registry, noise2, monkeypatch):
     monkeypatch.setattr(ps, "evaluate", lambda p, c, g, o, n, v1: {"ordinal": o, "n": n})
-    ps.Study(registry, REPO / "config").register(synthetic_panel(n=12))
-    s = ps.Study(registry, REPO / "config", "v2-002")
-    s.register(noise2)
+    with pytest.raises(ps.StudyError, match="does not hold the registration of v2-001"):
+        ps.Study(registry, REPO / "config", "v2-002").register(noise2)        # empty ledger: the gates would be easier
+    ps.Study(registry, REPO / "config").register(synthetic_panel(n=12))       # another v2-001 than the pinned one
+    with pytest.raises(ps.StudyError, match="does not hold"):
+        ps.Study(registry, REPO / "config", "v2-002").register(noise2)
+    text = (REPO / "config" / "study_v2_002.yaml").read_text()
+    shutil.copy(REPO / "config" / "validation.yaml", tmp_path)
+    pinned = RAW2["prior_studies"]["v2-001"]
+    mine = later("study_id: v2-001", registry, "v2-002").split("'")[3]
+    (tmp_path / "study_v2_002.yaml").write_text(text.replace(pinned, mine))
+    s = ps.Study(registry, tmp_path, "v2-002")
+    reg = s.register(noise2)
+    assert (reg["ordinal"], reg["n_hypotheses_ever"]) == (2, 9) and reg["study_alpha"] == pytest.approx(0.0076, abs=1e-4)
     out = s.run(noise2)
     assert (out["ordinal"], out["n"]) == (2, 9)
+    with pytest.raises(ValueError, match="earlier study"):
+        ps.StudyConfig(**{k: v for k, v in RAW2.items() if k != "prior_studies"})
+
+
+def test_studies_are_selected_by_id_and_need_their_data(tmp_path, monkeypatch, capsys):
     with pytest.raises(ps.StudyError, match="invalid"):
         ps.load_study(REPO / "config", "../x")
     with pytest.raises(ps.StudyError, match="no configuration"):

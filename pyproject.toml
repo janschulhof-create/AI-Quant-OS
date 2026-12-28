@@ -53,6 +53,7 @@ markers = [
 
 [tool.ruff]
 line-length = 130
+extend-exclude = ["docs/evidence"]     # evidence files are hash-named: never reformat them
 src = ["src", "tests"]
 
 [tool.ruff.lint]

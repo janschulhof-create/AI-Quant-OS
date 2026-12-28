@@ -2,10 +2,11 @@
 # FROZEN once registered. Everything except the marked lines equals v2-001. No parameter was chosen by looking at strategy
 # returns; the six hypotheses of v2-001 (same coins, overlapping years) stay in the trial count.
 #   extras     order flow and funding rates: information that price and volume alone do not contain
-#   start      2020-07: the first half-year in which at least min_names coins of the universe have a perpetual
+#   start      2020-07: funding archives begin in 2020; by then about 24 coins of the universe have a rate
 #   top_n      100 instead of 30 coins (owner's request for more coins); the volume floor is unchanged
 protocol_version: 2
 study_id: v2-002
+prior_studies: {v2-001: a0a2454b97840082573087fb5a4834fc3ad65384b8761ace7c050d1ed834f0e1}   # must be in the ledger
 data:
   extras: [taker_buy_quote, funding]  # aggressive buying (spot klines) and perpetual funding rates
   quote: USDT

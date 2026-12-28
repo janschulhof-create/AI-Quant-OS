@@ -119,11 +119,16 @@ are those above. **Not registered and not evaluated yet; the run needs the owner
 | Hypotheses in the deflated Sharpe | 6 | 9 |
 
 **Data rules.** Funding rates come from the same archive with the same checksum and holdout checks. A rate counts on the UTC day it
-settles, so it is known at that day's close. Contracts quoted per 1,000 or 1,000,000 coins map to their coin. Coins without a
+settles, so it is known at that day's close, and only if the contract traded that day: after closing a contract the archive goes on
+publishing a constant placeholder rate (11,591 such days dropped, 262,584 kept). Holes of up to 5 days in the bar archive are bridged
+with the last known volume. Contracts quoted per 1,000 or 1,000,000 coins map to their coin. Coins without a
 perpetual cannot be held by `low_funding`; with fewer than 10 coins that have a rate, both funding rules hold cash. The perpetual is
-only a source of information: nothing but spot is held. Panel built on 2026-12-28: 480 instruments, 347 with funding, dataset
-`4c521768c8b77a49fd1bd703d23859e8c096cf4340d9585e71973606c2854ccc`. Only coverage, value ranges and the number of names or cash weeks were looked at;
-no strategy return was computed.
+only a source of information: nothing but spot is held. Panel built on 2026-12-28: 480 instruments, 343 with funding, dataset
+`8abbf13e941fa2c32eac4ca005fa2c7c27b0190ec7c66f5d7990eb5385ddc78b`. Only coverage, value ranges and the number of names or cash weeks were looked at;
+no strategy return was computed. The manifest lists every contract with its coin, dropped days and missing months.
+
+**Place in the error budget.** The configuration names the registration digest of v2-001. Registering or running v2-002 is refused on
+a ledger that does not hold it, because an empty ledger would give the easier gates of a first study.
 
 **What it takes to pass.** With 4.5 years, 9 counted hypotheses and the smaller error budget, the deflated Sharpe needs an annual Sharpe
 of about 1.5, more than anything v2-001 reached. On SYNTHETIC panels (60 coins):
@@ -132,13 +137,31 @@ of about 1.5, more than anything v2-001 reached. On SYNTHETIC panels (60 coins):
 |---|---|---|
 | none (16 panels) | 0.56 | 0 of 48 |
 | weak (8 panels) | 1.4 | 5 of 16 |
-| medium (8 panels) | 1.9 | 5 of 16 |
-| strong (8 panels) | 2.4 | 7 of 16 |
+| medium (8 panels) | 2.3 | 11 of 16 |
+| strong (8 panels) | 2.7 | 9 of 16 |
 
-The slow rise has a known cause: the deflation uses the spread of the Sharpe ratios inside the study, and a study with one strong and one
+Reproduce with `scripts/study_v2_002_calibration.py`. That even strong edges often fail has a known cause: the deflation uses the spread of the Sharpe ratios inside the study, and a study with one strong and one
 weak rule has a wide spread. This rule was fixed in v2-001 and is kept, because relaxing it would make passing easier. A
 rejection of v2-002 is therefore weak evidence against a modest edge.
 
 **Further limits.** The same coins and years were used by v2-001. The cited order-flow paper uses flows from several fiat
 currencies, not Binance taker volume. The carry paper is about crashes of the market; applying it to the choice of coins is our
 extension. The author of these rules knows the broad history of 2020-2024, including the high funding of early 2021.
+The archive has no funding for some contracts that did trade: ICP (2021-05 to 2022-06), TLM (2021-07 to 2022-06), BNX (2022-04 to
+2023-01) and single months of JUP and QTUM. These coins count as having no perpetual in that time; the gap is not random, because all
+three were later relisted or redenominated. The universe now reaches coins with a median daily volume of 3 to 12 million USDT, where the
+unchanged 25 bps per side are more optimistic than in v2-001. The code digest now also covers the archive reader and has changed, so
+reproducing the registration digest of v2-001 needs commit `56ac3fe`; its dataset id and results do not change.
+
+### Independent review of v2-002 (2026-12-28, before any registration)
+No look-ahead and no holdout leak found; no change to a hypothesis, parameter or gate was needed.
+
+| Severity | Finding | Status |
+|---|---|---|
+| High | Closed contracts kept a placeholder funding rate that the panel took as real | Fixed: only days with trades count; tested |
+| High | On a ledger without v2-001 the study would run with the easier gates of a first study | Fixed: refused; tested |
+| Medium | An automatic formatter had changed two hash-named evidence files | Restored; evidence is excluded from the linter |
+| Medium | Funding missing for some traded contracts | Documented above and listed in the manifest |
+| Medium | Tests did not notice a shift by one day while the panel is built | Fixed: every day has its own value in the test |
+| Low | Reason for the start date, calibration script, two renamed contracts, manifest and code digest | Fixed |
+| Low | Cost assumption for smaller coins | Documented above |

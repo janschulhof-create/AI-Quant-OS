@@ -57,12 +57,14 @@ def _get(client: httpx.Client, url: str, attempts: int = 4) -> bytes:
     raise DataIntegrityError(f"download failed after {attempts} attempts: {url}: {last}")
 
 
-FUNDING = "funding"                 # pseudo-timeframe: funding rates of the USDT-margined perpetual
+FUNDING, PERP_BARS = "funding", "perp_1d"     # pseudo-timeframes: funding rates / daily bars of the USDT-margined perpetual
 
 
 def archive_prefix(symbol: str, timeframe: str) -> str:
     if timeframe == FUNDING:
         return f"data/futures/um/monthly/fundingRate/{symbol}/"
+    if timeframe == PERP_BARS:
+        return f"data/futures/um/monthly/klines/{symbol}/1d/"
     return f"data/spot/monthly/klines/{symbol}/{timeframe}/"
 
 

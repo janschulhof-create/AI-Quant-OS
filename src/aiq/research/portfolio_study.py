@@ -70,6 +70,7 @@ class Hypothesis(_Strict):
 class StudyConfig(_Strict):
     protocol_version: int
     study_id: str = Field(pattern=r"^v2-\d{3}$")
+    prior_studies: dict[str, str] = Field(default_factory=dict)     # every earlier study id -> its registration digest
     data: dict
     evaluation: dict[str, str]
     universe: Universe
@@ -86,6 +87,9 @@ class StudyConfig(_Strict):
         missing = {NEEDS[i] for i in ids if i in NEEDS} - set(self.data.get("extras", []))
         if missing:
             raise ValueError(f"data.extras lacks {sorted(missing)}")
+        earlier = {f"v2-{n:03d}" for n in range(1, int(self.study_id[3:]))}
+        if set(self.prior_studies) != earlier:
+            raise ValueError(f"{self.study_id} must name the registration of every earlier study: {sorted(earlier)}")
         if self.evaluation["end"][:7] > self.data["last_month"] or self.data["last_month"] >= "2025-01":
             raise ValueError("a study never reaches into the sealed holdout (2025-01-01 ->)")
         return self
@@ -364,7 +368,7 @@ def code_digest() -> str:
     from .. import backtesting, market_data
     here = Path(__file__)
     files = [here, *(Path(backtesting.__file__).parent / f for f in ("portfolio.py", "metrics.py", "costs.py")),
-             Path(market_data.__file__).parent / "panel.py"]
+             *(Path(market_data.__file__).parent / f for f in ("panel.py", "binance_vision.py"))]
     h = hashlib.sha256()
     for f in files:
         h.update(f.name.encode() + b"\0" + f.read_text(encoding="utf-8").encode() + b"\0")
@@ -418,8 +422,25 @@ class Study:
     def _record(self, kind: str, digest: str, dataset_id: str, payload: dict) -> None:
         self.reg.record_experiment(f"study:{self.cfg.study_id}", digest[:16], dataset_id, SPLIT, kind, payload)
 
+    def _counts(self, before: int | None = None) -> dict:
+        """Place of this study in the error budget. The ledger must hold every earlier study exactly as registered:
+        on an empty or wrong database the gates would silently be easier."""
+        firsts: dict[str, ExperimentRow] = {}
+        for r in self._rows(REGISTERED):
+            firsts.setdefault(r.strategy_id, r)
+        for sid, digest in self.cfg.prior_studies.items():
+            row = firsts.get(f"study:{sid}")
+            if row is None or json.loads(row.payload)["digest"] != digest or (before is not None and row.seq > before):
+                raise StudyError(f"this ledger does not hold the registration of {sid}; use the ledger of the earlier studies")
+        ordinal = 1 + len(self.cfg.prior_studies)
+        mine = f"study:{self.cfg.study_id}"
+        ever = sum(len(json.loads(r.payload)["hypotheses"]) for k, r in firsts.items() if k != mine) + len(self.cfg.hypotheses)
+        return {"ordinal": ordinal, "study_alpha": study_alpha(float(self.cfg.statistics["family_alpha"]), ordinal),
+                "n_hypotheses_ever": ever}
+
     def register(self, panel: Panel) -> dict:
         man = self.manifest(panel)
+        counts = self._counts()
         dig = self.digest(man)
         old = self._of(REGISTERED)
         if old is not None:
@@ -428,10 +449,10 @@ class Study:
             raise StudyError(f"{self.cfg.study_id} is registered with another configuration, code or dataset; "
                              "a change needs a new study_id")
         self._record(REGISTERED, dig, panel.dataset_id, {"digest": dig, "manifest": man,
-                                                         "hypotheses": [h.id for h in self.cfg.hypotheses]})
+                                                         "hypotheses": [h.id for h in self.cfg.hypotheses], **counts})
         if json.loads(self._of(REGISTERED).payload)["digest"] != dig:     # the first record of a study id counts
             raise StudyError(f"{self.cfg.study_id} was registered by another process with a different configuration")
-        return {"study_id": self.cfg.study_id, "digest": dig, "status": "registered"}
+        return {"study_id": self.cfg.study_id, "digest": dig, "status": "registered", **counts}
 
     def run(self, panel: Panel) -> dict:
         reg = self._of(REGISTERED)
@@ -445,15 +466,11 @@ class Study:
             raise StudyError(f"{self.cfg.study_id} was already evaluated at {done.ts}; one evaluation per study")
         if not self.reg.verify_ledger()[0]:
             raise StudyError("experiment ledger does not verify")
+        counts = self._counts(before=reg.seq)
         if self._of(STARTED) is None:           # an interrupted run may repeat: same digest, same numbers
             self._record(STARTED, dig, panel.dataset_id, {"digest": dig})
-        firsts: dict[str, ExperimentRow] = {}
-        for r in self._rows(REGISTERED):
-            firsts.setdefault(r.strategy_id, r)
-        ordinal = 1 + sum(r.seq < reg.seq for r in firsts.values())
-        ever = sum(len(json.loads(r.payload)["hypotheses"]) for r in firsts.values())   # also later, unevaluated ones
         v1 = self.reg.count_trials("grid_dev") + self.reg.count_trials("oos_validation")
-        out = evaluate(panel, self.cfg, self.gates, ordinal, ever, v1)
+        out = evaluate(panel, self.cfg, self.gates, counts["ordinal"], counts["n_hypotheses_ever"], v1)
         out |= {"digest": dig, "dataset_id": panel.dataset_id, "evaluated_at": datetime.now(UTC).isoformat(),
                 "holdout_accessed": False}
         self._record(RESULT, dig, panel.dataset_id, out)

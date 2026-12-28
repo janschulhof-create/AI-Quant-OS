@@ -68,7 +68,7 @@ metadata), `fingerprint` (SHA-256 of normalised title + canonical URL), `content
 
 ## Cost
 
-One bounded cheap-tier call per `intel_analyze` run (every 6 h), `max_tokens` 2500, per-agent daily budget 60 000
+One bounded cheap-tier call per `intel_analyze` run (every 6 h), `max_tokens` 5000, per-agent daily budget 60 000
 tokens, all counted against the unchanged 2 USD/day and 30 USD/month caps. Collection and conditions use no LLM.
 The agent is skipped when there are no new items or the LLM is disabled.
 

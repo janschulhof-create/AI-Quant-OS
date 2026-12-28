@@ -412,3 +412,94 @@ def test_replaced_key_that_is_also_invalid_pauses_again(sf):
                      credential_source="env:ANTHROPIC_API_KEY (fingerprint cccc3333)")
     assert new.availability()["status"] == "PAUSED_AUTH" and prov.probes == 1
     assert new.availability()["status"] == "PAUSED_AUTH" and prov.probes == 1   # now in its own cool-down
+
+
+# ---------------------------------------------------------------- laptop check 2026-12-28: 11 cut-off + 4 schema failures
+def _event(**kw):
+    return {"item_ids": [1], "fact": "f", "interpretation": "i", "category": "macro", "impact": "low",
+            "instruments": ["BTCUSDT"], **kw}
+
+
+def _assessment(**kw):
+    return {"sentiment": 0, "uncertainty": 0.5, "regime_view": "mixed", "key_events": [_event()], "upcoming_events": [],
+            "risk_warnings": [], "speculation": [], "possible_prompt_injection": False, "summary": "s", **kw}
+
+
+def _provider(text, stop="end_turn"):
+    return AnthropicProvider(client=SimpleNamespace(messages=_Msgs(_msg(stop, text))))
+
+
+def _complete(p, schema):
+    return p.complete(model="m", system="s", user="u", schema=schema, max_tokens=50, effort="low").parsed
+
+
+def test_overlong_descriptions_are_kept_in_full_not_rejected():
+    import json
+
+    from aiq.agents.research_agents import StrategyDesign
+    from aiq.intelligence.analyst import IntelAssessment
+    fact = "word " * 86 + "987654"                                               # 436 characters
+    raw = _assessment(key_events=[_event(fact=fact)] + [_event()] * 12, risk_warnings=["w"] * 11)
+    out = _complete(_provider(json.dumps(raw)), IntelAssessment)
+    assert len(out.key_events) == 13 and len(out.risk_warnings) == 11 and out.key_events[0].fact == fact
+    design = _design(reject_reason="r" * 900, failure_modes=["f"] * 11)
+    assert _complete(_provider(json.dumps(design)), StrategyDesign).reject_reason == "r" * 900
+
+
+def _design(**kw):
+    return {"approach": "code", "symbol": "BTCUSDT", "timeframe": "1d", "entry_logic": "e", "exit_logic": "x",
+            "sizing_logic": "s", "expected_time_in_market": "half", "novelty_vs_memory": "n", **kw}
+
+
+def test_code_and_rule_limits_stay_strict():
+    import json
+
+    from aiq.agents.research_agents import StrategyCode, StrategyDesign
+    with pytest.raises(FatalProviderError, match="code: String should have at most 20000"):
+        _complete(_provider(json.dumps({"code": "x" * 20001, "causality_argument": "a" * 30})), StrategyCode)
+    for bad in ({"entry_logic": "e" * 1201}, {"exit_logic": "e" * 1201}, {"sizing_logic": "e" * 601},
+                {"parameters": [{"name": "n", "values": [1, 2, 3, 4, 5, 6, 7]}]}):
+        with pytest.raises(FatalProviderError, match="at most"):
+            _complete(_provider(json.dumps(_design(**bad))), StrategyDesign)
+
+
+def test_schema_failure_detail_lists_every_field_without_the_input():
+    import json
+
+    from aiq.intelligence.analyst import IntelAssessment
+    bad = _assessment(sentiment=9, uncertainty=9, regime_view="SECRET-INPUT", summary=5)
+    with pytest.raises(FatalProviderError) as ei:
+        _complete(_provider(json.dumps(bad)), IntelAssessment)
+    msg = str(ei.value)
+    assert all(f in msg for f in ("sentiment:", "uncertainty:", "regime_view:", "summary:")) and "SECRET" not in msg
+
+
+def test_cut_off_reply_is_billed_and_the_fallback_thinks_less(sf):
+    from aiq.agents.llm import OutputTruncated
+    efforts = []
+
+    class P(FakeProvider):
+        def complete(self, **kw):
+            efforts.append(kw["effort"])
+            return super().complete(**kw)
+    with pytest.raises(OutputTruncated) as ei:
+        _complete(_provider('{"value": 1', stop="max_tokens"), Answer)
+    g = LLMGateway(policy(), P([ei.value, {"value": 4}]), sf, runtime_enabled=True, sleep=lambda s: None)
+    assert run(g, effort="high").value == 4 and efforts == ["high", "medium"]
+    g2 = LLMGateway(policy(), P([FatalProviderError("HTTP 400"), {"value": 4}]), sf, runtime_enabled=True)
+    efforts.clear()
+    run(g2, effort="high", use_cache=False)
+    assert efforts == ["high", "high"]                                          # other failures keep the effort
+    with sf() as s:
+        assert s.query(UsageRow).filter(UsageRow.status == "fatal_error").first().output_tokens == 5
+
+
+def test_output_limits_leave_headroom_and_fit_the_budgets():
+    """Largest successful replies in production until 2026-12-28; failures stood exactly at the old limits."""
+    p = policy()
+    for agent, largest_ok in {"market_intelligence": 2453, "strategy_developer": 4749, "quant_research": 4463}.items():
+        assert p.agents[agent]["max_tokens"] >= 1.75 * largest_ok, agent
+    # 4 market runs per UTC day at P95 usage must still fit the unchanged 60 000-token agent budget
+    mi = p.budgets["per_agent_daily_tokens"]["market_intelligence"]
+    # 11127 = largest recorded input (docs/evidence/MARKET_INTELLIGENCE_ACCEPTANCE.md); the reservation estimates more
+    assert mi == 60000 and 3 * (11127 + 2294) + 1.25 * 11127 + p.agents["market_intelligence"]["max_tokens"] <= mi

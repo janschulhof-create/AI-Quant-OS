@@ -8,13 +8,19 @@ no shell and no credentials._
 |---|---|---|---|
 | research_orchestrator | choose directions from memory | cheap → Haiku 5.5, Sonnet 5.5 | medium / 4k |
 | alpha_discovery | hypotheses from literature | general → Sonnet 5.5, Haiku 5.5 | high / 6k |
-| quant_research | precise, causal strategy design | general → Sonnet 5.5, Haiku 5.5 | high / 5k |
-| strategy_developer | executable code under the sandbox contract | reasoning → Opus 5.5, Sonnet 5.5 | high / 6k |
+| quant_research | precise, causal strategy design | general → Sonnet 5.5, Haiku 5.5 | high / 8k |
+| strategy_developer | executable code under the sandbox contract | general → Sonnet 5.5, Haiku 5.5; retry after failed code: reasoning → Opus 5.5, Sonnet 5.5 | high / 12k |
 | optimization | dev-only grid refinement | cheap → Haiku 5.5, Sonnet 5.5 | medium / 2k |
 | critic | adversarial review, veto only | reasoning → Opus 5.5, Sonnet 5.5 | high / 4k |
+| market_intelligence | assessment of collected items | cheap → Haiku 5.5, Sonnet 5.5 | low / 5k |
 
-All agents use structured outputs (`messages.parse` with Pydantic schemas). Each output is re-validated
+All agents use structured outputs (a JSON schema in `output_config.format`). Each output is re-validated
 independently.
+
+"Max output" covers the model's thinking plus its answer. The API does not enforce text or list lengths, so descriptive
+fields ask for a length in their description and enforce only a generous limit. Code, parameters and strategy rules keep
+strict limits. When a reply is cut off at the output limit, the fallback model is asked with one step less thinking
+effort (agents that already run at `low` stay there).
 
 ## Credentials (secure configuration)
 Sources, first match wins (`aiq/agents/credentials.py`):

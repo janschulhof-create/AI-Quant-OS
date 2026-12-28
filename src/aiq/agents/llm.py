@@ -25,6 +25,7 @@ from .untrusted import UNTRUSTED_POLICY, UntrustedContent
 
 log = logging.getLogger("aiq.llm")
 T = TypeVar("T", bound=BaseModel)
+LOWER_EFFORT = {"max": "high", "xhigh": "high", "high": "medium", "medium": "low"}
 BUDGET_LOCK_ID = 727_002          # PostgreSQL advisory lock: budget reservations are atomic across processes
 _BUDGET_LOCK = threading.Lock()   # ... and across threads of one process
 
@@ -54,6 +55,10 @@ class FatalProviderError(LLMError):
     def __init__(self, msg: str, usage: tuple[int, int, str, str] | None = None):
         super().__init__(msg)
         self.usage = usage  # (input_tokens, output_tokens, model, request_id)
+
+
+class OutputTruncated(FatalProviderError):
+    """The reply hit `max_tokens` (thinking plus answer). The next model is asked with less thinking effort."""
 
 
 class AuthError(FatalProviderError):
@@ -204,12 +209,14 @@ class AnthropicProvider:
         if resp.stop_reason == "refusal":
             raise FatalProviderError(f"refusal: {getattr(resp.stop_details, 'category', None)}", billed)
         if resp.stop_reason == "max_tokens":
-            raise FatalProviderError("no valid structured output (stop_reason=max_tokens)", billed)
+            raise OutputTruncated("no valid structured output (stop_reason=max_tokens)", billed)
         text = "".join(getattr(b, "text", "") for b in resp.content if getattr(b, "type", None) == "text")
         try:
             parsed = schema.model_validate_json(text)
         except ValidationError as exc:
-            raise FatalProviderError(f"structured output failed schema validation: {str(exc)[:400]}", billed) from exc
+            why = "; ".join(f"{'.'.join(map(str, e['loc'])) or '(root)'}: {e['msg']}"
+                            for e in exc.errors(include_url=False, include_input=False))
+            raise FatalProviderError(f"structured output failed schema validation: {why[:440]}", billed) from exc
         return ProviderResponse(parsed, usage.input_tokens, usage.output_tokens, resp.model, rid)
 
 
@@ -473,6 +480,8 @@ class LLMGateway:
                                                                 "request_id": u[3][:160]} if u else {}))
                         settled = True
                         errors.append(f"{model}: {exc}")
+                        if isinstance(exc, OutputTruncated):   # the same thinking would run into the same limit
+                            effort = LOWER_EFFORT.get(effort, effort)
                         break  # try the next model
                     self._settle(rid, status="ok", model=resp.model, latency_ms=int((time.monotonic() - t0) * 1000),
                                  input_tokens=resp.input_tokens, output_tokens=resp.output_tokens,

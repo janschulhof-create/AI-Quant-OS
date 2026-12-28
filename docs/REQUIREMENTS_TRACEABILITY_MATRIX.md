@@ -143,7 +143,7 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 |---|---|---|
 | Provider interface, models by task complexity, verified model ids | ✅ selection + fallback real; escalation 🧪 | `agents/llm.py`, `llm.yaml` v2 (Haiku/Sonnet/Opus 5.5, escalation); `test_model_choice_by_agent_*`, `test_escalation_tier` |
 | Daily/monthly caps, per-agent token budgets | 🧪 | Atomic worst-case reservations; `test_daily_spending_cap_*`, `test_concurrent_reservations_never_exceed_the_daily_cap`; 2026-12-23 review fix (`test_review_regressions.py`): timed-out calls are charged at worst case |
-| Caching, bounded retries, dedup, fallback, structured output validation, usage + latency | 🧪 | `test_llm_gateway.py` |
+| Caching, bounded retries, dedup, fallback, structured output validation, usage + latency | 🧪 | `test_llm_gateway.py`; output limits and over-long replies fixed 2026-12-28 (`docs/evidence/LLM_OUTPUT_FAILURES_2026-12-28.md`), real confirmation pending |
 | Deterministic engine continues when the LLM is unavailable | ✅ | Real run without a key: `PAUSED_NO_CREDENTIAL`, deterministic research unaffected (`docs/evidence/ai_engine/`) |
 
 ## §15 Data architecture

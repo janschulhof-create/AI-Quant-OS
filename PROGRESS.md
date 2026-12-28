@@ -1,9 +1,9 @@
 # PROGRESS
 
-_Last updated: 2026-12-28 (study v2-003 evaluated)_
+_Last updated: 2026-12-28 (study v2-004 evaluated)_
 
 ## Completed (verified by tests or runs)
-- [x] Study v2-004 registered (`docs/evidence/STUDY_V2_004.md`; momentum outside the US, 1 hypothesis). Pending: the single evaluation
+- [x] Study v2-004 registered (`docs/evidence/STUDY_V2_004.md`; momentum outside the US, 1 hypothesis) and evaluated once on 2026-12-28: 0 of 1 passed, NO TRADE
 - [x] Study v2-003 registered (`docs/evidence/STUDY_V2_003.md`; 49 US industry portfolios, 2 hypotheses) and evaluated once on 2026-12-28: 0 of 2 passed, NO TRADE
 - [x] Study v2-002 registered (`docs/evidence/STUDY_V2_002.md`; order flow, funding rates, 100 coins) and evaluated once on 2026-12-28: 0 of 3 passed, NO TRADE
 - [x] Validation failure analysis: 0 of 265 strategies pass, causes measured (`docs/evidence/VALIDATION_FAILURE_ANALYSIS_2026-12-26.md`)

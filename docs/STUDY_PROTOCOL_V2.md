@@ -252,7 +252,7 @@ only for a positive alpha, which a rule without an edge meets about half the tim
 
 ## 11. Study v2-004: the momentum rule on markets outside the US
 Owner's choice of 2026-12-28 after v2-003. Configuration: `config/study_v2_004.yaml`. Commands: `aiq study data|register|run|status
---study v2-004`. **Not registered and not evaluated yet; the run needs the owner's approval.**
+--study v2-004`. **Evaluated once on 2026-12-28: 0 of 1 passed, NO TRADE (`docs/evidence/STUDY_V2_004.md`).**
 
 **Question.** In v2-003 industry momentum had a significant return beyond the market but failed the Sharpe gate. Does the same rule, with
 nothing tuned, earn a return beyond the market where this project has not looked yet? The answer is the alpha test. **Passing all gates is

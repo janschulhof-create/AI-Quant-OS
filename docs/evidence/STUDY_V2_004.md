@@ -29,4 +29,33 @@ The digest was computed on a second machine before the registration, and matches
 when this file was committed.
 
 ## Result
-Not evaluated yet.
+**NO TRADE: the hypothesis is REJECTED.** Evaluated once on the owner's laptop, 2026-12-28T18:02:52Z, exit 0, after the registration was in
+git (`0199f4e`).
+
+| Measure of `xs_momentum` | Result | Needed |
+|---|---|---|
+| Gated Sharpe | 0.34 (1992 to 2008-06: 0.59, 2008-07 to 2024: 0.13) | 1.0 |
+| Deflated Sharpe | 0.60 | 0.95 |
+| Alpha per year | 0.7 %, t 0.43, p 0.335 | p at most 0.0019 |
+| Alpha per half | 3.8 % (t 1.58), then -2.7 % (t -1.43) | second half above 0 |
+| Net excess return per year, max drawdown | 4.3 %, -57 % | net return above 0 |
+| Reported: alpha at 2x / 3x costs | -0.4 % / -1.4 % | |
+| Reported: alpha inside regions | 1.0 %, t 1.44 | t above 1.65 for the reading in section 11 |
+
+Failed hard gates: sharpe, deflated_sharpe, alpha_after_market, alpha_second_half. Benchmarks: developed markets without the US Sharpe 0.30,
+equal-weighted portfolios 0.36. Returns are historical simulations after 20 bps per side, in excess of T-bills.
+
+### Reading (rules fixed in section 11 before the run)
+- **Not confirmed.** The rule did no better than holding all 45 portfolios equally. The rule is not tested again on other history.
+- As in the US, the first half was better than the second. Since mid-2008 the estimated alpha is negative, though not significantly.
+- The rule inside regions misses its fixed threshold (1.44 against 1.65), so it supports no claim. Making it the main rule now would be
+  selection on seen data.
+- Power was low (about 35 % for an effect as large as in the US), so this does not disprove momentum. It does remove the support that a
+  second set of markets could have given to the v2-003 result.
+
+### Ledger and integrity
+- `study_started`: seq 11738, record hash `008224842d4a1e99d5b46b7e8e78bd50b71ac84260c78e6c7b2afd1a2713bcbe`.
+- `study_result`: seq 11739, record hash `30d632345b3c4851d6ceb3c6c52053d880d87db18d9eb1b11212edbbf8395023`.
+- Full result: `study_v2/v2-004_result.json`, SHA-256 `75984ec3f71a4ca6b85b374a0e91e3c3d82ca3fa0b4a2496f000603ffad736d3`,
+  identical to the file on the laptop. The deflated Sharpe was re-derived from its numbers and matches.
+- After the run: ledger chain OK (11,739 records), 0 holdout accesses, kill switch unchanged, services healthy.

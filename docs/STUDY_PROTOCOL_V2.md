@@ -252,7 +252,7 @@ only for a positive alpha, which a rule without an edge meets about half the tim
 
 ## 11. Study v2-004: the momentum rule on markets outside the US
 Owner's choice of 2026-12-28 after v2-003. Configuration: `config/study_v2_004.yaml`. Commands: `aiq study data|register|run|status
---study v2-004`. **Not registered and not evaluated yet; the run needs the owner's approval.**
+--study v2-004`. **Evaluated once on 2026-12-28: 0 of 1 passed, NO TRADE (`docs/evidence/STUDY_V2_004.md`).**
 
 **Question.** In v2-003 industry momentum had a significant return beyond the market but failed the Sharpe gate. Does the same rule, with
 nothing tuned, earn a return beyond the market where this project has not looked yet? The answer is the alpha test. **Passing all gates is
@@ -334,3 +334,77 @@ the study for registration.
 | Medium | Tests missed five deliberate errors in the reader and the costs | Fixed: holdout limit built into the reader, tests extended |
 | Low | No fixed reading for the report inside regions (second pass) | Fixed above |
 | Low | Power, T-bill rounding, data vintage, benchmark scope, old digest | Disclosed |
+
+## 12. Forward watch: two frozen rules on data that do not exist yet
+Owner's choice of 2026-12-28 after v2-004. No money, no orders, no paper account. **Frozen by the commit that adds this section to `main`.**
+
+**What is frozen.** The code, configuration, gates and `uv.lock` of commit `c3071cb`, together with this section:
+
+| | Coins | US stocks |
+|---|---|---|
+| Rule | `order_flow` as in `config/study_v2_002.yaml` | `xs_momentum` as in `config/study_v2_003.yaml` |
+| Why this one | Sharpe 1.02 in v2-002, not significant | the only significant alpha so far (v2-003); not confirmed outside the US (v2-004) |
+| First data used | 2027-01-01 | 2027-01-01 |
+| Measured from | 2027-05-01 (a safe margin after the 90 days of required history) | 2028-02-01 (after the 12-month lookback) |
+| Decisions use data to | 2032-04-30 and 2037-04-30 | 2033-01-31 and 2038-01-31 |
+
+**How it is measured.** Only the watched rule is evaluated, daily and after the costs of its study.
+
+| | `order_flow` | `xs_momentum` |
+|---|---|---|
+| Returns | net of 25 bps per side, no cash rate deducted | net of 10 bps per side, in excess of T-bills |
+| Factors of the alpha regression | BTC and equal-weighted universe, same day | US market and equal-weighted industries, same day and 5 lags |
+| Standard error, days per year | Newey-West with 10 lags, 365 | Newey-West with 10 lags, 252 |
+| p-value | one-sided normal, no Holm step | the same |
+
+`split_half` moves to the middle of the measured data. 12 hypotheses count for the deflated Sharpe. Both are reported and are not part of the
+decision below.
+
+**The sealed holdout.** Nothing before 2027 is read, not even to start the signals. The project's holdout has no end date, so data from 2027
+on belong to it too. Every report therefore needs the owner's approval and a ledger entry as holdout access.
+
+**Allowed code changes.** Anything else ends the watch of that rule.
+- Date limits and the holdout guard for the dates above. Both readers have only an upper limit today; a lower one must be added, so that rows and
+  archives before 2027-01-01 are skipped by date, unread.
+- Address, hashes and file format of the sources.
+- Leaving out funding rates for `order_flow`: the rule does not use them.
+- Newer library versions, if the tests of `c3071cb` still pass with them.
+
+The list of excluded pegged coins stays as it is, even if new ones appear.
+
+**Nothing has to run until the first report.** The Binance archive and the French library keep collecting the data. A service would add cost
+and risk without adding evidence.
+
+**Error budget.** 2.5 % per rule, 1.25 % per decision, one-sided. This is separate from the budget of the historical studies, and the watch
+is never extended or restarted for the same rule.
+
+**Decision**, on all data from the start of the measurement to the dates above:
+- *Supported:* alpha after the market (same regression as in the rule's study) with p at most 0.0125, and a positive net return at twice the
+  costs. The rule must then pass every gate of `config/validation.yaml` on the same watch data, and after that the mandatory
+  prospective validation of `config/prospective.yaml`. No threshold is relaxed for it.
+- *Dropped:* the t-value of alpha is below -1 in any yearly report. This can only end a watch early, never pass it.
+  Without any edge it happens in about 38 % of watches, with the old edges in 5 to 15 %, so a drop is not a disproof.
+- *Otherwise:* the watch continues, and after 10 years it ends as not supported.
+
+**Yearly report** on data to 31 December, once the source has published it: coins from 2028, US stocks from 2029. It shows return, alpha, t-value, costs and drawdown. It decides nothing
+except the drop rule.
+
+**What to expect.** Even if the old alpha is real and stays the same, the chance to support it is limited (information ratio taken from
+the study's t-value, which is optimistic because the rules were picked for their results):
+
+| Rule | After 5 years | By 10 years | Years for an 80 % chance at a plain 5 % test |
+|---|---|---|---|
+| `order_flow` | 24 % | 50 % | 13 |
+| `xs_momentum`, effect of 1971 to 2024 | 10 % | 23 % | 32 |
+| `xs_momentum`, weaker effect since 1998 | 6 % | 13 % | 64 |
+
+The watch is cheap protection against fooling ourselves, not a way to a tradable strategy soon.
+
+**Missing data.** Days are counted on the benchmark series. If more than 5 % are missing, a yearly report decides nothing. If a source is late, a
+decision waits for it but keeps its date limit. If the data never become usable, that decision and its 1.25 % are lost.
+
+**Risks.** The sources may stop or revise history; the edition available at the report is used and its hash recorded. The variant of `xs_momentum`
+with a 315-day lookback, used only for the stability gate, holds cash until about May 2028.
+
+**Review** (2026-12-28, before freezing): no critical or high finding; 4 medium ones (lower date limit, definition of the rule, regression settings,
+date limits of the data) and 4 low ones, all settled above.

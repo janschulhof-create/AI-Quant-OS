@@ -35,5 +35,7 @@ with integrity gate (fresh data verified from CI), deployment guide (`docs/evide
 12. Secure VPS deployment preparation (guide done; 2026-12-19: readiness audit `preflight.sh`, managed schedule `install_cron.sh`, staging drill + audit in CI, `docs/evidence/VPS_READINESS_ACCEPTANCE.md`; deployment needs owner authorisation).
 Repository: branch protection on `main` with required checks lint/tests/security/docker (strict), no force pushes
 or deletion: being configured through the owner's own gh session (this environment's proxy refuses settings writes).
+Research since 2026-12-28: no further historical study is planned; two rules are watched on future data only. Next action: first yearly
+report in January 2028 (`STUDY_PROTOCOL_V2.md` section 12).
 Constraints: no unnecessary infrastructure, no increase of the approved API spend, real money stays disabled,
 continue after milestones without waiting for a re-request.

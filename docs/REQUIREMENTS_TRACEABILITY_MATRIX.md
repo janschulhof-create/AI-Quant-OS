@@ -75,7 +75,7 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 | 7 baseline strategies | ✅ | `strategies/library.py`; real backtests in `BACKTEST_REPORT.md` |
 | Benchmarks: cash, buy & hold, SMA | ✅ | `BENCHMARKS` |
 | Exposure-/volatility-matched benchmarks | ❌ | planned |
-| Diversified portfolio evaluation | 🟡 | Study protocol v2: multi-asset backtester, point-in-time universe with delisted pairs, 6 preregistered portfolio hypotheses (`docs/STUDY_PROTOCOL_V2.md`, `test_study_v2.py`); study v2-001 evaluated once on real data 2026-12-28: 0 of 6 passed, NO TRADE (`docs/evidence/STUDY_V2_001.md`); study v2-002 (order flow, funding, 100 coins) evaluated once 2026-12-28: 0 of 3 passed (`docs/evidence/STUDY_V2_002.md`); study v2-003 (US industry portfolios) evaluated once: 0 of 2 passed (`docs/evidence/STUDY_V2_003.md`); study v2-004 (markets outside the US) prepared, not evaluated |
+| Diversified portfolio evaluation | 🟡 | Study protocol v2: multi-asset backtester, point-in-time universe with delisted pairs, 6 preregistered portfolio hypotheses (`docs/STUDY_PROTOCOL_V2.md`, `test_study_v2.py`); study v2-001 evaluated once on real data 2026-12-28: 0 of 6 passed, NO TRADE (`docs/evidence/STUDY_V2_001.md`); study v2-002 (order flow, funding, 100 coins) evaluated once 2026-12-28: 0 of 3 passed (`docs/evidence/STUDY_V2_002.md`); study v2-003 (US industry portfolios) evaluated once: 0 of 2 passed (`docs/evidence/STUDY_V2_003.md`); study v2-004 (markets outside the US) evaluated once: 0 of 1 passed (`docs/evidence/STUDY_V2_004.md`) |
 
 ## §9 Machine learning
 | Req | Status | Evidence |

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- PR #32 squash `56ac3fe`. Study v2-001 registered and evaluated once on real data: 0 of 6 hypotheses passed, NO TRADE
+  (`docs/evidence/STUDY_V2_001.md`).
+
 ## 0.19.0 — 2026-12-27 (study protocol v2)
 - Owner decision: the mass search on BTC/ETH is paused (`historical_search.paused`), because 265 strategies had used up the
   2023-2024 validation period (`docs/evidence/VALIDATION_FAILURE_ANALYSIS_2026-12-26.md`).

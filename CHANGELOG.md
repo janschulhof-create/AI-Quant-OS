@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Study v2-005 prepared: trend and carry on 105 futures markets, long and short, 1 hypothesis (`docs/STUDY_PROTOCOL_V2.md` section 13);
+  futures reader and long-short backtester for studies only, no order path. Data survey in `docs/DATA_SURVEY_2026-12-29.md`.
 - Fewer failed Claude calls: output limits of market_intelligence (2,500 to 5,000), strategy_developer (6,000 to 12,000)
   and quant_research (5,000 to 8,000) leave room for the model's thinking; descriptive text
   a little too long no longer rejects a paid reply; after a cut-off the fallback model thinks one step less

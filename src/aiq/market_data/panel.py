@@ -153,6 +153,9 @@ def build_panel(data_dir: Path, cfg: dict, workers: int = 12, download: bool = T
     if cfg.get("source") in ("french_industries", "french_regions"):
         from . import french
         return french.build(data_dir, cfg, name, download)
+    if cfg.get("source") == "futures":
+        from . import futures
+        return futures.build(data_dir, cfg, name, download)
     raw, tf, last = data_dir / "raw", cfg["timeframe"], cfg["last_month"]
     if download:
         listed = bv.list_symbols(cfg["quote"])

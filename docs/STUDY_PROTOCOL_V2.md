@@ -551,3 +551,73 @@ that, so failing the Sharpe gate is the likely outcome.
 **Review** (2026-12-29, before registration). First pass: 1 high finding (the definition of a trade needs the owner's decision), 3 medium (borrowing
 fee outside the cost stress, stability gate nearly empty, gaps in the tests) and 6 low ones, fixed or disclosed above.
 Second pass: approved for registration once the owner's yes to the definition of a trade is recorded; 4 low points, settled.
+
+## 15. Study v2-007: currencies that are cheap by purchasing power
+
+**Question.** Does buying undervalued and selling overvalued currencies pass the unchanged gates? Owner's choice of 2026-12-29 after v2-006. The
+recommendation was not to run it, because the odds are very small (`docs/DATA_SURVEY_2026-12-29.md`). Configuration:
+`config/study_v2_007.yaml`. One hypothesis.
+
+**Data.**
+- *Returns, rolls and costs:* 13 currency futures against the dollar from the files of v2-005 (same commit, same rules as section 13).
+  They include the difference of interest rates. CAD and CHF start in 1972, GBP in 1975, JPY in 1977, AUD in 1987, the others between 1995 and 2015.
+- *Left out before any return was computed:* CLP, CZK, IRS, PLN and the rouble (no rate of the Federal Reserve in the source), CNH and SGD (quoted the
+  other way round, short), and the crosses EURCHF, GBPEUR and YENEUR.
+- *Exchange rates:* monthly averages of the Federal Reserve since 1971. Before 1999 the euro is the German mark at the fixed conversion rate.
+- *Consumer prices:* yearly index of the World Bank since 1960; German prices for the euro.
+- *Holdout:* the last two files run past 2024. Later rows are dropped by their date before a number is read. The futures end in March 2024.
+- *Check of the join:* monthly futures prices and exchange rates move together (correlation 0.97 to 1.00 per currency, no shift by a month).
+
+**Rule `currency_value`.** Decided at the close of the first weekday of a month, filled at the next close with a price.
+1. Real exchange rate: price of the currency in dollars, corrected for consumer prices in both countries. A month counts once it is over, prices of
+   a year from April of the next year.
+2. Value: the mean real rate of the year around the day five years ago against the latest one. The more it fell, the cheaper the currency.
+3. Signal: rank among the currencies with a year of prices and a value, from -1 (dearest) to 1 (cheapest). At least four are needed.
+4. Size: equal risk per currency times its signal, with the guards and the scaling to 10 % volatility of section 13, at most 4 times equity
+   in total and once equity per currency.
+
+The five-year window is the published one. Long and short risk cancel by rank, not exactly in dollars: the net position is typically 15 % of the
+gross one. From position sizes only: the gross position is about twice equity until 2000 and close to the limit of 4 since 2010, the limit per currency
+binds in 30 % of the months, and the expected volatility is 7.6 % or more in 95 % of them.
+
+**Costs.** As in section 13, never below 1 bp: median 4.5 bps in the 1980s, 1.6 in the 1990s and about 1 since.
+
+**What counts as a trade.** Unchanged since v2-001: a period with the same direction in one market, about 260 of them. No new definition is needed.
+
+**Gates.** All of `config/validation.yaml`, unchanged, measured as in v2-005.
+- *Alpha* is measured against the US stock market and against the same currencies held always long (before costs), today and 5 days back. Seventh
+  study: p at most 0.00062. The deflated Sharpe counts all 15 hypotheses.
+- *Second half* starts in 2010, as in v2-005 and v2-006. Its alpha must be positive.
+
+**What to expect** (`scripts/study_v2_007_calibration.py`, SYNTHETIC, 8 runs per row; the premium is the yearly Sharpe of the cheapest
+currency before costs, with the opposite sign for the dearest one):
+
+| Premium | Mean Sharpe | Alpha found | All gates |
+|---|---|---|---|
+| none | -0.02 | 0 of 8 | 0 of 8 |
+| 0.15 | 0.25 | 1 of 8 | 0 of 8 |
+| 0.3 | 0.55 | 5 of 8 | 0 of 8 |
+| 0.45 | 0.82 | 8 of 8 | 0 of 8 |
+| 0.6 | 1.08 | 8 of 8 | 6 of 8 |
+
+Published Sharpe ratios of currency value are about 0.4 to 0.5, and 0.8 to 0.9 for a version corrected for economic fundamentals, which is not tested here (both
+read from search extracts, not from the papers).
+Failing the Sharpe gate is the likely outcome.
+
+**Limits.**
+- *Replication.* The effect was published on largely the same currencies and years.
+- *Seen before.* v2-005 already showed that trend and carry on currencies lost money after 2010 (reported only). The rule was fixed without using this.
+- *Few currencies early.* Until 1988 there are four, until mid-1998 five (the middle one is not held). The ranks then mean little, and one currency can carry the result.
+- *Hindsight in the markets.* The list is what one trader follows today; the legacy currencies of the euro are missing.
+- *Revised prices.* Consumer prices are today's version, not the first published one. For yearly price levels the revisions are small against
+  exchange rates. Germany stands for the whole euro area.
+- *Brazil* got new money in July 1994. Its real rate is used only from April 1996, when the known price level (1995) is the first one wholly after the
+  reform, so its first position comes in autumn 2001. Mexico's high inflation of 1995 reaches the price level up to 15 months late.
+- *Not only value.* The alpha does not control for carry or trend in currencies, so a PASS could partly come from these.
+- *Costs* use the spreads of 2024 and are mostly at the floor of 1 bp; for emerging markets in a crisis that is optimistic. The gate at twice the
+  costs stays.
+- *No way to trade it.* The platform has no futures broker, no short selling and no limits for it. A PASS would lead to owner decisions, not to orders.
+
+**Review** (2026-12-29, before registration). First pass: no critical or high finding, 4 medium (Brazil's currency reform inside the price level, a
+dataset id that depended on the processor, gaps in the tests, a style error) and 4 low ones, fixed or disclosed above.
+Second pass: approved for registration once the owner has approved the evaluation; 3 low points, settled.

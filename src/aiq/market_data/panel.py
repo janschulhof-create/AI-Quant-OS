@@ -34,7 +34,7 @@ class Panel:
     open: pd.DataFrame
     close: pd.DataFrame
     quote_volume: pd.DataFrame
-    benchmark: pd.DataFrame            # open / close of BTC, never tradable
+    benchmark: pd.DataFrame            # open / close of BTC or a stock market (french_factors: also `world`), never tradable
     dataset_id: str
     build: dict = field(default_factory=dict)    # data rules it was built with, pairs split or left out
     extra: dict[str, pd.DataFrame] = field(default_factory=dict)    # optional inputs named in `data.extras`; same shape
@@ -150,7 +150,7 @@ def store(panel: Panel, data_dir: Path, name: str, manifest: dict) -> dict:
 def build_panel(data_dir: Path, cfg: dict, workers: int = 12, download: bool = True, name: str = "study_v2") -> dict:
     """Download (checksum-verified), clean and store the panel. A pair with fatal quality issues is left out and listed."""
     _last_day(cfg)                                  # refuse before anything is downloaded
-    if cfg.get("source") in ("french_industries", "french_regions"):
+    if cfg.get("source") in ("french_industries", "french_regions", "french_factors"):
         from . import french
         return french.build(data_dir, cfg, name, download)
     if cfg.get("source") == "futures":

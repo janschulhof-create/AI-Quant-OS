@@ -480,3 +480,63 @@ Failing on that gate alone is therefore a likely outcome.
 **Review** (2026-12-29, before registration). First pass: 1 high finding (frozen and pegged prices, now guarded), 4 medium (pegs, unexplained
 market list, gaps in the tests, wrong statement about dead markets) and 6 low ones, fixed or disclosed above.
 Second pass: approved for registration, 4 low points on wording and one test, settled.
+
+## 14. Study v2-006: value, profitability and investment, long minus short
+
+**Question.** Do stock portfolios chosen by company accounts, not by prices, pass the unchanged gates after realistic costs? Owner's choice of
+2026-12-29 after v2-005. Configuration: `config/study_v2_006.yaml`. One hypothesis.
+
+**Data.** Daily factor returns of the Kenneth R. French library: the US from July 1963 (archived December-2024 edition), Europe, Japan and Asia
+without Japan from July 1990 (edition 202610; rows after 2024-12-31 are dropped by their date before a number is read). Three factors per
+region, each long one group of stocks and short the opposite one:
+- *Value (HML):* cheap against expensive by book value.
+- *Profitability (RMW):* robust against weak operating profit.
+- *Investment (CMA):* cautious against aggressive growth of assets.
+
+The size factor is left out because it is built from prices, and momentum because v2-003 and v2-004 tested it.
+
+**Rule `accounting_factors`.** Hold all of them, always. No forecast and no timing, so there is nothing to tune.
+1. Equal risk per region with a year of history, equal risk per factor inside it (65-day volatility, guards of section 13).
+2. Whole portfolio scaled to 10 % volatility from the last 261 days, with at most 3 times equity long and 3 times short, and at most once equity
+   per factor and region. In the early years these limits bind and the volatility stays below 10 %.
+3. Decided at the close of the first weekday of a month, filled at the next close.
+
+**Costs** (assumptions, set from memory of the literature, not checked against a paper; no return was looked at).
+- Trading one side: 25 bps in the US, 35 in Europe and Japan, 50 in Asia. Four times that until April 1975, twice until March 2001. A change of a
+  position trades both sides.
+- Yearly rebuilding: at the end of June the library chooses the stocks anew. Half of the value and profitability portfolios and all of the
+  investment portfolio are assumed to be replaced, paid on the first weekday of July.
+- Borrowing the stocks sold short: 0.5 % a year.
+
+**What counts as a trade.** Every factor is held for decades, so by the definition of the earlier studies the whole study would have 12 trades, and the
+gate "the five best trades earn at most 60 % of all gains" would reject any result, good or bad. Here a trade is one factor in one region from
+one July to the next, when its stocks are chosen anew: 489 trades. The threshold stays the same. The same definition is used for the profit
+factor, which becomes stricter by it, because losing years now count. This was decided on synthetic data before registration.
+
+**Gates.** All of `config/validation.yaml`, unchanged, measured as in v2-003.
+- *Alpha* is measured against the US stock market and against the average of the US and the other developed markets (the US alone before July 1990),
+  today and 5 days back. Sixth study: p at most 0.00084. The deflated Sharpe counts all 14 hypotheses.
+- *Second half* starts in 2010 as in v2-005. Its alpha must be positive.
+
+**What to expect** (`scripts/study_v2_006_calibration.py`, SYNTHETIC, 8 runs per row; the premium is the Sharpe of each single factor before
+costs):
+
+| Premium | Mean Sharpe | Alpha found | All gates |
+|---|---|---|---|
+| none | -0.68 | 0 of 8 | 0 of 8 |
+| 0.3 | -0.07 | 0 of 8 | 0 of 8 |
+| 0.5 | 0.32 | 8 of 8 | 0 of 8 |
+| 0.7 | 0.72 | 8 of 8 | 0 of 8 |
+| 0.9 | 1.11 | 8 of 8 | 8 of 8 |
+
+Every single factor would need a Sharpe of about 0.9 before costs, in every region and over the whole time. Published values are mostly well below
+that, so failing the Sharpe gate is the likely outcome.
+
+**Limits.**
+- *Replication.* These factors were defined on much of these data and are among the best known in finance. Value is widely reported to have been
+  weak after 2007. The rule was written with that knowledge, which is why it neither drops nor times value.
+- *Revised data.* The library recalculates history with every edition, and accounts are used with a delay of at least six months, but not in
+  the form first published.
+- *Not the traded thing.* The portfolios hold thousands of stocks, small ones included, long and short. The costs are one number per region.
+  Short selling was not possible everywhere all the time.
+- *No way to trade it.* The platform has no stock broker, no short selling and no limits for it. A PASS would lead to owner decisions, not to orders.

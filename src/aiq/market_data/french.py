@@ -32,6 +32,8 @@ BASE_URL = "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp_202412"
 REGIONS = "french_regions"
 REGIONS_URL = "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp"      # replaced by a new edition every few weeks
 VALUE_WEIGHTED = "Average Value Weighted Returns -- Daily"
+FACTORS = "french_factors"
+FACTOR_EXTRAS = ("roll", "cost", "traded")
 UNLIMITED = 1e15                 # no volume in the library; orders of the simulated 100,000 USD are tiny for an industry
 
 
@@ -117,8 +119,65 @@ def regions(blobs: dict[str, bytes], cfg: dict) -> pd.DataFrame:
     return pd.concat(parts, axis=1)
 
 
+def factors_panel(tables: dict[str, pd.DataFrame], world: pd.DataFrame, cfg: dict) -> Panel:
+    """Long-short stock portfolios as markets of the long-short engine. `tables`: per region the daily factor table in percent;
+    `world`: that of the markets outside the US. A factor return is long minus short, so it is already free of the T-bill rate.
+    Costs: `borrow_per_year` is taken from every return; `cost` (both legs) is paid on every change of the position and, through
+    `roll`, twice on the first weekday of each July on the share of the stocks assumed to be replaced (`replaced_each_july`),
+    because the library builds the portfolios anew at the end of June."""
+    if tuple(cfg["extras"]) != FACTOR_EXTRAS:
+        raise ValueError(f"data.extras must be {list(FACTOR_EXTRAS)}")
+    start = pd.Timestamp(cfg["first_day"], tz="UTC")
+    for df in (*tables.values(), world):
+        if df.index[-1] >= HOLDOUT_START:
+            raise bv.DataIntegrityError("the file reaches into the sealed holdout (2025-01-01 ->)")
+        if df.isna().any().any() or (df[["Mkt-RF", *cfg["factors"]]].abs() > 50).any().any():
+            raise bv.DataIntegrityError("missing or implausible daily return")
+    days = pd.bdate_range(start, max(df.index[-1] for df in tables.values()), name="ts")
+    # US exchanges traded on some Saturdays long ago; nothing in the files used here falls on one, and none may be lost silently
+    if any(not df.index[df.index >= start].isin(days).all() for df in (*tables.values(), world)):
+        raise bv.DataIntegrityError("a return falls on a weekend")
+    ret = pd.DataFrame({f"{region} {f}": df[f] / 100 for region, df in tables.items() for f in cfg["factors"]}).reindex(days)
+    traded = ret.notna()
+    begun = traded.cumsum() > 0
+    daily_fee = cfg["borrow_per_year"] / 261
+    close = (100 * (1 + ret.fillna(0.0) - daily_fee).cumprod()).where(begun)
+    first_july = (days.month == 7) & (np.r_[0, days.month[:-1]] != 7)
+    roll = pd.DataFrame({c: first_july * float(cfg["replaced_each_july"][c.split()[1]]) for c in ret.columns}, index=days)
+    cost = pd.DataFrame({c: 2 * cfg["cost_per_leg"][c.split()[0]] for c in ret.columns}, index=days)
+    for until, factor in sorted(cfg["early_cost_factors"].items(), reverse=True):
+        early = days < pd.Timestamp(until, tz="UTC")
+        cost[early] = pd.DataFrame({c: 2 * cfg["cost_per_leg"][c.split()[0]] * factor for c in ret.columns}, index=days[early])
+    extra = {"roll": roll, "cost": cost.where(begun), "traded": traded.astype(float)}
+    volume = pd.DataFrame(UNLIMITED, index=days, columns=ret.columns).where(begun)
+    us = (tables["US"]["Mkt-RF"] / 100).reindex(days)
+    both = pd.DataFrame({"us": us, "other": (world["Mkt-RF"] / 100).reindex(days)})
+    both["other"] = both["other"].where(days < world.index[0], both["other"].fillna(0.0))
+    level = 100 * (1 + us.fillna(0.0)).cumprod()
+    everywhere = 100 * (1 + both.assign(us=us.fillna(0.0)).mean(axis=1)).cumprod()      # the US alone until the others begin
+    bench = pd.DataFrame({"open": level, "close": level, "world": everywhere})
+    return Panel(close.copy(), close, volume, bench, panel_hash([close, close, volume, bench, *extra.values()]),
+                 {"data_config": cfg}, extra)
+
+
+def _build_factors(data_dir: Path, cfg: dict, download: bool) -> Panel:
+    raw = data_dir / "raw" / FACTORS
+    us = _fetch({"files": cfg["us_file"]}, raw, download)
+    others = _fetch({"files": cfg["files"]}, raw, download, REGIONS_URL)
+    tables = {"US": parse_daily(next(iter(us.values())), last_day=cfg["last_day"])}
+    tables |= {region: parse_daily(others[file], last_day=cfg["last_day"]) for region, file in cfg["regions"].items()}
+    return factors_panel(tables, parse_daily(others[cfg["world_file"]], last_day=cfg["last_day"]), cfg)
+
+
 def build(data_dir: Path, cfg: dict, name: str, download: bool = True) -> dict:
     source = cfg["source"]
+    if source == FACTORS:
+        panel = _build_factors(data_dir, cfg, download)
+        moves = panel.close.pct_change(fill_method=None)
+        return store(panel, data_dir, name, {
+            "dataset_id": panel.dataset_id, "source": source, "instruments": panel.close.shape[1], "days": len(panel.close),
+            "start": str(panel.close.index[0]), "end": str(panel.close.index[-1]),
+            "largest_abs_daily_return": float(moves.abs().max().max()), "split_pairs": [], "left_out": {}, "data_config": cfg})
     blobs = _fetch(cfg, data_dir / "raw" / source, download, REGIONS_URL if source == REGIONS else BASE_URL)
     ind = regions(blobs, cfg) if source == REGIONS else parse_daily(blobs[cfg["industries_file"]], VALUE_WEIGHTED)
     panel = to_panel(ind, parse_daily(blobs[cfg["factors_file"]], last_day=cfg.get("last_day")), cfg)

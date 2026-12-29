@@ -43,8 +43,8 @@ class _Strict(BaseModel):
 
 
 class Universe(_Strict):
-    top_n: int = Field(ge=5)
-    min_names: int = Field(ge=5)
+    top_n: int = Field(ge=1)
+    min_names: int = Field(ge=1)
     volume_window_days: int = Field(ge=5)
     min_median_quote_volume: float = Field(gt=0)
     min_age_days: int = Field(ge=1)
@@ -59,8 +59,8 @@ class Execution(_Strict):
     rebalance_tolerance: float = Field(ge=0, lt=1)
     forced_exit_haircut: float = Field(ge=0, le=1)
     initial_cash: float = Field(gt=0)
-    max_gross: float | None = Field(default=None, gt=0)    # futures only: limit of the summed absolute weights
-    max_market: float | None = Field(default=None, gt=0)   # futures only: limit of one absolute weight
+    max_gross: float | None = Field(default=None, gt=0)    # long-short studies only: limit of the summed absolute weights
+    max_market: float | None = Field(default=None, gt=0)   # long-short studies only: limit of one absolute weight
 
 
 class Hypothesis(_Strict):
@@ -87,8 +87,9 @@ class StudyConfig(_Strict):
         return int(self.statistics.get("periods_per_year", PPY))
 
     @property
-    def futures(self) -> bool:
-        return self.data.get("source") == "futures"
+    def long_short(self) -> bool:
+        """Simulated with the long-short engine (backtesting/futures.py)."""
+        return self.data.get("source") in LONG_SHORT_RULES
 
     @property
     def benchmark(self) -> str:
@@ -106,8 +107,9 @@ class StudyConfig(_Strict):
         if set(self.prior_studies) != earlier:
             raise ValueError(f"{self.study_id} must name the registration of every earlier study: {sorted(earlier)}")
         limits = {self.execution.max_gross is not None, self.execution.max_market is not None}
-        if limits != {self.futures} or self.futures != (ids == ["trend_carry"]):
-            raise ValueError("futures data, their two limits and the rule trend_carry belong together")
+        rule = LONG_SHORT_RULES.get(str(self.data.get("source")))
+        if limits != {self.long_short} or (ids != [rule] if rule else set(ids) & set(LONG_SHORT_RULES.values())):
+            raise ValueError("long-short data, the two limits and the rule for these data belong together")
         if self.evaluation["end"][:7] > self.data["last_month"] or self.data["last_month"] >= "2025-01":
             raise ValueError("a study never reaches into the sealed holdout (2025-01-01 ->)")
         return self
@@ -295,8 +297,14 @@ def _trend_carry(sig: Signals, p: dict) -> pd.DataFrame:
     return _risk_parity(sig, sig.at((_trend_signal(sig, p) + _carry_signal(sig, p)) / 2), p)
 
 
-def _parts(sig: Signals, p: dict) -> dict[str, pd.DataFrame]:
-    """Report only: trend alone, carry alone, and the full rule in one group of markets at a time (at its share of the risk)."""
+def _parts(sig: Signals, p: dict, rule: str) -> dict[str, pd.DataFrame]:
+    """Report only: trend alone, carry alone, and the full rule in one group of markets at a time (at its share of the risk).
+    For the accounting factors: each kind of factor alone and each region alone."""
+    if rule == "accounting_factors":
+        full = _all_long(sig, p)
+        words = [(c, w) for c in full.columns for w in c.split()]
+        return {f"only {w}": full.mul(pd.Series([float((c, w) in words) for c in full.columns], full.columns), axis=1)
+                for w in dict.fromkeys(w for _, w in words)}
     trend, carry = _trend_signal(sig, p), _carry_signal(sig, p)
     full = _trend_carry(sig, p)
     group = pd.Index([c.split()[0] for c in full.columns])
@@ -305,12 +313,15 @@ def _parts(sig: Signals, p: dict) -> dict[str, pd.DataFrame]:
 
 
 def _all_long(sig: Signals, p: dict) -> pd.DataFrame:
-    """Benchmark of `trend_carry`: the same construction, always long every market."""
+    """The same construction, always long every market: the benchmark of `trend_carry`, and the rule `accounting_factors`, whose
+    markets are long-short stock portfolios (long cheap, profitable or cautiously investing firms, short the opposite)."""
     m = sig.at(sig.members)
     return _risk_parity(sig, pd.DataFrame(1.0, index=m.index, columns=m.columns), p)
 
 
-RULES = {"trend_carry": _trend_carry, "order_flow": _order_flow, "low_funding": _low_funding, "uncrowded_market": _uncrowded,
+LONG_SHORT_RULES = {"futures": "trend_carry", "french_factors": "accounting_factors"}     # data source -> its only rule
+RULES = {"trend_carry": _trend_carry, "accounting_factors": _all_long,
+         "order_flow": _order_flow, "low_funding": _low_funding, "uncrowded_market": _uncrowded,
          "xs_momentum": _momentum, "xs_momentum_market_filter": _momentum_filtered, "trend_vol_target": _trend,
          "near_high": _near_high, "low_volatility": _low_vol, "vol_managed_market": _vol_managed}
 
@@ -403,8 +414,9 @@ def evaluate(panel: Panel, cfg: StudyConfig, gates: dict, ordinal: int = 1, n_hy
     ppy, bench = cfg.ppy, cfg.benchmark
 
     def run(w: pd.DataFrame, k: float = 1.0) -> PortfolioResult:
-        if cfg.futures:
-            return run_futures(panel, w, start, end, k, ex.initial_cash, ex.max_gross, ex.rebalance_tolerance, ppy)
+        if cfg.long_short:
+            return run_futures(panel, w, start, end, k, ex.initial_cash, ex.max_gross, ex.rebalance_tolerance, ppy,
+                               bool(cfg.data.get("episodes_end_at_roll", False)))
         return run_portfolio(panel, w, start, end, costs.scaled(k), ex.initial_cash, ex.max_participation,
                              ex.rebalance_tolerance, ex.forced_exit_haircut, ppy)
 
@@ -416,8 +428,10 @@ def evaluate(panel: Panel, cfg: StudyConfig, gates: dict, ordinal: int = 1, n_hy
         return hac_alpha(r.to_numpy()[lags:], lagged(factors, lags), int(st["hac_lags"]), ppy)
 
     market = sig.index_ret
-    if cfg.futures:                          # all markets, always long, same risk rules, before costs
+    if cfg.data.get("source") == "futures":  # always long, same risk rules, before costs
         market = run(_all_long(sig, cfg.hypotheses[0].params), 0.0).returns
+    elif "world" in panel.benchmark:         # the rule holds no market, so it is compared with the stock markets themselves
+        market = panel.benchmark["world"].pct_change(fill_method=None).fillna(0.0)
     btc = panel.benchmark["close"].pct_change(fill_method=None).fillna(0.0)
     rows: dict[str, dict] = {}
     for hyp in cfg.hypotheses:
@@ -463,7 +477,7 @@ def evaluate(panel: Panel, cfg: StudyConfig, gates: dict, ordinal: int = 1, n_hy
                                       "alpha": alpha_of(inside, np.column_stack([bt, mk]))}
         if st.get("report_parts"):                 # which half of trend_carry earned it, and in which group of markets
             parts = {}
-            for name, wp in _parts(sig, hyp.params).items():
+            for name, wp in _parts(sig, hyp.params, hyp.id).items():
                 rp = run(wp).returns
                 parts[name] = {"sharpe": sharpe(rp.to_numpy(), ppy), "alpha": alpha_of(rp, np.column_stack([bt, mk])),
                                "halves": [sharpe(x.to_numpy(), ppy) for x in (rp[rp.index < half], rp[rp.index >= half])]}

@@ -10,6 +10,7 @@ const NAV = [
   ["/strategies/", "Strategy Lab"],
   ["/portfolio/", "Portfolio"],
   ["/paper/", "Paper Trading"],
+  ["/holding/", "Market Holding"],
   ["/live/", "Live Trading"],
   ["/risk/", "Risk Center"],
   ["/intelligence/", "Market Intelligence"],

@@ -322,6 +322,11 @@ def create_app(settings: Settings | None = None, sf=None, *, static_dir: Path | 
     def paper(_u: Viewer):
         return data.paper_trading()
 
+    @app.get("/api/holding")
+    def holding(_u: Viewer):
+        from ..portfolio.holding import HoldingAccount
+        return HoldingAccount(sf, settings.config_dir).status()
+
     @app.get("/api/trading/live")
     def live(_u: Viewer):
         return data.live_trading()

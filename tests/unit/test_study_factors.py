@@ -1,4 +1,6 @@
 """Study v2-006: accounting factors as long-short portfolios. All returns here are SYNTHETIC."""
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -58,12 +60,11 @@ def small(cfg=CFG6.data, us_days=("1964-06-29", "1964-07-07"), late="1964-07-02"
                                 pd.DataFrame({**flat, "Mkt-RF": 3.0}, index=b), {**cfg, "first_day": us_days[0]})
 
 
-def test_factor_returns_pay_the_borrowing_fee_and_start_with_their_region():
+def test_factor_returns_start_with_their_region_and_a_holiday_moves_nothing():
     p = small()
     assert list(p.close.columns) == [f"{r} {f}" for r in ("US", "Europe") for f in ("HML", "RMW", "CMA")]
-    fee = 0.005 / 261
-    assert p.close["US HML"].iloc[1] / p.close["US HML"].iloc[0] - 1 == pytest.approx(0.01 - fee)
-    assert p.close.loc["1964-07-03", "US HML"] / p.close.loc["1964-07-02", "US HML"] - 1 == pytest.approx(-fee)
+    assert p.close["US HML"].iloc[1] / p.close["US HML"].iloc[0] - 1 == pytest.approx(0.01)
+    assert p.close.loc["1964-07-03", "US HML"] == p.close.loc["1964-07-02", "US HML"]
     assert p.extra["traded"].loc["1964-07-03", ["US HML", "Europe HML"]].tolist() == [0, 1]
     assert p.close["Europe HML"].first_valid_index() == pd.Timestamp("1964-07-02", tz="UTC")
 
@@ -84,13 +85,19 @@ def test_a_july_replacement_costs_twice_the_rate(noise):
     a, b = pd.Timestamp("2010-06-01", tz="UTC"), pd.Timestamp("2010-07-30", tz="UTC")
     w = pd.DataFrame(0.0, index=[a], columns=noise.close.columns)
     w["US HML"] = 1.0
-    r = run_futures(noise, w, a, b, 1.0, 100.0, 3.0, 0.1, 261, split_at_roll=True)
+    free = replace(noise, extra={**noise.extra, "holding": noise.extra["holding"] * 0})
+    r = run_futures(free, w, a, b, 1.0, 100.0, 3.0, 0.1, 261, split_at_roll=True)
     held = 100 * (1 - 0.005) * noise.close["US HML"].loc["2010-07-01"] / noise.close["US HML"].loc["2010-06-02"]
     assert r.costs == pytest.approx(0.5 + 2 * 0.5 * 0.005 * held, rel=0.01) and days[0] < a
     e = r.episodes
     assert e["exit"].tolist() == [pd.Timestamp("2010-07-01", tz="UTC"), b] and e["open"].tolist() == [False, True]
     assert e["pnl"].sum() == pytest.approx(r.equity.iloc[-1] - 100)
-    assert len(run_futures(noise, w, a, b, 1.0, 100.0, 3.0, 0.1, 261).episodes) == 1
+    new_year = r.equity.loc["2010-07-01"]                    # the second trade is measured on the equity at its own start
+    assert e["contribution"].iloc[1] == pytest.approx(e["pnl"].iloc[1] / new_year, rel=1e-12) and abs(new_year - 100) > 0.5
+    assert len(run_futures(free, w, a, b, 1.0, 100.0, 3.0, 0.1, 261).episodes) == 1
+    fee = [run_futures(noise, w, a, b, k, 100.0, 3.0, 0.1, 261).costs - run_futures(free, w, a, b, k, 100.0, 3.0, 0.1, 261).costs
+           for k in (1.0, 2.0)]
+    assert fee[0] == pytest.approx(0.005 * 100 * 42 / 261, rel=0.05) and fee[1] == pytest.approx(2 * fee[0], rel=0.02)
 
 
 def test_the_world_benchmark_is_the_us_until_the_others_begin():
@@ -107,8 +114,12 @@ def test_bad_tables_are_refused():
         small(value=60.0)
     with pytest.raises(bv.DataIntegrityError, match="implausible"):
         small(value=np.nan)
+    day = pd.DatetimeIndex(["1964-07-03", "1964-07-04"], tz="UTC", name="ts")          # a Saturday
+    flat = pd.DataFrame(1.0, index=day, columns=COLS)
+    with pytest.raises(bv.DataIntegrityError, match="weekend"):
+        french.factors_panel({"US": flat}, flat.iloc[:1], CFG6.data)
     with pytest.raises(ValueError, match="extras"):
-        small({**CFG6.data, "extras": ["cost", "roll", "traded"]})
+        small({**CFG6.data, "extras": ["cost", "roll", "traded", "holding"]})
 
 
 def test_files_come_from_their_own_edition_and_never_past_the_last_day(tmp_path, monkeypatch):
@@ -130,7 +141,7 @@ def test_files_come_from_their_own_edition_and_never_past_the_last_day(tmp_path,
     assert seen == [(french.BASE_URL, sorted(CFG6.data["us_file"])), (french.REGIONS_URL, sorted(CFG6.data["files"]))]
     for region, file in {"US": next(iter(CFG6.data["us_file"])), **CFG6.data["regions"]}.items():
         got = panel.close[f"{region} HML"].loc["1995-12-29"] / panel.close[f"{region} HML"].loc["1995-12-28"] - 1
-        assert got == pytest.approx(len(file) / 1e4 - 0.005 / 261)
+        assert got == pytest.approx(len(file) / 1e4)
 
 
 def test_the_rule_is_always_long_causal_and_shares_risk_between_regions(noise):
@@ -167,6 +178,12 @@ def test_each_long_short_source_has_its_own_rule():
                    {"execution": {**RAW6["execution"], "max_gross": None}}):
         with pytest.raises(ValueError, match="belong together|lacks"):
             ps.StudyConfig(**{**RAW6, **change})
+
+
+def test_only_long_short_studies_may_have_few_instruments():
+    raw4, _ = ps.load_study(REPO / "config", "v2-004")
+    with pytest.raises(ValueError, match="at least 5"):
+        ps.StudyConfig(**{**raw4, "universe": {**raw4["universe"], "min_names": 3}})
 
 
 def test_noise_is_rejected_and_a_large_premium_passes(noise):

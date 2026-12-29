@@ -110,6 +110,8 @@ class StudyConfig(_Strict):
         rule = LONG_SHORT_RULES.get(str(self.data.get("source")))
         if limits != {self.long_short} or (ids != [rule] if rule else set(ids) & set(LONG_SHORT_RULES.values())):
             raise ValueError("long-short data, the two limits and the rule for these data belong together")
+        if not self.long_short and min(self.universe.top_n, self.universe.min_names) < 5:
+            raise ValueError("a long-only study needs at least 5 instruments")
         if self.evaluation["end"][:7] > self.data["last_month"] or self.data["last_month"] >= "2025-01":
             raise ValueError("a study never reaches into the sealed holdout (2025-01-01 ->)")
         return self

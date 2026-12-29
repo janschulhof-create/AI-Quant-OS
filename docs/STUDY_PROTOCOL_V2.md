@@ -483,7 +483,7 @@ Second pass: approved for registration, 4 low points on wording and one test, se
 
 ## 14. Study v2-006: value, profitability and investment, long minus short
 
-**Question.** Do stock portfolios chosen by company accounts, not by prices, pass the unchanged gates after realistic costs? Owner's choice of
+**Question.** Do stock portfolios chosen with the help of company accounts pass the unchanged gates after realistic costs? Owner's choice of
 2026-12-29 after v2-005. Configuration: `config/study_v2_006.yaml`. One hypothesis.
 
 **Data.** Daily factor returns of the Kenneth R. French library: the US from July 1963 (archived December-2024 edition), Europe, Japan and Asia
@@ -493,12 +493,12 @@ region, each long one group of stocks and short the opposite one:
 - *Profitability (RMW):* robust against weak operating profit.
 - *Investment (CMA):* cautious against aggressive growth of assets.
 
-The size factor is left out because it is built from prices, and momentum because v2-003 and v2-004 tested it.
+Value also uses the stock price. The size factor is left out because it uses no accounts, and momentum because v2-003 and v2-004 tested it.
 
 **Rule `accounting_factors`.** Hold all of them, always. No forecast and no timing, so there is nothing to tune.
 1. Equal risk per region with a year of history, equal risk per factor inside it (65-day volatility, guards of section 13).
 2. Whole portfolio scaled to 10 % volatility from the last 261 days, with at most 3 times equity long and 3 times short, and at most once equity
-   per factor and region. In the early years these limits bind and the volatility stays below 10 %.
+   per factor and region. These limits bind in most months of nearly every decade, so the real volatility is usually 4 to 8 %, not 10 %.
 3. Decided at the close of the first weekday of a month, filled at the next close.
 
 **Costs** (assumptions, set from memory of the literature, not checked against a paper; no return was looked at).
@@ -506,17 +506,24 @@ The size factor is left out because it is built from prices, and momentum becaus
   position trades both sides.
 - Yearly rebuilding: at the end of June the library chooses the stocks anew. Half of the value and profitability portfolios and all of the
   investment portfolio are assumed to be replaced, paid on the first weekday of July.
-- Borrowing the stocks sold short: 0.5 % a year.
+- Borrowing the stocks sold short: 0.5 % a year. The cost stress multiplies this fee as well.
 
 **What counts as a trade.** Every factor is held for decades, so by the definition of the earlier studies the whole study would have 12 trades, and the
 gate "the five best trades earn at most 60 % of all gains" would reject any result, good or bad. Here a trade is one factor in one region from
-one July to the next, when its stocks are chosen anew: 489 trades. The threshold stays the same. The same definition is used for the profit
-factor, which becomes stricter by it, because losing years now count. This was decided on synthetic data before registration.
+one July to the next, when its stocks are chosen anew: 489 trades. The threshold stays the same. **This makes the gate easier
+to pass, so by section 10 it needs the owner's decision;** the study is registered only after an explicit yes, recorded in
+`docs/evidence/STUDY_V2_006.md`. On synthetic data the share stays below 20 % even without any premium, so here the gate tests
+little. The minimum number of trades is met by the calendar. The profit factor of a profitable rule becomes stricter, because losing years
+count. The definition was chosen on synthetic data before any real return was computed.
 
 **Gates.** All of `config/validation.yaml`, unchanged, measured as in v2-003.
 - *Alpha* is measured against the US stock market and against the average of the US and the other developed markets (the US alone before July 1990),
   today and 5 days back. Sixth study: p at most 0.00084. The deflated Sharpe counts all 14 hypotheses.
-- *Second half* starts in 2010 as in v2-005. Its alpha must be positive.
+  The rule holds almost no stock market, so its alpha is close to the premium of the factors itself. It is easier to find than in v2-005, where
+  the benchmark held the same markets.
+- *Second half* starts in 2010 as in v2-005. Its alpha must be positive. This is not a period after publication for profitability and
+  investment, which became standard with the paper of 2015.
+- *Parameter stability* says almost nothing here: the rule has only three settings, all about size, and their variants are nearly the same portfolio.
 
 **What to expect** (`scripts/study_v2_006_calibration.py`, SYNTHETIC, 8 runs per row; the premium is the Sharpe of each single factor before
 costs):
@@ -540,3 +547,6 @@ that, so failing the Sharpe gate is the likely outcome.
 - *Not the traded thing.* The portfolios hold thousands of stocks, small ones included, long and short. The costs are one number per region.
   Short selling was not possible everywhere all the time.
 - *No way to trade it.* The platform has no stock broker, no short selling and no limits for it. A PASS would lead to owner decisions, not to orders.
+
+**Review** (2026-12-29, before registration). First pass: 1 high finding (the definition of a trade needs the owner's decision), 3 medium (borrowing
+fee outside the cost stress, stability gate nearly empty, gaps in the tests) and 6 low ones, fixed or disclosed above.

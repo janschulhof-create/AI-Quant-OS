@@ -4,7 +4,8 @@ Timing: target weights decided at the close of day t are traded at the NEXT clos
 old position is held. A weight is the contract value as a share of equity, negative for a short. Between trades the number of
 contracts is constant. Returns are those of the held contract, so equity is in excess of the T-bill rate and idle cash earns
 nothing. Costs: `cost` (share of the traded value) on every trade, and twice on every day the held contract is rolled into
-the next one. Not modelled: whole contracts, margin calls and the currency move on a foreign profit."""
+the next one. An optional `holding` is paid daily on the position. Not modelled: whole contracts, margin calls and the
+currency move on a foreign profit."""
 from __future__ import annotations
 
 import numpy as np
@@ -31,6 +32,7 @@ def run_futures(panel: Panel, weights: pd.DataFrame, start: pd.Timestamp, end: p
     roll = np.nan_to_num(panel.extra["roll"].loc[days].to_numpy(dtype=float))
     traded = panel.extra["traded"].loc[days].to_numpy(dtype=float) > 0
     rate = panel.extra["cost"].loc[days].to_numpy(dtype=float) * cost_multiplier
+    fee_rate = panel.extra["holding"].loc[days].fillna(0.0).to_numpy() * cost_multiplier if "holding" in panel.extra else None
     listed = panel.close.loc[days].notna().to_numpy()
 
     n = moves.shape[1]
@@ -47,6 +49,11 @@ def run_futures(panel: Panel, weights: pd.DataFrame, start: pd.Timestamp, end: p
         gain = pos * moves[i]
         pnl += gain
         equity += float(gain.sum())
+        if fee_rate is not None:                             # paid on the position of the day before
+            fee = fee_rate[i] * np.abs(pos)
+            pnl -= fee
+            equity -= float(fee.sum())
+            paid += float(fee.sum())
         pos *= 1 + moves[i]
         rolled = (roll[i] > 0) & (pos != 0)
         if rolled.any():

@@ -33,7 +33,7 @@ REGIONS = "french_regions"
 REGIONS_URL = "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp"      # replaced by a new edition every few weeks
 VALUE_WEIGHTED = "Average Value Weighted Returns -- Daily"
 FACTORS = "french_factors"
-FACTOR_EXTRAS = ("roll", "cost", "traded")
+FACTOR_EXTRAS = ("roll", "cost", "traded", "holding")
 UNLIMITED = 1e15                 # no volume in the library; orders of the simulated 100,000 USD are tiny for an industry
 
 
@@ -122,9 +122,9 @@ def regions(blobs: dict[str, bytes], cfg: dict) -> pd.DataFrame:
 def factors_panel(tables: dict[str, pd.DataFrame], world: pd.DataFrame, cfg: dict) -> Panel:
     """Long-short stock portfolios as markets of the long-short engine. `tables`: per region the daily factor table in percent;
     `world`: that of the markets outside the US. A factor return is long minus short, so it is already free of the T-bill rate.
-    Costs: `borrow_per_year` is taken from every return; `cost` (both legs) is paid on every change of the position and, through
-    `roll`, twice on the first weekday of each July on the share of the stocks assumed to be replaced (`replaced_each_july`),
-    because the library builds the portfolios anew at the end of June."""
+    Costs: `holding` (borrowing the stocks sold short) is paid every day; `cost` (both legs) is paid on every change of the
+    position and, through `roll`, twice on the first weekday of each July on the share of the stocks assumed to be replaced
+    (`replaced_each_july`), because the library builds the portfolios anew at the end of June."""
     if tuple(cfg["extras"]) != FACTOR_EXTRAS:
         raise ValueError(f"data.extras must be {list(FACTOR_EXTRAS)}")
     start = pd.Timestamp(cfg["first_day"], tz="UTC")
@@ -140,15 +140,15 @@ def factors_panel(tables: dict[str, pd.DataFrame], world: pd.DataFrame, cfg: dic
     ret = pd.DataFrame({f"{region} {f}": df[f] / 100 for region, df in tables.items() for f in cfg["factors"]}).reindex(days)
     traded = ret.notna()
     begun = traded.cumsum() > 0
-    daily_fee = cfg["borrow_per_year"] / 261
-    close = (100 * (1 + ret.fillna(0.0) - daily_fee).cumprod()).where(begun)
+    close = (100 * (1 + ret.fillna(0.0)).cumprod()).where(begun)
     first_july = (days.month == 7) & (np.r_[0, days.month[:-1]] != 7)
     roll = pd.DataFrame({c: first_july * float(cfg["replaced_each_july"][c.split()[1]]) for c in ret.columns}, index=days)
     cost = pd.DataFrame({c: 2 * cfg["cost_per_leg"][c.split()[0]] for c in ret.columns}, index=days)
     for until, factor in sorted(cfg["early_cost_factors"].items(), reverse=True):
         early = days < pd.Timestamp(until, tz="UTC")
         cost[early] = pd.DataFrame({c: 2 * cfg["cost_per_leg"][c.split()[0]] * factor for c in ret.columns}, index=days[early])
-    extra = {"roll": roll, "cost": cost.where(begun), "traded": traded.astype(float)}
+    extra = {"roll": roll, "cost": cost.where(begun), "traded": traded.astype(float),
+             "holding": pd.DataFrame(cfg["borrow_per_year"] / 261, index=days, columns=ret.columns).where(begun)}
     volume = pd.DataFrame(UNLIMITED, index=days, columns=ret.columns).where(begun)
     us = (tables["US"]["Mkt-RF"] / 100).reindex(days)
     both = pd.DataFrame({"us": us, "other": (world["Mkt-RF"] / 100).reindex(days)})

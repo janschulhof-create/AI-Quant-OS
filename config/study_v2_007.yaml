@@ -38,7 +38,7 @@ data:
     FX: [AUD, BRE, CAD, CHF, EUR, GBP, INR, JPY, MXP, "NOK", NZD, SEK, ZAR]
   countries:                         # names in the two files
     AUD: {rate: Australia, cpi: Australia}
-    BRE: {rate: Brazil, cpi: Brazil}
+    BRE: {rate: Brazil, cpi: Brazil, since: "1996-04-01"}    # the price level known earlier is from before the reform of July 1994
     CAD: {rate: Canada, cpi: Canada}
     CHF: {rate: Switzerland, cpi: Switzerland}
     EUR: {rate: Euro, cpi: Germany, before: Germany, conversion: 1.95583}    # the mark until 1998; German prices throughout

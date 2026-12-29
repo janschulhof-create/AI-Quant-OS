@@ -180,6 +180,59 @@ def test_the_comparison_is_with_the_year_around_five_years_ago(noise):
     assert weight(1, 1174) == base and weight(1436, 3000) == base
 
 
+def test_the_comparison_needs_a_full_year_and_uses_all_of_it(noise):
+    zero = noise.extra["real_rate"] * 0.0
+    now = zero.index.get_loc(ps.Signals(noise, CFG7).decisions[-12])
+
+    def order(known_from=0, late_part=0.0):
+        """Risk of the yen and the pound: the pound was dearer in all of the year of comparison, the yen in its older half."""
+        real = zero.copy()
+        real.iloc[now - 1435:now - 1174, NAMES.index("FX GBP")] = 1.0
+        real.iloc[now - 1435:now - 1304, NAMES.index("FX JPY")] = 1.5
+        real.iloc[now - 1304:now - 1174, NAMES.index("FX JPY")] = late_part
+        real.iloc[:known_from, NAMES.index("FX JPY")] = np.nan
+        w = ps.target_weights(replace(noise, extra={**noise.extra, "real_rate": real}), CFG7, HYP).iloc[-12]
+        r = noise.close.pct_change(fill_method=None).iloc[now - 64:now + 1].std() * w
+        return r["FX JPY"], r["FX GBP"]
+    yen, pound = order()
+    assert 0 < yen < pound                                   # mean 0.75 against 1
+    yen, pound = order(late_part=0.9)
+    assert 0 < pound < yen                                   # mean 1.2 against 1
+    assert order(known_from=now - 1435)[0] > 0 and order(known_from=now - 1434)[0] == 0
+
+
+def test_the_cheapest_and_the_dearest_get_opposite_risk_and_a_currency_without_value_gets_none(noise):
+    w = ps.target_weights(noise, CFG7, HYP)
+    d = w.index[w.index >= day("2012-01-01")][0]
+    risk = w.loc[d] * noise.close.pct_change(fill_method=None).loc[:d].iloc[-65:].std()
+    assert risk.max() == pytest.approx(-risk.min(), rel=0.02) and risk.sum() == pytest.approx(0, abs=0.05 * risk.max())
+    listed = [c for k, c in enumerate(NAMES) if STARTS[k] < 2011]
+
+    def without(names):
+        real = noise.extra["real_rate"].copy()
+        real[names] = np.nan
+        return ps.target_weights(replace(noise, extra={**noise.extra, "real_rate": real}), CFG7, HYP).loc[d]
+    assert without(["FX JPY"])["FX JPY"] == 0 and (without(["FX JPY"]) != 0).sum() >= len(listed) - 2
+    assert (without(listed[4:])[listed[:4]] != 0).all()
+    assert (without(listed[3:]) == 0).all()                  # three values are too few
+
+
+def test_each_currency_has_its_own_country():
+    pairs = {k: (v["rate"], v["cpi"]) for k, v in CFG7.data["countries"].items()}
+    assert pairs == {"AUD": ("Australia",) * 2, "BRE": ("Brazil",) * 2, "CAD": ("Canada",) * 2, "CHF": ("Switzerland",) * 2,
+                     "EUR": ("Euro", "Germany"), "GBP": ("United Kingdom",) * 2, "INR": ("India",) * 2, "JPY": ("Japan",) * 2,
+                     "MXP": ("Mexico",) * 2, "NOK": ("Norway",) * 2, "NZD": ("New Zealand",) * 2, "SEK": ("Sweden",) * 2,
+                     "ZAR": ("South Africa",) * 2}
+    assert CFG7.data["countries"]["EUR"]["before"] == "Germany" and CFG7.data["countries"]["EUR"]["conversion"] == 1.95583
+    assert CFG7.data["countries"]["BRE"]["since"] == "1996-04-01"
+
+
+def test_real_rates_before_a_currency_reform_are_ignored():
+    cfg = {"countries": {"JPY": {**SMALL["countries"]["JPY"], "since": "2005-04-01"}}}
+    real = cu.real_rates(*files(), cfg, pd.bdate_range("2004-01-01", "2006-12-29", tz="UTC"))["FX JPY"]
+    assert real.first_valid_index() == day("2005-04-01") and real[day("2005-04-01"):].notna().all()
+
+
 def test_the_rule_waits_for_four_currencies_and_is_causal(noise):
     w = ps.target_weights(noise, CFG7, HYP)
     assert (w.loc[:"1977-12"] == 0).all().all() and (w.loc["1979":"1986"] != 0).sum(axis=1).eq(4).all()
@@ -200,6 +253,9 @@ def test_noise_is_rejected_and_a_strong_planted_premium_passes(noise):
                                     "cost_stress_multipliers": [2.0]})
     bad = ps.evaluate(noise, quick, GATES, 7, 15)
     row = bad["hypotheses"]["currency_value"]
+    always = ps.run_futures(noise, ps._all_long(ps.Signals(noise, CFG7), HYP.params), day("1980-01-01"), day("2024-03-22"), 0.0,
+                            100_000.0, 4.0, 0.10, 261)       # the alpha is measured against holding all of them, before costs
+    assert row["benchmarks"]["universe_sharpe"] == pytest.approx(ps.sharpe(always.returns.to_numpy(), 261))
     assert bad["output"] == "NO TRADE" and not row["hard_gates"]["alpha_after_market"] and row["lookahead"]["passed"]
     good = ps.evaluate(currency_panel(3, 2.0), quick, GATES, 7, 15)["hypotheses"]["currency_value"]
     assert good["hard_gates"]["alpha_after_market"] and good["hard_gates"]["sharpe"]

@@ -78,9 +78,12 @@ def real_rates(rates_csv: bytes, cpi_csv: bytes, cfg: dict, days: pd.DatetimeInd
         if "before" in c:                                    # the euro continues the German mark at the fixed conversion rate
             per_dollar = per_dollar.fillna(monthly[c["before"]] / c["conversion"])
         spot = pd.Series(-np.log(per_dollar.to_numpy()), index=month).reindex(rate_row).to_numpy()
-        out[f"FX {name}"] = spot + prices[c["cpi"]].to_numpy() - prices["United States"].to_numpy()
-    frame = pd.DataFrame(out, index=days)
-    return frame.where(frame.notna(), np.nan)                # one bit pattern for a missing value, so the dataset id is stable
+        real = spot + prices[c["cpi"]].to_numpy() - prices["United States"].to_numpy()
+        if "since" in c:                                     # price levels from before a currency reform do not fit the new money
+            real[days < pd.Timestamp(c["since"], tz="UTC")] = np.nan
+        out[f"FX {name}"] = real
+    frame = pd.DataFrame(out, index=days).round(12)          # processors differ in the last digit of a logarithm
+    return frame.where(frame.notna(), np.nan)                # one bit pattern for a missing value; both keep the id stable
 
 
 def build(data_dir: Path, cfg: dict, name: str, download: bool = True) -> dict:

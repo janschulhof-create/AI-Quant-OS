@@ -600,15 +600,22 @@ currency before costs, with the opposite sign for the dearest one):
 | 0.45 | 0.82 | 8 of 8 | 0 of 8 |
 | 0.6 | 1.08 | 8 of 8 | 6 of 8 |
 
-Published Sharpe ratios of currency value are about 0.4 to 0.5, and 0.8 to 0.9 for a version corrected for economic fundamentals, which is not tested here.
+Published Sharpe ratios of currency value are about 0.4 to 0.5 (read from search extracts, not from the papers), and 0.8 to 0.9 for a version corrected for economic fundamentals, which is not tested here.
 Failing the Sharpe gate is the likely outcome.
 
 **Limits.**
 - *Replication.* The effect was published on largely the same currencies and years.
 - *Seen before.* v2-005 already showed that trend and carry on currencies lost money after 2010 (reported only). The rule was fixed without using this.
-- *Few currencies early.* Until 1988 there are four, until 1996 five. The ranks then mean little, and one currency can carry the result.
+- *Few currencies early.* Until 1988 there are four, until mid-1998 five (the middle one is not held). The ranks then mean little, and one currency can carry the result.
 - *Hindsight in the markets.* The list is what one trader follows today; the legacy currencies of the euro are missing.
 - *Revised prices.* Consumer prices are today's version, not the first published one. For yearly price levels the revisions are small against
   exchange rates. Germany stands for the whole euro area.
-- *Pegs and crises.* Brazil until January 1999 was pegged; it has a value only from 2000.
+- *Brazil* got new money in July 1994. Its real rate is used only from April 1996, when the known price level (1995) is the first one wholly after the
+  reform, so its first position comes in autumn 2001. Mexico's high inflation of 1995 reaches the price level up to 15 months late.
+- *Not only value.* The alpha does not control for carry or trend in currencies, so a PASS could partly come from these.
+- *Costs* use the spreads of 2024 and are mostly at the floor of 1 bp; for emerging markets in a crisis that is optimistic. The gate at twice the
+  costs stays.
 - *No way to trade it.* The platform has no futures broker, no short selling and no limits for it. A PASS would lead to owner decisions, not to orders.
+
+**Review** (2026-12-29, before registration). First pass: no critical or high finding, 4 medium (Brazil's currency reform inside the price level, a
+dataset id that depended on the processor, gaps in the tests, a style error) and 4 low ones, fixed or disclosed above.

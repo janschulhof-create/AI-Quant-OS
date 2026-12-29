@@ -27,3 +27,38 @@ PASS would not be out-of-sample evidence, and the platform cannot trade currency
 
 The digest was computed on a second machine before the registration, and matches. No strategy return had been computed on this dataset
 when this file was committed.
+
+## Result
+**NO TRADE: the hypothesis is REJECTED.** Evaluated once on the owner's laptop, 2026-12-29T17:09:16Z, exit 0, after the registration was in
+git (`a7448cc`).
+
+| Measure of `currency_value` | Result | Needed |
+|---|---|---|
+| Gated Sharpe | 0.39 | 1.0 |
+| Deflated Sharpe | 0.795 | 0.95 |
+| Alpha per year | 3.6 %, t 2.38, p 0.0087 | p at most 0.00062 |
+| Alpha per half | 5.3 % (t 2.93), then -0.6 % (t -0.23) | second half above 0 |
+| Sharpe per half (to 2009, from 2010) | 0.52, then 0.12 | both above 0: passed |
+| Net return at twice the costs | 228 % over 44 years | above 0: passed |
+| Profit factor | 1.63 | 1.3: passed |
+| Net return, max drawdown | 340 % in total over 44 years, -37 % | net return above 0: passed |
+| Share of the five best trades | 30 % of 264 trades | at most 60 %: passed |
+| The same currencies always long, no costs | Sharpe -0.07 | soft gate, passed |
+| US stock market | Sharpe 0.50 | soft gate, missed |
+
+Failed hard gates: sharpe, deflated_sharpe, alpha_after_market, alpha_second_half. The other seven passed. Returns are historical simulations after the
+costs of section 15, in excess of T-bills.
+
+### Reading
+- **It behaved as published, and that is too little.** The Sharpe of 0.39 is close to the 0.4 to 0.5 reported for this effect.
+- **Almost all of it is from before 2010.** Since then the alpha is slightly negative and not distinguishable from zero.
+- **Costs are not the problem here.** The rule still earns at five times the costs. This differs from v2-005 and v2-006.
+- **The five-year window matters.** With 75 % and 125 % of it the Sharpe is 0.16 and 0.34 (stability gate passed, both positive).
+- The rule is not tested again or changed on this history.
+
+### Ledger and integrity
+- `study_started`: seq 11747, record hash `da47c6a42bcacd64f99311db82a84a1ca8031aa065167062aad90693643d8e0b`.
+- `study_result`: seq 11748, record hash `06aa2a8c115c03a3dfc97c8ba50dccd333f7162d25340432f0948ecac8c5276f`.
+- Full result: `reports/study_v2_007_result.json` on the laptop, SHA-256 `2e9c15635c94d4bee974be9db0c83215cdee7c607c14ed28470a62d639fe3c4e`.
+  The file is not in this repository yet; adding it waits for the owner's approval. The numbers above were copied from its text.
+- After the run: ledger chain OK (11,748 records), 0 holdout accesses, kill switch unchanged, services healthy.

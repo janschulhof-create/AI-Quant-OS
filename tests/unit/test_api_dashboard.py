@@ -428,3 +428,10 @@ def test_operations_shows_guardian_live_checks_and_last_run_alerts(env):
     alerts = c.get("/api/command-center", headers=h).json()["alerts"]
     assert any(a["kind"] == "guardian:market_data" and a["severity"] == "critical" for a in alerts)
     assert any(a["kind"] == "task_failed" for a in alerts)
+
+
+def test_market_holding_needs_login_and_is_labelled(env):
+    c = env["client"]
+    assert c.get("/api/holding").status_code == 401
+    d = c.get("/api/holding", headers=_login(c, "vera")).json()
+    assert d["started"] is False and "not a validated strategy" in d["label"]

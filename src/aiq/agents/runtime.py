@@ -262,6 +262,12 @@ def build_runtime(settings: Settings | None = None, provider: Provider | None = 
         return HandlerResult(SlotSteward(loop, settings.config_dir).run())
     handlers["strategy_replacement"] = strategy_replacement
 
+    def market_holding(task: TaskRow) -> HandlerResult:
+        """Paper calculation that holds the market; outside strategies, orders and the risk engine."""
+        from ..portfolio.holding import run_scheduled
+        return HandlerResult(run_scheduled(settings, sf))
+    handlers["market_holding"] = market_holding
+
     def periodic_reports(task: TaskRow) -> HandlerResult:
         from ..monitoring.reports import builder_for, generate_due
         written = generate_due(builder_for(settings, sf.kw["bind"]), settings.reports_dir / "periodic")

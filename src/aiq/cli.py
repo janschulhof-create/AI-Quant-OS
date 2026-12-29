@@ -158,6 +158,8 @@ def main(argv: list[str] | None = None) -> int:
     db.add_argument("--stage", default=None, help="record-failure: the failed step of dr_drill.sh")
     db.add_argument("--keep-daily", type=int, default=7)
     db.add_argument("--keep-weekly", type=int, default=4)
+    ho = sub.add_parser("holding", help="market holding account (paper calculation, not a strategy): status | step")
+    ho.add_argument("action", choices=["status", "step"])
     a = ap.parse_args(argv)
     # Secrets: gitignored .env (never overrides real environment variables), then redact secrets in every log line.
     from .agents.credentials import install_log_redaction, load_dotenv
@@ -434,6 +436,12 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(promotion_decisions(make_session_factory(s.database_url), a.strategy_id), indent=2,
                          default=str))
         return 0
+    elif a.cmd == "holding":
+        from .portfolio.holding import HoldingAccount, run_scheduled
+        from .registry.db import make_session_factory
+        sf = make_session_factory(s.database_url)
+        out = run_scheduled(s, sf) if a.action == "step" else HoldingAccount(sf, s.config_dir).status()
+        print(json.dumps(out, indent=2, default=str))
     elif a.cmd == "intel":
         return _intel_cli(s, a)
     elif a.cmd == "provenance":

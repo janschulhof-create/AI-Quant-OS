@@ -12,6 +12,10 @@ export function usd(v: unknown, digits = 2): string {
     : dash;
 }
 
+export function czk(v: unknown): string {
+  return typeof v === "number" && Number.isFinite(v) ? `${v.toLocaleString("en-US", { maximumFractionDigits: 0 })} CZK` : dash;
+}
+
 /** `v` is a fraction (0.05 = 5 %). */
 export function pct(v: unknown, digits = 2): string {
   return typeof v === "number" && Number.isFinite(v) ? `${(v * 100).toFixed(digits)} %` : dash;

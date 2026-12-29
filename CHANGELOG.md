@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Market holding account: paper calculation of 60 % world equities and 40 % CZK cash, outside the strategy registry, orders and risk
+  engine (`docs/MARKET_HOLDING.md`, migration 0015, dashboard page, monthly report section, `aiq holding`).
 - PR #42 squash `7c1ef71`. Study v2-007 evaluated once: 0 of 1 passed, NO TRADE (`docs/evidence/STUDY_V2_007.md`)
 - Study v2-007 prepared: currency value by real exchange rates, 13 currency futures, 1 hypothesis (`docs/STUDY_PROTOCOL_V2.md`
   section 15); reader for exchange rates and consumer prices as known on each day.

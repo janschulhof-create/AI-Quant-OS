@@ -122,6 +122,19 @@ class ReportBuilder:
                                                            "notional": r["notional"]} for r in f}
         return out
 
+    def holding(self, p: Period) -> dict:
+        """Market holding account (paper calculation in CZK): its own section, never mixed with strategy performance."""
+        if not self._has("holding_valuations"):
+            return {}
+        # by the time of RECORDING: a price arrives after its day, and a report is written once, right after its period
+        rows = [self._q("SELECT price_day, value_czk, cash_czk, equity_target, pending FROM holding_valuations "
+                        "WHERE ts < :t ORDER BY seq DESC LIMIT 1", t=t) for t in (p.end, p.start)]
+        end, first = rows
+        if not end:
+            return {}
+        out = {**end[0], "equity_share": 1 - end[0]["cash_czk"] / end[0]["value_czk"]}
+        return {**out, "return": end[0]["value_czk"] / first[0]["value_czk"] - 1} if first else out
+
     def _flows(self, account: str, t0, t1) -> list[dict]:
         if not self._has("capital_flows"):
             return []
@@ -260,7 +273,7 @@ class ReportBuilder:
     def build(self, p: Period) -> dict:
         rep = {"period": p.kind, "label": p.label, "start": p.start.isoformat(), "end": p.end.isoformat(),
                "generated_at": self.now_fn().isoformat(),
-               "performance": self.performance(p), "costs": self.costs(p), "risk": self.risk(p),
+               "performance": self.performance(p), "holding": self.holding(p), "costs": self.costs(p), "risk": self.risk(p),
                "research": self.research(p), "operations": self.operations(p),
                "current_health": self.current_health()}
         rep["recommended_actions"] = self.recommendations(rep, p)
@@ -288,6 +301,11 @@ def render_markdown(rep: dict) -> str:
                  + ("" if a["starts_at_boundary"] else "; book started inside the period"))
     for sid, f in (perf.get("fills_by_strategy") or {}).items():
         L.append(f"- fills {sid}: {f['fills']} fills, notional {f['notional']:,.2f}, fees {f['fees']:,.2f}")
+    if h := rep.get("holding"):
+        L += ["", "## Market holding account (paper calculation, not a validated strategy)",
+              f"- {h['price_day']}: value {h['value_czk']:,.0f} CZK"
+              + (f", {h['return']:+.2%} in the period" if "return" in h else "")
+              + f", equities {h['equity_share']:.1%} (target {h['equity_target']:.0%}), trade due: {h['pending'] or 'none'}"]
     L += ["", "## Costs"]
     llm = costs.get("llm")
     if llm is not None:

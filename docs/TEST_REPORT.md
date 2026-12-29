@@ -1,6 +1,9 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-29. Market holding account (branch `claude/project-thread-1viofr`, on main `3429706`): `uv run pytest` on PostgreSQL 16 in four parallel parts at `a563428`: **885 passed, 5 skipped, 1 failed**. The failure (`test_drill_backs_up_restores_verifies_drops_and_records`) found a scratch database it did not expect, probably of an earlier, stopped run on the same server; the file passes alone (7 passed). New `tests/unit/test_holding.py` (34, SYNTHETIC prices), one dashboard test; ruff and bandit clean, frontend build OK. The skips include the real-data tests, datasets were not built in the container.
+
+## Run before that
 - Date: 2026-12-27. Study protocol v2 (branch `claude/project-thread-1wzbds`, on main `67c9005`): `uv run pytest` on PostgreSQL 16 + real datasets in three parallel parts at `c03dc70`: **775 passed, 2 skipped, 0 failed** (skips: the 2 opt-in real Claude API tests). After the review fixes `tests/unit/test_study_v2.py` (29, SYNTHETIC data) was re-run and passed; CI runs the whole suite on the PR head.
 
 ## Run before that

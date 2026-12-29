@@ -3,6 +3,7 @@
 147 of the 252 price files of the pinned commit. Decided before any return was computed. Cost: median over all days, at today's spread and
 commission, without the higher factors for early years. Where several reasons apply, the first one is shown. Where a market has several
 contracts, one was taken by hand, without comparing returns: usually the one with the longest file.
+The cut-off of 783 days (three years) was written down after the first version of the list and changed it only by adding `CHEESE`.
 
 | File | First price from 1975 | Days | Cost (bps) | Reason |
 |---|---|---|---|---|

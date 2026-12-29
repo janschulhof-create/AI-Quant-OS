@@ -192,6 +192,8 @@ def test_frozen_and_pegged_markets_never_dominate():
     assert w.abs().max().max() <= 1.0
     tight = CFG5.model_copy(update={"execution": CFG5.execution.model_copy(update={"max_market": 0.05})})
     assert ps._all_long(ps.Signals(p, tight), HYP.params).abs().max().max() == pytest.approx(0.05)
+    small = CFG5.model_copy(update={"execution": CFG5.execution.model_copy(update={"max_gross": 0.5})})
+    assert ps._all_long(ps.Signals(p, small), HYP.params).abs().sum(axis=1).max() == pytest.approx(0.5)
 
 
 def test_a_market_that_ends_is_closed_at_its_last_price_with_costs():

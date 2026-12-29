@@ -416,7 +416,7 @@ indices, pass the unchanged gates? Owner's request of 2026-12-29. Configuration:
 
 **Data.** 105 futures markets of the public pysystemtrade repository, one pinned commit, checked by one digest over all files
 (`docs/DATA_SURVEY_2026-12-29.md`). Prices run from 1975 to March 2024, so nothing of the sealed holdout exists in them; the reader
-refuses it anyway. 20 markets have a year of history in 1980, 32 in 1990, 45 in 2000, 73 in 2010 and 104 in 2024 (without the rouble).
+refuses it anyway. 20 markets have a year of history in 1980, 32 in 1990, 45 in 2000, 72 in 2010 and 104 in 2024 (without the rouble).
 - *Return:* change of the back-adjusted price divided by the price of the held contract the day before. Rolls earn nothing. It is an excess
   return, because a future needs no purchase price.
 - *Carry:* price difference between two contracts of the same time stamp, per year and per price.
@@ -432,8 +432,10 @@ refuses it anyway. 20 markets have a year of history in 1980, 32 in 1990, 45 in 
 4. Size: equal risk per group of markets, equal risk per market inside it (65-day volatility), then the whole portfolio scaled to 10 %
    volatility a year from the last 261 days, with contract values of at most 6 times equity in total and once equity per market.
 5. Guards against prices that are quiet but not safe: a market is left out while its price stood still on more than half of the last 65
-   days, and its volatility counts as at least half of that of the last three years. Without them a dead contract (ethanol from 2021) and
-   pegged currencies would have taken most of the portfolio. The guards were set from position sizes only, never from returns.
+   days, and its volatility counts as at least half of that of the last three years. Without them the always-long
+   portfolio would have held up to 80 % of its positions in a dead contract (ethanol, 2022) and up to 42 % in a pegged currency (Brazil, 1997).
+   The Brazilian real still sits at the limit of once equity for most of 1997. The guards were set from position sizes only, never from
+   returns. They are constants in the code, frozen by its digest, and not varied by the parameter-stability gate.
 
 The parts are the usual ones of the cited papers. They were combined into one rule beforehand, so there is no choice between them later.
 
@@ -477,3 +479,4 @@ Failing on that gate alone is therefore a likely outcome.
 
 **Review** (2026-12-29, before registration). First pass: 1 high finding (frozen and pegged prices, now guarded), 4 medium (pegs, unexplained
 market list, gaps in the tests, wrong statement about dead markets) and 6 low ones, fixed or disclosed above.
+Second pass: approved for registration, 4 low points on wording and one test, settled.

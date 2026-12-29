@@ -36,7 +36,7 @@ with integrity gate (fresh data verified from CI), deployment guide (`docs/evide
 Repository: branch protection on `main` with required checks lint/tests/security/docker (strict), no force pushes
 or deletion: being configured through the owner's own gh session (this environment's proxy refuses settings writes).
 Research: two rules are watched on future data only since 2026-12-28, first yearly report in January 2028 (`STUDY_PROTOCOL_V2.md`
-section 12). On 2026-12-29 the owner asked for one more historical study on as much data as possible: v2-005, futures (section 13),
-waits for the owner's approval.
+section 12). On 2026-12-29 the owner asked for one more historical study on as much data as possible: v2-005, futures (section 13).
+It was evaluated once on 2026-12-29: NO TRADE (`docs/evidence/STUDY_V2_005.md`). The next direction is the owner's choice.
 Constraints: no unnecessary infrastructure, no increase of the approved API spend, real money stays disabled,
 continue after milestones without waiting for a re-request.

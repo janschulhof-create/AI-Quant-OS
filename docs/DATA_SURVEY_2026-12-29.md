@@ -37,4 +37,5 @@ Nothing was computed on returns; only dates, coverage and the odds below.
 - **Odds of the fixed Sharpe gate of 1.0 alone,** if the published size were true and lasting, 45 years, normal approximation: about 0.1 % for 0.5
   and 12 % for 0.8. The other gates, costs and the seventh error budget (p at most 0.0006) lower this further.
 
-**Recommendation:** do not run it. The likely answer is known, and each further study tightens the bar for later ideas.
+**Recommendation:** do not run it. The likely answer is known, and each further study tightens the bar for later ideas. The owner
+decided on 2026-12-29 to prepare the study anyway (v2-007).

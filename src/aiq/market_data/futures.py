@@ -94,12 +94,19 @@ def market(adjusted: bytes, multiple: bytes, first_day: pd.Timestamp) -> pd.Data
     return out
 
 
-def to_panel(frames: dict[str, pd.DataFrame], rates: dict[str, pd.Series], benchmark: pd.Series, cfg: dict) -> Panel:
-    """`frames`: per "Class MARKET" the output of `market`; `rates`: cost per traded dollar; `benchmark`: daily excess return."""
-    if tuple(cfg["extras"]) != EXTRAS:
-        raise ValueError(f"data.extras must be {list(EXTRAS)}")
+def panel_days(frames: dict[str, pd.DataFrame], cfg: dict) -> pd.DatetimeIndex:
     end = max(f.index[-1] for f in frames.values())
-    days = pd.bdate_range(pd.Timestamp(cfg["first_day"], tz="UTC"), end, name="ts")
+    return pd.bdate_range(pd.Timestamp(cfg["first_day"], tz="UTC"), end, name="ts")
+
+
+def to_panel(frames: dict[str, pd.DataFrame], rates: dict[str, pd.Series], benchmark: pd.Series, cfg: dict,
+             more: dict[str, pd.DataFrame] | None = None) -> Panel:
+    """`frames`: per "Class MARKET" the output of `market`; `rates`: cost per traded dollar; `benchmark`: daily excess return;
+    `more`: further inputs with a column per market."""
+    more = more or {}
+    if tuple(cfg["extras"]) != (*EXTRAS, *more):
+        raise ValueError(f"data.extras must be {[*EXTRAS, *more]}")
+    days = panel_days(frames, cfg)
     names = sorted(frames)
 
     def wide(col: str) -> pd.DataFrame:
@@ -113,7 +120,8 @@ def to_panel(frames: dict[str, pd.DataFrame], rates: dict[str, pd.Series], bench
     alive = begun & traded[::-1].cumsum()[::-1].gt(0)
     close = (100 * (1 + ret.fillna(0.0)).cumprod()).where(alive)             # a day without a price keeps the last value
     cost = pd.DataFrame({n: rates[n] for n in names}).reindex(days).ffill().where(alive)
-    extra = {"carry": wide("carry"), "roll": wide("roll").fillna(0.0), "cost": cost, "traded": traded.astype(float)}
+    extra = {"carry": wide("carry"), "roll": wide("roll").fillna(0.0), "cost": cost, "traded": traded.astype(float),
+             **{k: v[names].reindex(days) for k, v in more.items()}}
     volume = pd.DataFrame(UNLIMITED, index=days, columns=names).where(alive)
     level = 100 * (1 + benchmark.reindex(days).fillna(0.0)).cumprod()
     bench = pd.DataFrame({"open": level, "close": level})
@@ -131,7 +139,8 @@ def cost_rate(price: pd.Series, half_spread: float, commission: float, point: fl
     return (rate * factor).clip(lower=cfg["min_cost"])
 
 
-def build(data_dir: Path, cfg: dict, name: str, download: bool = True) -> dict:
+def load_markets(data_dir: Path, cfg: dict, download: bool = True) -> tuple[dict, dict, pd.Series]:
+    """Frames and cost rates per market, and the daily excess return of the US stock market."""
     from . import french
     blobs = _fetch(cfg, data_dir / "raw" / SOURCE, download)
     info = pd.read_csv(io.BytesIO(blobs[CONFIG_FILES[0]])).set_index("Instrument")
@@ -148,7 +157,11 @@ def build(data_dir: Path, cfg: dict, name: str, download: bool = True) -> dict:
                                               float(info.at[m, "Pointsize"]), cfg)
     us = cfg["benchmark_source"]
     blob = french._fetch(us, data_dir / "raw" / french.SOURCE, download)[us["factors_file"]]
-    stocks = french.parse_daily(blob)["Mkt-RF"] / 100
+    return frames, rates, french.parse_daily(blob)["Mkt-RF"] / 100
+
+
+def build(data_dir: Path, cfg: dict, name: str, download: bool = True) -> dict:
+    frames, rates, stocks = load_markets(data_dir, cfg, download)
     panel = to_panel(frames, rates, stocks, cfg)
     return store(panel, data_dir, name, {
         "dataset_id": panel.dataset_id, "source": SOURCE, "instruments": panel.close.shape[1], "days": len(panel.close),

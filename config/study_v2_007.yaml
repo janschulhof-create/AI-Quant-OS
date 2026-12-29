@@ -1,0 +1,82 @@
+# Study v2-007 (protocol: docs/STUDY_PROTOCOL_V2.md section 15): undervalued against overvalued currencies by purchasing power.
+# Owner's choice of 2026-12-29 after v2-006, against the recommendation: the odds of passing are very small. FROZEN once registered.
+# One hypothesis with the published five-year window, nothing tuned. A REPLICATION on published data, not out-of-sample evidence. The
+# platform cannot trade currency futures.
+protocol_version: 2
+study_id: v2-007
+prior_studies:                       # registrations that must be in the ledger
+  v2-001: a0a2454b97840082573087fb5a4834fc3ad65384b8761ace7c050d1ed834f0e1
+  v2-002: 8161016e8f8e59e11a9acba7055018da4c9637dfac496ad54233da249a117332
+  v2-003: b253018429b9568b0ca23b8622facd8ffe730951e1af7999c9365441b70d0c0c
+  v2-004: 71134bfb04bd0d2974540afbe6a592a098163d71d22537e87c50e0d0ac5a1c0f
+  v2-005: abcb2722eca0238820fdb0e0b55ee8f3ebf6e588361b4717152667ffa1e795e6
+  v2-006: 81c6a40d463704a47afd259055dc46cf31d878827b62e8ce07b37ac4bbbba9e4
+data:
+  source: currencies                 # returns: the futures files of v2-005 at the same commit; never committed here
+  commit: bbf5cf823e16be1cca27493a94099eb8cf33f6e7
+  files_sha256: 228b9531d76675b098a22a664817712060af0277edaecfa89bdc868babe0c954
+  price_files:                       # both run into the sealed holdout: later rows are dropped unread, by their date
+    rates: {repo: exchange-rates, commit: d0c1bf78d42daab9d5c57891272efd4489d6827c, path: data/monthly.csv,
+            sha256: dc10cdb91b2cc94694e7eeea01ffb061ceb00201d16cb50eeced80b26f9447ab}      # Federal Reserve H.10, monthly averages
+    cpi: {repo: cpi, commit: 6db3c1161f2eb7132bd56fd5138dd457688565e7, path: data/cpi.csv,
+          sha256: 3af00e391509b7f823f91b262011e89007cd50e5af6f2d5dbc2c4d6584bd899e}        # World Bank, consumer prices per year
+  benchmark_name: us_market          # value-weighted US stock market in excess of T-bills
+  benchmark_source:                  # the file of study v2-003
+    factors_file: F-F_Research_Data_Factors_daily_CSV.zip
+    files: {F-F_Research_Data_Factors_daily_CSV.zip: 2ea687afb4b1b8f75c67bcb8b414a6bc5510e42d36b8671335b0fced2ae3b985}
+  extras: [carry, roll, cost, traded, real_rate]
+  last_month: "2024-03"              # every price file ends in the last week of March 2024
+  first_day: "1971-01-01"
+  max_gap_days: 5                    # not used: a day without a price keeps the last value and nothing is traded on it
+  max_abs_return: 0.5                # a larger daily move stops the build
+  min_cost: 0.0001                   # one basis point of the traded value at least
+  early_cost_factors: {"1993-01-01": 6.0, "2003-01-01": 2.0}    # as in v2-005
+  last_days: {}
+  # Every currency future of v2-005 against the dollar that is quoted in dollars and has a rate of the Federal Reserve. Left out: CLP,
+  # CZK, IRS, PLN, RUR (no such rate), CNH and SGD (quoted the other way round, short), EURCHF, GBPEUR, YENEUR (crosses).
+  markets:
+    FX: [AUD, BRE, CAD, CHF, EUR, GBP, INR, JPY, MXP, "NOK", NZD, SEK, ZAR]
+  countries:                         # names in the two files
+    AUD: {rate: Australia, cpi: Australia}
+    BRE: {rate: Brazil, cpi: Brazil}
+    CAD: {rate: Canada, cpi: Canada}
+    CHF: {rate: Switzerland, cpi: Switzerland}
+    EUR: {rate: Euro, cpi: Germany, before: Germany, conversion: 1.95583}    # the mark until 1998; German prices throughout
+    GBP: {rate: United Kingdom, cpi: United Kingdom}
+    INR: {rate: India, cpi: India}
+    JPY: {rate: Japan, cpi: Japan}
+    MXP: {rate: Mexico, cpi: Mexico}
+    "NOK": {rate: Norway, cpi: Norway}
+    NZD: {rate: New Zealand, cpi: New Zealand}
+    SEK: {rate: Sweden, cpi: Sweden}
+    ZAR: {rate: South Africa, cpi: South Africa}
+evaluation: {start: "1980-01-01", end: "2024-03-22", split_half: "2010-01-01"}   # "second half" = after the main papers' samples
+universe: {top_n: 13, min_names: 4, volume_window_days: 30, min_median_quote_volume: 1, min_age_days: 261}
+execution:
+  rebalance_weekday: null            # decide at the close of the first weekday of a month, fill at the NEXT close with a price
+  fee_bps: 0.0                       # not used: each market has its own cost (data)
+  half_spread_bps: 0.0
+  slippage_bps: 0.0
+  max_participation: 1.0             # not used: no volume in the source
+  rebalance_tolerance: 0.10
+  forced_exit_haircut: 0.0           # not used
+  initial_cash: 100000.0
+  max_gross: 4.0                     # summed contract values at most four times equity
+  max_market: 1.0                    # one contract value at most once equity
+cost_stress_multipliers: [2.0, 3.0, 5.0]         # 2x is a gate, the others are reported only
+statistics:
+  family_alpha: 0.05                 # over ALL v2 studies: study j may spend family_alpha * 6 / (pi^2 * j^2)
+  hac_lags: 10
+  robustness_factors: [0.75, 1.25]
+  periods_per_year: 261
+  factor_lags: 5                     # the markets close at different hours
+  monthly_sharpe: true
+  alpha_by_half: true
+  report_alpha_at_costs: [2.0, 3.0]
+hypotheses:
+  - id: currency_value
+    rule: >-
+      rank currencies by the change of their real exchange rate against the dollar over about five years; long the cheap, short the dear
+      ones, weight by rank and equal risk, whole portfolio at 10 % volatility, adjusted monthly
+    source: "Asness, Moskowitz, Pedersen (2013), Value and momentum everywhere; Menkhoff, Sarno, Schmeling, Schrimpf (2017), Currency value"
+    params: {value_window: 1305, vol_window: 65, portfolio_window: 261, target_vol: 0.1}

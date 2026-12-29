@@ -299,6 +299,18 @@ def _trend_carry(sig: Signals, p: dict) -> pd.DataFrame:
     return _risk_parity(sig, sig.at((_trend_signal(sig, p) + _carry_signal(sig, p)) / 2), p)
 
 
+def _currency_value(sig: Signals, p: dict) -> pd.DataFrame:
+    """Long currencies whose real exchange rate fell over about five years, short those where it rose: ranks from -1 to 1 among
+    the members with a value. The start of the comparison is the mean of one year around the day `value_window` days ago."""
+    real, year = sig.extra["real_rate"], sig.ppy
+    before = real.rolling(year, min_periods=year).mean().shift(int(p["value_window"]) - year // 2)
+    cheap = before - real
+    ok = _with_funding(sig, cheap)
+    rank = cheap.where(ok).rank(axis=1)
+    n = ok.sum(axis=1)
+    return _risk_parity(sig, sig.at((2 * (rank.sub(1)).div((n - 1).where(n > 1), axis=0) - 1).fillna(0.0)), p)
+
+
 def _parts(sig: Signals, p: dict, rule: str) -> dict[str, pd.DataFrame]:
     """Report only: trend alone, carry alone, and the full rule in one group of markets at a time (at its share of the risk).
     For the accounting factors: each kind of factor alone and each region alone."""
@@ -321,14 +333,15 @@ def _all_long(sig: Signals, p: dict) -> pd.DataFrame:
     return _risk_parity(sig, pd.DataFrame(1.0, index=m.index, columns=m.columns), p)
 
 
-LONG_SHORT_RULES = {"futures": "trend_carry", "french_factors": "accounting_factors"}     # data source -> its only rule
-RULES = {"trend_carry": _trend_carry, "accounting_factors": _all_long,
+LONG_SHORT_RULES = {"futures": "trend_carry", "french_factors": "accounting_factors",
+                    "currencies": "currency_value"}      # data source -> its only rule
+RULES = {"trend_carry": _trend_carry, "currency_value": _currency_value, "accounting_factors": _all_long,
          "order_flow": _order_flow, "low_funding": _low_funding, "uncrowded_market": _uncrowded,
          "xs_momentum": _momentum, "xs_momentum_market_filter": _momentum_filtered, "trend_vol_target": _trend,
          "near_high": _near_high, "low_volatility": _low_vol, "vol_managed_market": _vol_managed}
 
 NEEDS = {"order_flow": "taker_buy_quote", "low_funding": "funding", "uncrowded_market": "funding",
-         "trend_carry": "carry"}
+         "trend_carry": "carry", "currency_value": "real_rate"}
 
 
 def target_weights(panel: Panel, cfg: StudyConfig, hyp: Hypothesis, params: dict | None = None,
@@ -430,7 +443,7 @@ def evaluate(panel: Panel, cfg: StudyConfig, gates: dict, ordinal: int = 1, n_hy
         return hac_alpha(r.to_numpy()[lags:], lagged(factors, lags), int(st["hac_lags"]), ppy)
 
     market = sig.index_ret
-    if cfg.data.get("source") == "futures":  # always long, same risk rules, before costs
+    if cfg.data.get("source") in ("futures", "currencies"):  # always long, same risk rules, before costs
         market = run(_all_long(sig, cfg.hypotheses[0].params), 0.0).returns
     elif "world" in panel.benchmark:         # the rule holds no market, so it is compared with the stock markets themselves
         market = panel.benchmark["world"].pct_change(fill_method=None).fillna(0.0)
@@ -530,7 +543,8 @@ def code_digest() -> str:
     from .. import backtesting, market_data
     here = Path(__file__)
     files = [here, *(Path(backtesting.__file__).parent / f for f in ("portfolio.py", "futures.py", "metrics.py", "costs.py")),
-             *(Path(market_data.__file__).parent / f for f in ("panel.py", "binance_vision.py", "french.py", "futures.py"))]
+             *(Path(market_data.__file__).parent / f for f in ("panel.py", "binance_vision.py", "french.py", "futures.py",
+                                                               "currencies.py"))]
     h = hashlib.sha256()
     for f in files:
         h.update(f.name.encode() + b"\0" + f.read_text(encoding="utf-8").encode() + b"\0")

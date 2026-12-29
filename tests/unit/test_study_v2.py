@@ -754,7 +754,7 @@ def test_late_reactions_are_not_mistaken_for_alpha_or_sharpe():
 def test_code_digest_covers_every_data_reader(monkeypatch):
     from pathlib import Path
     base, read = ps.code_digest(), Path.read_text
-    for name in ("french.py", "panel.py", "binance_vision.py", "portfolio.py", "portfolio_study.py"):
+    for name in ("french.py", "panel.py", "binance_vision.py", "futures.py", "portfolio.py", "portfolio_study.py"):
         monkeypatch.setattr(Path, "read_text", lambda self, *a, _n=name, **k: read(self, *a, **k) + "#" * (self.name == _n))
         assert ps.code_digest() != base, name
 

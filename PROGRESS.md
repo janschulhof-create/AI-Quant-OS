@@ -1,10 +1,11 @@
 # PROGRESS
 
-_Last updated: 2026-12-28 (failed Claude calls)_
+_Last updated: 2026-12-29 (study v2-005 prepared)_
 
 ## Completed (verified by tests or runs)
+- [x] Study v2-005 prepared, NOT registered or run: trend and carry on 104 futures markets since 1980, long and short (`docs/STUDY_PROTOCOL_V2.md` section 13); data survey (`docs/DATA_SURVEY_2026-12-29.md`). Pending: owner approval of merge, laptop update and one evaluation
 - [x] Failed Claude calls: 15 failures since 2026-12-19 traced to output limits (11) and unenforced schema limits (4), fixed with regression tests (`docs/evidence/LLM_OUTPUT_FAILURES_2026-12-28.md`). Pending: confirm on the laptop after merge, no real call was possible from the development container
-- [x] Forward watch of two rules defined and frozen, first report January 2028 (`docs/STUDY_PROTOCOL_V2.md` section 12)
+- [x] Forward watch of two rules defined and frozen by PR #36 (squash `2d13a56`, tested `98c99aa`), first report January 2028 (`docs/STUDY_PROTOCOL_V2.md` section 12)
 - [x] Study v2-004 registered (`docs/evidence/STUDY_V2_004.md`; momentum outside the US, 1 hypothesis) and evaluated once on 2026-12-28: 0 of 1 passed, NO TRADE
 - [x] Study v2-003 registered (`docs/evidence/STUDY_V2_003.md`; 49 US industry portfolios, 2 hypotheses) and evaluated once on 2026-12-28: 0 of 2 passed, NO TRADE
 - [x] Study v2-002 registered (`docs/evidence/STUDY_V2_002.md`; order flow, funding rates, 100 coins) and evaluated once on 2026-12-28: 0 of 3 passed, NO TRADE

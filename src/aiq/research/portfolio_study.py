@@ -22,6 +22,7 @@ from scipy import stats
 from sqlalchemy import select
 
 from ..backtesting.costs import CostModel
+from ..backtesting.futures import run_futures
 from ..backtesting.metrics import deflated_sharpe, max_drawdown, sharpe
 from ..backtesting.portfolio import PortfolioResult, run_portfolio
 from ..config import load_yaml
@@ -58,6 +59,7 @@ class Execution(_Strict):
     rebalance_tolerance: float = Field(ge=0, lt=1)
     forced_exit_haircut: float = Field(ge=0, le=1)
     initial_cash: float = Field(gt=0)
+    max_gross: float | None = Field(default=None, gt=0)    # futures only: limit of the summed absolute weights
 
 
 class Hypothesis(_Strict):
@@ -84,6 +86,10 @@ class StudyConfig(_Strict):
         return int(self.statistics.get("periods_per_year", PPY))
 
     @property
+    def futures(self) -> bool:
+        return self.data.get("source") == "futures"
+
+    @property
     def benchmark(self) -> str:
         return str(self.data.get("benchmark_name", "btc"))
 
@@ -98,6 +104,8 @@ class StudyConfig(_Strict):
         earlier = {f"v2-{n:03d}" for n in range(1, int(self.study_id[3:]))}
         if set(self.prior_studies) != earlier:
             raise ValueError(f"{self.study_id} must name the registration of every earlier study: {sorted(earlier)}")
+        if self.futures != (self.execution.max_gross is not None) or self.futures != (ids == ["trend_carry"]):
+            raise ValueError("futures data, execution.max_gross and the rule trend_carry belong together")
         if self.evaluation["end"][:7] > self.data["last_month"] or self.data["last_month"] >= "2025-01":
             raise ValueError("a study never reaches into the sealed holdout (2025-01-01 ->)")
         return self
@@ -111,7 +119,7 @@ class Signals:
         u = cfg.universe
         self.close = panel.close
         self.quote_volume, self.extra = panel.quote_volume, panel.extra
-        self.min_names = u.min_names
+        self.min_names, self.max_gross = u.min_names, cfg.execution.max_gross
         self.has_bar = panel.close.notna()
         self.filled = panel.close.ffill(limit=int(cfg.data["max_gap_days"]))
         self.ret = self.filled.pct_change(fill_method=None)
@@ -241,11 +249,63 @@ def _uncrowded(sig: Signals, p: dict) -> pd.DataFrame:
     return _equal_weight(sig).mul((typical < p["max_carry"]).loc[sig.decisions].astype(float), axis=0)
 
 
-RULES = {"order_flow": _order_flow, "low_funding": _low_funding, "uncrowded_market": _uncrowded,
+def _risk_parity(sig: Signals, signal: pd.DataFrame, p: dict, max_gross: float) -> pd.DataFrame:
+    """Signed weights: every group of markets (first word of the name) gets the same risk, every market in it an equal part, times
+    its signal; then all are scaled so that the trailing volatility of these weights equals `target_vol`, within `max_gross`."""
+    vol = sig.at(sig.vol(int(p["vol_window"])))
+    use = sig.at(sig.members) & (vol > 0)
+    group = pd.Index([c.split()[0] for c in use.columns])
+    base = pd.DataFrame(0.0, index=use.index, columns=use.columns)
+    for g in group.unique():
+        inside = use & (group == g)
+        base += (1 / vol).where(inside).div(inside.sum(axis=1).where(lambda x: x > 0), axis=0).fillna(0.0)
+    w = (base * signal.where(use)).fillna(0.0).to_numpy(copy=True)
+    r, n = np.nan_to_num(sig.ret.to_numpy()), int(p["portfolio_window"])
+    for i, day in enumerate(use.index):
+        t = sig.ret.index.get_loc(day)
+        sd = float((r[t + 1 - n:t + 1] @ w[i]).std(ddof=1)) * math.sqrt(sig.ppy) if t + 1 >= n else 0.0
+        gross = float(np.abs(w[i]).sum())
+        w[i] *= min(p["target_vol"] / sd, max_gross / gross) if sd > 0 else 0.0
+    return pd.DataFrame(w, index=use.index, columns=use.columns)
+
+
+def _trend_signal(sig: Signals, p: dict) -> pd.DataFrame:
+    """Mean sign of three past returns: -1, -1/3, 1/3 or 1."""
+    return sum(np.sign(sig.momentum(int(p[k]))) for k in ("trend_short", "trend_medium", "trend_long")) / 3
+
+
+def _carry_signal(sig: Signals, p: dict) -> pd.DataFrame:
+    """Sign of the mean carry of the last year (a full year, so seasons cancel); 0 while under a tenth of its days are known."""
+    n = int(p["carry_window"])
+    return np.sign(sig.extra["carry"].clip(-1, 1).rolling(n, min_periods=math.ceil(0.1 * n)).mean()).fillna(0.0)
+
+
+def _trend_carry(sig: Signals, p: dict) -> pd.DataFrame:
+    return _risk_parity(sig, sig.at((_trend_signal(sig, p) + _carry_signal(sig, p)) / 2), p, sig.max_gross)
+
+
+def _parts(sig: Signals, p: dict) -> dict[str, pd.DataFrame]:
+    """Report only: trend alone, carry alone, and the full rule in one group of markets at a time (at its share of the risk)."""
+    trend, carry = _trend_signal(sig, p), _carry_signal(sig, p)
+    full = _trend_carry(sig, p)
+    group = pd.Index([c.split()[0] for c in full.columns])
+    out = {"trend": _risk_parity(sig, sig.at(trend), p, sig.max_gross),
+           "carry": _risk_parity(sig, sig.at(carry), p, sig.max_gross)}
+    return out | {f"only {g}": full.mul((group == g).astype(float), axis=1) for g in group.unique()}
+
+
+def _all_long(sig: Signals, p: dict) -> pd.DataFrame:
+    """Benchmark of `trend_carry`: the same construction, always long every market."""
+    m = sig.at(sig.members)
+    return _risk_parity(sig, pd.DataFrame(1.0, index=m.index, columns=m.columns), p, sig.max_gross)
+
+
+RULES = {"trend_carry": _trend_carry, "order_flow": _order_flow, "low_funding": _low_funding, "uncrowded_market": _uncrowded,
          "xs_momentum": _momentum, "xs_momentum_market_filter": _momentum_filtered, "trend_vol_target": _trend,
          "near_high": _near_high, "low_volatility": _low_vol, "vol_managed_market": _vol_managed}
 
-NEEDS = {"order_flow": "taker_buy_quote", "low_funding": "funding", "uncrowded_market": "funding"}
+NEEDS = {"order_flow": "taker_buy_quote", "low_funding": "funding", "uncrowded_market": "funding",
+         "trend_carry": "carry"}
 
 
 def target_weights(panel: Panel, cfg: StudyConfig, hyp: Hypothesis, params: dict | None = None,
@@ -333,6 +393,8 @@ def evaluate(panel: Panel, cfg: StudyConfig, gates: dict, ordinal: int = 1, n_hy
     ppy, bench = cfg.ppy, cfg.benchmark
 
     def run(w: pd.DataFrame, k: float = 1.0) -> PortfolioResult:
+        if cfg.futures:
+            return run_futures(panel, w, start, end, k, ex.initial_cash, ex.max_gross, ex.rebalance_tolerance, ppy)
         return run_portfolio(panel, w, start, end, costs.scaled(k), ex.initial_cash, ex.max_participation,
                              ex.rebalance_tolerance, ex.forced_exit_haircut, ppy)
 
@@ -344,6 +406,8 @@ def evaluate(panel: Panel, cfg: StudyConfig, gates: dict, ordinal: int = 1, n_hy
         return hac_alpha(r.to_numpy()[lags:], lagged(factors, lags), int(st["hac_lags"]), ppy)
 
     market = sig.index_ret
+    if cfg.futures:                          # all markets, always long, same risk rules, before costs
+        market = run(_all_long(sig, cfg.hypotheses[0].params), 0.0).returns
     btc = panel.benchmark["close"].pct_change(fill_method=None).fillna(0.0)
     rows: dict[str, dict] = {}
     for hyp in cfg.hypotheses:
@@ -387,6 +451,13 @@ def evaluate(panel: Panel, cfg: StudyConfig, gates: dict, ordinal: int = 1, n_hy
             inside = run(_momentum_within_groups(sig, hyp.params)).returns
             extra["within_groups"] = {"sharpe": sharpe(inside.to_numpy(), ppy),
                                       "alpha": alpha_of(inside, np.column_stack([bt, mk]))}
+        if st.get("report_parts"):                 # which half of trend_carry earned it, and in which group of markets
+            parts = {}
+            for name, wp in _parts(sig, hyp.params).items():
+                rp = run(wp).returns
+                parts[name] = {"sharpe": sharpe(rp.to_numpy(), ppy), "alpha": alpha_of(rp, np.column_stack([bt, mk])),
+                               "halves": [sharpe(x.to_numpy(), ppy) for x in (rp[rp.index < half], rp[rp.index >= half])]}
+            extra["parts"] = parts
         if extra:
             rows[hyp.id]["reported_only"] = extra
     alpha = study_alpha(float(st["family_alpha"]), ordinal)
@@ -432,8 +503,8 @@ def evaluate(panel: Panel, cfg: StudyConfig, gates: dict, ordinal: int = 1, n_hy
 def code_digest() -> str:
     from .. import backtesting, market_data
     here = Path(__file__)
-    files = [here, *(Path(backtesting.__file__).parent / f for f in ("portfolio.py", "metrics.py", "costs.py")),
-             *(Path(market_data.__file__).parent / f for f in ("panel.py", "binance_vision.py", "french.py"))]
+    files = [here, *(Path(backtesting.__file__).parent / f for f in ("portfolio.py", "futures.py", "metrics.py", "costs.py")),
+             *(Path(market_data.__file__).parent / f for f in ("panel.py", "binance_vision.py", "french.py", "futures.py"))]
     h = hashlib.sha256()
     for f in files:
         h.update(f.name.encode() + b"\0" + f.read_text(encoding="utf-8").encode() + b"\0")

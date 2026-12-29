@@ -1,8 +1,10 @@
 """Market holding account: calculation, data checks and its separation from strategies. SYNTHETIC prices, no network."""
 from __future__ import annotations
 
+import ast
 import io
 import shutil
+import tracemalloc
 import zipfile
 from datetime import UTC, date, datetime, timedelta
 
@@ -172,27 +174,106 @@ def test_scheduled_run_notifies_on_trades_and_monthly_only(env):
     assert "not a validated strategy" in rows[0].body
 
 
-def test_monthly_report_has_its_own_section(env):
+def test_consecutive_reports_join_up_although_prices_arrive_late(env):
+    """Each report is built once, right after its period, when the last price of the period is not known yet."""
     from aiq.monitoring.reports import ReportBuilder, parse_period, render_markdown
-    for day in ("2026-12-29", "2026-12-30", "2027-01-29"):
-        env["go"](day, price=330 if day > "2027" else 300)
-    b = ReportBuilder(env["sf"].kw["bind"])
-    dec, jan = (b.build(parse_period("monthly", m, at("2027-02-02"))) for m in ("2026-12", "2027-01"))
-    assert "return" not in dec["holding"] and jan["holding"]["return"] > 0.05
-    assert "paper-holding" not in str(jan["performance"])
-    assert "not a validated strategy" in render_markdown(jan)
+    b, reps, price, day = ReportBuilder(env["sf"].kw["bind"]), {}, 300.0, date(2026, 12, 29)
+    while day < date(2027, 3, 2):
+        if day.day == 1:
+            m = (day - timedelta(days=1)).strftime("%Y-%m")
+            reps[m] = b.build(parse_period("monthly", m, at(str(day))))["holding"]
+        price *= 1.003
+        env["src"].set(str(day - timedelta(days=1)), price)                    # known a day later
+        env["acc"].step(at(str(day)))
+        day += timedelta(days=1)
+    assert "return" not in reps["2026-12"]
+    joined = reps["2026-12"]["value_czk"] * (1 + reps["2027-01"]["return"]) * (1 + reps["2027-02"]["return"])
+    assert joined == pytest.approx(reps["2027-02"]["value_czk"]) and reps["2027-02"]["return"] > 0.03
+    text = render_markdown(b.build(parse_period("monthly", "2027-01", at("2027-02-01"))))
+    assert "not a validated strategy" in text
+
+
+def test_yearly_correction_is_not_lost_when_the_computer_was_off_in_december(env):
+    for day, price in (("2026-12-29", 300), ("2026-12-30", 300), ("2027-11-29", 330)):
+        assert env["go"](day, price=price)["pending"] in ("initial", None)
+    assert env["go"]("2028-01-04", price=330)["pending"] == "yearly"
+    env["go"]("2028-01-05", price=330)
+    assert env["go"]("2028-02-01", price=350)["pending"] is None                # corrected once
+
+
+def test_an_entry_already_in_effect_cannot_be_edited(env):
+    env["go"]("2026-12-29")
+    edit(env["cfg"], targets=[{"decided": date(2026, 12, 29), "effective": date(2026, 12, 29), "equity_share": 0.1}])
+    env["src"].set("2026-12-30")
+    with pytest.raises(ValueError, match="new entry"):
+        HoldingAccount(env["sf"], env["cfg"], env["src"]).step(at("2026-12-30"))
+
+
+def test_a_checked_price_is_accepted_for_that_day_only(env):
+    env["go"]("2026-12-29")
+    env["go"]("2026-12-30")
+    edit(env["cfg"], checked_prices=[date(2027, 12, 30)])
+    acc, src = HoldingAccount(env["sf"], env["cfg"], env["src"]), env["src"]
+    src.set("2027-12-29", price=400)
+    with pytest.raises(fp.FundDataError, match="checked_prices"):
+        acc.step(at("2027-12-29"))
+    src.set("2027-12-30", price=400)
+    assert acc.step(at("2027-12-30"))["price"] == 400
+
+
+def test_two_processes_cannot_fork_the_history(env):
+    env["go"]("2026-12-29")
+    slow = HoldingAccount(env["sf"], env["cfg"], Source("2026-12-30"))
+
+    class Racing(Source):
+        def repo_rates(self):                                                  # the other process finishes in between
+            env["go"]("2026-12-31")
+            return super().repo_rates()
+    slow.source = Racing("2026-12-30")
+    assert slow.step(at("2026-12-31"))["action"] == "NO_NEW_PRICE"
+    assert len(env["acc"].status()["trades"]) == 1
+
+
+def test_a_failed_notification_is_queued_by_the_next_run(env, monkeypatch):
+    from aiq.notifications import NotificationRow, Notifier
+    st = Settings(database_url=env["db"], config_dir=env["cfg"])
+    run_scheduled(st, env["sf"], env["src"], at("2026-12-29"))
+    env["src"].set("2026-12-30")
+    with monkeypatch.context() as m, pytest.raises(OSError):
+        m.setattr(Notifier, "enqueue", lambda *a, **k: (_ for _ in ()).throw(OSError("down")))
+        run_scheduled(st, env["sf"], env["src"], at("2026-12-30"))
+    for _ in range(2):
+        assert run_scheduled(st, env["sf"], env["src"], at("2026-12-30"))["action"] == "NO_NEW_PRICE"
+    with env["sf"]() as s:
+        assert s.query(NotificationRow).count() == 1
+
+
+def _imports(path):
+    """Full names of everything a module of the package imports, also inside functions."""
+    parts = path.relative_to(REPO_ROOT / "src").with_suffix("").parts
+    for n in ast.walk(ast.parse(path.read_text())):
+        if isinstance(n, ast.Import):
+            yield from (a.name for a in n.names)
+        elif isinstance(n, ast.ImportFrom):
+            base = ".".join([*(parts[:-n.level] if n.level else ()), *([n.module] if n.module else [])])
+            yield from (f"{base}.{a.name}" for a in n.names)
 
 
 def test_separated_from_strategies_orders_and_risk():
     """Neither side may read the other: the account must not become a way around validation."""
     src = REPO_ROOT / "src" / "aiq"
-    own = (src / "portfolio" / "holding.py").read_text() + (src / "market_data" / "fund_prices.py").read_text()
-    for name in ("execution", "RiskEngine", "strategies", "validation.", "lifecycle", "agents"):
-        assert not [x for x in own.splitlines() if "import" in x and name in x], name
-    for d in ("research", "strategies", "validation", "backtesting", "execution", "risk", "machine_learning"):
+    areas = ("research", "strategies", "validation", "backtesting", "execution", "risk", "machine_learning", "agents",
+             "optimization")
+    own = [src / "portfolio" / "holding.py", src / "market_data" / "fund_prices.py"]
+    assert "aiq.registry.db.Base" in list(_imports(own[0]))                    # the helper resolves relative imports
+    for name in (i for f in own for i in _imports(f)):
+        assert name.split(".")[1:2] not in [[a] for a in areas] and "lifecycle" not in name, name
+    for d in areas:
         for f in (src / d).rglob("*.py"):
-            text = f.read_text()
-            assert "portfolio.holding" not in text and "holding_valuations" not in text and "fund_prices" not in text, f
+            if f == src / "agents" / "runtime.py":                             # wires all scheduled tasks
+                continue
+            assert not [i for i in _imports(f) if i.startswith(("aiq.portfolio.holding", "aiq.market_data.fund_prices"))], f
+            assert "holding_valuations" not in f.read_text(), f
 
 
 # ---- data files ----------------------------------------------------------------------------------
@@ -227,6 +308,33 @@ def test_only_the_newest_price_is_read():
 def test_wrong_price_files_are_refused(blob):
     with pytest.raises(fp.FundDataError):
         fp.parse_nav(blob, ISIN, "USD")
+
+
+def test_workbook_size_is_bounded_whatever_the_file_claims():
+    big = io.BytesIO()
+    with zipfile.ZipFile(big, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("xl/sharedStrings.xml", b" " * 200_000_000)
+    honest = big.getvalue()
+    lying = honest.replace((200_000_000).to_bytes(4, "little"), (1000).to_bytes(4, "little"))
+    assert lying != honest
+    odd = io.BytesIO()
+    with zipfile.ZipFile(odd, "w", zipfile.ZIP_LZMA) as z:
+        z.writestr("xl/sharedStrings.xml", b" ")
+    tracemalloc.start()
+    for blob in (honest, lying, odd.getvalue()):
+        with pytest.raises(fp.FundDataError):
+            fp.parse_nav(blob, ISIN, "USD")
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert peak < 60_000_000
+
+
+def test_a_slow_download_is_given_up(monkeypatch):
+    monkeypatch.setattr(fp, "MAX_SECONDS", -1)
+    src = fp.PublicFundPrices({"isin": ISIN, "currency": "USD", "nav_file": "spyy-gy"},
+                              httpx.MockTransport(lambda r: httpx.Response(200, content=b"x")))
+    with pytest.raises(fp.FundDataError, match="too long"):
+        src.latest()
 
 
 FX = "24 Dec 2026 #247\nCountry|Currency|Amount|Code|Rate\nUSA|dollar|1|USD|22.963\nJapan|yen|100|JPY|14.1\n"

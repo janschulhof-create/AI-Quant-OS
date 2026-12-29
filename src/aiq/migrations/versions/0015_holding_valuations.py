@@ -25,12 +25,14 @@ def upgrade() -> None:
             sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
             sa.Column("ts", sa.DateTime(timezone=True), nullable=False),
             sa.Column("account", sa.String(64), nullable=False),
+            sa.Column("seq", sa.Integer(), nullable=False),
             sa.Column("price_day", sa.Date(), nullable=False),
             *(sa.Column(c, sa.Float(), nullable=False) for c in AMOUNTS),
             sa.Column("pending", sa.String(32), nullable=True),
             sa.Column("config_version", sa.Integer(), nullable=False),
             sa.PrimaryKeyConstraint("id"),
             sa.UniqueConstraint("account", "price_day"),
+            sa.UniqueConstraint("account", "seq"),
         )
     if op.get_bind().dialect.name == "postgresql":
         op.get_bind().exec_driver_sql(

@@ -126,11 +126,10 @@ class ReportBuilder:
         """Market holding account (paper calculation in CZK): its own section, never mixed with strategy performance."""
         if not self._has("holding_valuations"):
             return {}
-        cols = "price_day, value_czk, cash_czk, equity_target, pending"
-        end = self._q(f"SELECT {cols} FROM holding_valuations WHERE price_day < :e ORDER BY price_day DESC LIMIT 1",  # nosec B608
-                      e=p.end.date())
-        first = self._q("SELECT value_czk FROM holding_valuations WHERE price_day < :s ORDER BY price_day DESC LIMIT 1",
-                        s=p.start.date())
+        # by the time of RECORDING: a price arrives after its day, and a report is written once, right after its period
+        rows = [self._q("SELECT price_day, value_czk, cash_czk, equity_target, pending FROM holding_valuations "
+                        "WHERE ts < :t ORDER BY seq DESC LIMIT 1", t=t) for t in (p.end, p.start)]
+        end, first = rows
         if not end:
             return {}
         out = {**end[0], "equity_share": 1 - end[0]["cash_czk"] / end[0]["value_czk"]}

@@ -9,7 +9,9 @@ from __future__ import annotations
 import io
 import math
 import re
+import time
 import zipfile
+import zlib
 from dataclasses import dataclass
 from datetime import date, datetime
 
@@ -22,7 +24,8 @@ FX_URL = (CNB + "/en/financial-markets/foreign-exchange-market/central-bank-exch
           "central-bank-exchange-rate-fixing/daily.txt?date={:%d.%m.%Y}")
 REPO_URL = CNB + "/cs/casto-kladene-dotazy/.galleries/vyvoj_repo_historie.txt"
 MAX_BYTES = 5_000_000            # download
-MAX_UNPACKED = 30_000_000        # one part of the workbook
+MAX_UNPACKED = 5_000_000         # one part of the workbook (about 1 MB in 2026)
+MAX_SECONDS = 120                # one download in total
 MAX_FX_GAP_DAYS = 7              # the bank publishes no rate on weekends and holidays
 _NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 
@@ -54,12 +57,19 @@ def parse_nav(blob: bytes, isin: str, currency: str) -> tuple[date, float]:
     try:
         with zipfile.ZipFile(io.BytesIO(blob)) as z:
             def part(name: str):
-                if z.getinfo(name).file_size > MAX_UNPACKED:
+                if z.getinfo(name).compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                    raise FundDataError(f"{name}: unexpected compression")
+                with z.open(name) as fh:         # bounded read: the size stated in the file is not trusted
+                    data = fh.read(MAX_UNPACKED + 1)
+                if len(data) > MAX_UNPACKED:
                     raise FundDataError(f"{name} is too large")
-                return ElementTree.fromstring(z.read(name))
+                return ElementTree.fromstring(data)
             strings = ["".join(t.text or "" for t in si.iter(f"{_NS}t")) for si in part("xl/sharedStrings.xml")]
             sheet = part("xl/worksheets/sheet1.xml")
-    except (zipfile.BadZipFile, KeyError, ElementTree.ParseError, DefusedXmlException) as exc:
+    except FundDataError:
+        raise
+    except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, KeyError, ElementTree.ParseError,
+            DefusedXmlException) as exc:
         raise FundDataError(f"price file is not readable ({type(exc).__name__})") from None
 
     def cell(c) -> str:
@@ -131,6 +141,7 @@ class PublicFundPrices:
         self.fund, self.transport, self.timeout = fund, transport, timeout
 
     def _get(self, url: str) -> bytes:
+        end = time.monotonic() + MAX_SECONDS
         try:
             with httpx.Client(timeout=self.timeout, follow_redirects=False, transport=self.transport) as client, \
                     client.stream("GET", url) as r:
@@ -141,6 +152,8 @@ class PublicFundPrices:
                     body += chunk
                     if len(body) > MAX_BYTES:
                         raise FundDataError(f"{r.url.host}: answer is too large")
+                    if time.monotonic() > end:
+                        raise FundDataError(f"{r.url.host}: answer takes too long")
                 return body
         except httpx.HTTPError as exc:
             raise FundDataError(f"{httpx.URL(url).host}: {type(exc).__name__}") from None

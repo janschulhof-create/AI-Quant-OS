@@ -18,4 +18,5 @@ fund:                             # its own fee is already inside the published 
   currency: USD
   nav_file: spyy-gy
 max_price_age_days: 10            # older -> error instead of a valuation
+checked_prices: []                # price days a person has checked: the jump limit does not apply to them
 max_jump: 0.25                    # larger change of price or exchange rate since the last valuation -> error

@@ -16,23 +16,29 @@ RAW5, CFG5 = ps.load_study(REPO / "config", "v2-005")
 HYP = CFG5.hypotheses[0]
 
 
-def futures_panel(seed=0, trend=0.0, carry=0.0, start_year=1978, n=60):
+def futures_panel(seed=0, trend=0.0, carry=0.0, start_year=1978, n=60, quiet=False):
     """SYNTHETIC: 60 markets in 6 groups with a common factor per group. trend / carry: yearly Sharpe ratio per market of a drift
-    that flips its sign about once a year / of a premium that the quoted carry shows with noise."""
+    that flips its sign about once a year / of a premium that the quoted carry shows with noise. quiet: see below."""
     rng = np.random.default_rng(seed)
     days = pd.bdate_range(f"{start_year}-01-02", "2024-03-29", tz="UTC", name="ts")
     t = len(days)
     groups = list(CFG5.data["markets"])
-    names = [f"{groups[k % 6]} M{k:02d}" for k in range(n)]
+    member = np.minimum(np.arange(n) % 10, 5)                # unequal groups: the last one holds half of the markets
+    names = [f"{groups[g]} M{k:02d}" for k, g in enumerate(member)]
     common = rng.standard_t(5, (t, 6)) / np.sqrt(5 / 3)
     own = rng.standard_t(5, (t, n)) / np.sqrt(5 / 3)
-    z = 0.55 * common[:, np.arange(n) % 6] + np.sqrt(1 - 0.55 ** 2) * own
+    z = 0.55 * common[:, member] + np.sqrt(1 - 0.55 ** 2) * own
 
     def regime(length):
         return np.sign(rng.normal(size=n)) * np.cumprod(np.where(rng.random((t, n)) < 1 / length, -1, 1), axis=0)
     up, premium = regime(261), regime(1500)
     vol = rng.uniform(0.05, 0.35, n) / np.sqrt(261)
     ret = pd.DataFrame(vol * (z + (trend * up + carry * premium) / np.sqrt(261)), index=days, columns=names)
+    if quiet:                                                # one market freezes with a single tick, one is pegged and then jumps
+        ret.iloc[6000:, 1] = 0.0
+        ret.iloc[7000, 1] = 0.0005
+        ret.iloc[5000:6000, 2] /= 40
+        ret.iloc[6000, 2] = -0.25
     quoted = pd.DataFrame(0.03 * premium + rng.normal(0, 0.1, (t, n)), index=days, columns=names)
     frames, rates = {}, {}
     for k, c in enumerate(names):
@@ -135,7 +141,7 @@ def test_costs_are_scaled_up_for_early_years():
 
 
 def test_build_accepts_only_the_pinned_files_and_the_panel_survives_storage(tmp_path, monkeypatch):
-    cfg = {**CFG5.data, "markets": {"FX": ["AAA"], "Ags": ["BBB"]}}
+    cfg = {**CFG5.data, "markets": {"FX": ["AAA"], "Ags": ["BBB"]}, "last_days": {"AAA": "2020-01-20"}}
     days = pd.bdate_range("2019-12-30", periods=30)
     rows = [(f"{d:%Y-%m-%d} 23:00:00", 99, 20200600, 100 + i, 20200300) for i, d in enumerate(days)]
     adj, mult = files(rows, range(30))
@@ -161,6 +167,8 @@ def test_build_accepts_only_the_pinned_files_and_the_panel_survives_storage(tmp_
     panel = load_panel(tmp_path, "p")
     assert panel.dataset_id == made["dataset_id"] and list(panel.close.columns) == ["Ags BBB", "FX AAA"]
     assert panel.build["data_config"] == cfg
+    assert panel.close["FX AAA"].last_valid_index() == pd.Timestamp("2020-01-20", tz="UTC")
+    assert panel.close["Ags BBB"].last_valid_index() == days[-1].tz_localize("UTC")
 
 
 def test_the_rule_is_causal_within_limits_and_uses_both_directions(noise):
@@ -171,6 +179,44 @@ def test_the_rule_is_causal_within_limits_and_uses_both_directions(noise):
     assert w.abs().sum(axis=1).max() <= CFG5.execution.max_gross + 1e-9
     r = run_futures(noise, w, live.index[0], noise.close.index[-1], 1.0, 1e5, 6.0, 0.1, 261).returns
     assert 0.08 < r.std() * 261 ** 0.5 < 0.12                # the 10 % volatility target is met
+
+
+def test_frozen_and_pegged_markets_never_dominate():
+    p = futures_panel(3, quiet=True)
+    w = ps._all_long(ps.Signals(p, CFG5), HYP.params)
+    frozen, pegged = w.iloc[:, p.close.columns.get_loc("Bonds M01")], w.iloc[:, p.close.columns.get_loc("Stocks M02")]
+    day = p.close.index[p.close.index >= "1978-01-02"]       # the days counted in futures_panel
+    assert (frozen[frozen.index >= day[6070]] == 0).all() and (frozen[frozen.index < day[5900]] > 0).any()
+    calm, later = (float(pegged[(w.index >= day[a]) & (w.index < day[b])].median()) for a, b in ((4500, 5000), (5100, 5500)))
+    assert 0 < later <= 3.5 * calm                           # 40 times quieter, but only about three times the usual size
+    assert w.abs().max().max() <= 1.0
+    tight = CFG5.model_copy(update={"execution": CFG5.execution.model_copy(update={"max_market": 0.05})})
+    assert ps._all_long(ps.Signals(p, tight), HYP.params).abs().max().max() == pytest.approx(0.05)
+
+
+def test_a_market_that_ends_is_closed_at_its_last_price_with_costs():
+    p = tiny([100, 100, 90, np.nan, np.nan], cost=[0.01] * 5)
+    r = play(p, {0: 1.0})
+    assert r.forced_exits == 1 and r.exposure.iloc[-1] == 0
+    assert r.equity.iloc[-1] == pytest.approx(100 - 1 - 10 - 0.9) and r.episodes["pnl"].sum() == pytest.approx(-11.9)
+
+
+def test_alpha_is_measured_against_the_costless_always_long_portfolio_and_the_cost_stress_bites(noise):
+    quick = {**CFG5.statistics, "robustness_factors": [], "report_parts": False, "report_alpha_at_costs": []}
+    cfg = CFG5.model_copy(update={"statistics": {**quick, "robustness_factors": [1.0]}, "cost_stress_multipliers": [2.0]})
+    v = ps.evaluate(noise, cfg, GATES, 5, 13)["hypotheses"]["trend_carry"]
+    sig = ps.Signals(noise, CFG5)
+    start, end = (pd.Timestamp(CFG5.evaluation[k], tz="UTC") for k in ("start", "end"))
+
+    def sim(w, k):
+        return run_futures(noise, w, start, end, k, 1e5, 6.0, 0.1, 261).returns
+    long = sim(ps._all_long(sig, HYP.params), 0.0)
+    assert v["benchmarks"]["universe_sharpe"] == pytest.approx(ps.sharpe(long.to_numpy(), 261))
+    own = sim(ps.target_weights(noise, CFG5, HYP), 1.0)
+    us = noise.benchmark["close"].pct_change().fillna(0.0).loc[own.index]
+    f = ps.lagged(np.column_stack([us, long]), 5)
+    assert v["alpha"]["t"] == pytest.approx(ps.hac_alpha(own.to_numpy()[5:], f, 10, 261)["t"])
+    assert v["cost_stress"]["2.0"] < v["metrics"]["net_return"] - 0.01
 
 
 def test_groups_get_equal_risk_and_the_signals_point_the_right_way(noise):
@@ -189,6 +235,7 @@ def test_groups_get_equal_risk_and_the_signals_point_the_right_way(noise):
 
 def test_futures_settings_belong_together():
     for change in ({"execution": {k: v for k, v in RAW5["execution"].items() if k != "max_gross"}},
+                   {"execution": {k: v for k, v in RAW5["execution"].items() if k != "max_market"}},
                    {"data": {**RAW5["data"], "source": "french_regions"}}):
         with pytest.raises(ValueError, match="belong together"):
             ps.StudyConfig(**{**RAW5, **change})

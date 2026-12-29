@@ -1,4 +1,4 @@
-# Study v2-005 (protocol: docs/STUDY_PROTOCOL_V2.md section 13): trend and carry on 104 futures markets, long and short.
+# Study v2-005 (protocol: docs/STUDY_PROTOCOL_V2.md section 13): trend and carry on 105 futures markets, long and short.
 # Owner's request of 2026-12-29 (another kind of strategy on as much data as possible). FROZEN once registered. One hypothesis, built from
 # published rules with nothing tuned here. Both effects are published on largely the same markets and years: a REPLICATION, not
 # out-of-sample evidence. The platform cannot trade futures: a PASS would first need owner decisions on broker, capital and limits.
@@ -12,7 +12,7 @@ prior_studies:                       # registrations that must be in the ledger
 data:
   source: futures                    # github.com/robcarver17/pysystemtrade, data/futures; read at one commit, never committed here
   commit: bbf5cf823e16be1cca27493a94099eb8cf33f6e7
-  files_sha256: 7be2c02a5b0aa756fcf9c55b9a0e878df8556fb08b1838400006bbe211d8c3dc
+  files_sha256: f6a52e142b9cd154ab619645a89d178f7d473bb9950951b33987919953219983
   benchmark_name: us_market          # value-weighted US stock market in excess of T-bills
   benchmark_source:                  # the file of study v2-003
     factors_file: F-F_Research_Data_Factors_daily_CSV.zip
@@ -24,11 +24,13 @@ data:
   max_abs_return: 0.5                # a larger daily move stops the build
   min_cost: 0.0001                   # one basis point of the traded value at least
   early_cost_factors: {"1993-01-01": 6.0, "2003-01-01": 2.0}    # trading was dearer: 6 times until 1992, twice until 2002
-  # One contract per market. Left out before any return was computed: smaller or duplicate contracts of a listed market, sector indices,
-  # volatility indices, coins, short-term interest rates (EURIBOR, FED, SOFR), files with wrong prices (SUGAR_WHITE 1989, MSCIEAFA
-  # 2010), and markets whose median cost is above 30 bps (OATIES, OJ, WHEAT_ICE, BOVESPA, FTSEINDO, OMX, SMI-MID, STEEL, COAL).
+  last_days: {RUR: "2022-02-28"}     # the rouble ends on the first day after the sanctions, with that day's fall
+  # One contract per market. Every file left out is listed with its reason in docs/evidence/study_v2/v2-005_markets.md. The rules were
+  # fixed before any return was computed: no smaller or duplicate contracts, no baskets, sector or volatility indices, coins or
+  # short-term interest rates, no files with wrong prices, at least 783 days of prices, and a median cost of at most 30 bps at
+  # today's spread (without the early factors).
   markets:
-    Ags: [CANOLA, COCOA, COCOA_LDN, COFFEE, CORN_mini, COTTON2, FEEDCOW, LEANHOG, LIVECOW, MILK, MILLWHEAT, REDWHEAT, RICE, ROBUSTA,
+    Ags: [CANOLA, CHEESE, COCOA, COCOA_LDN, COFFEE, CORN_mini, COTTON2, FEEDCOW, LEANHOG, LIVECOW, MILK, MILLWHEAT, REDWHEAT, RICE, ROBUSTA,
           SOYBEAN_mini, SOYMEAL, SOYOIL, SUGAR11, WHEAT_mini]
     Bonds: [BOBL, BONO, BTP, BTP3, BUND, BUXL, CAD10, CAD5, CH10, GILT, JGB-SGX-mini, KR10, KR3, OAT, SHATZ, US10, US10U, US2, US20,
             US3, US30, US5]
@@ -38,7 +40,7 @@ data:
     Metals: [ALUMINIUM, COPPER, GOLD, IRON, PALLAD, PLAT, SILVER]
     Energy: [BRENT_W, CRUDE_W_mini, ETHANOL, GASOIL, GASOILINE, GAS_US_mini, HEATOIL]
 evaluation: {start: "1980-01-01", end: "2024-03-22", split_half: "2010-01-01"}   # "second half" = after the main papers' samples
-universe: {top_n: 104, min_names: 10, volume_window_days: 30, min_median_quote_volume: 1, min_age_days: 261}
+universe: {top_n: 105, min_names: 10, volume_window_days: 30, min_median_quote_volume: 1, min_age_days: 261}
 execution:
   rebalance_weekday: null            # decide at the close of the first weekday of a month, fill at the NEXT close with a price
   fee_bps: 0.0                       # not used: each market has its own cost (data)
@@ -49,6 +51,7 @@ execution:
   forced_exit_haircut: 0.0           # not used
   initial_cash: 100000.0
   max_gross: 6.0                     # summed contract values at most six times equity
+  max_market: 1.0                    # one contract value at most once equity
 cost_stress_multipliers: [2.0, 3.0, 5.0]         # 2x is a gate, the others are reported only
 statistics:
   family_alpha: 0.05                 # over ALL v2 studies: study j may spend family_alpha * 6 / (pi^2 * j^2)

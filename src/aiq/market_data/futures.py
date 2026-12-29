@@ -141,6 +141,8 @@ def build(data_dir: Path, cfg: dict, name: str, download: bool = True) -> dict:
     for group, markets in cfg["markets"].items():
         for m in markets:
             df = market(blobs[f"adjusted_prices_csv/{m}.csv"], blobs[f"multiple_prices_csv/{m}.csv"], first)
+            if m in cfg["last_days"]:                         # trading was stopped; the move of that last day is still taken
+                df = df[df.index <= pd.Timestamp(cfg["last_days"][m], tz="UTC")]
             frames[f"{group} {m}"] = df
             rates[f"{group} {m}"] = cost_rate(df["price"], float(spread[m]), float(info.at[m, "PerBlock"]),
                                               float(info.at[m, "Pointsize"]), cfg)

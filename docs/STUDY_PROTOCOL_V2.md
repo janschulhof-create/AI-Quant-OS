@@ -414,42 +414,47 @@ date limits of the data) and 4 low ones, all settled above.
 **Question.** Does a published rule of a different kind, long and short across commodities, bonds, currencies, metals, energy and stock
 indices, pass the unchanged gates? Owner's request of 2026-12-29. Configuration: `config/study_v2_005.yaml`. One hypothesis.
 
-**Data.** 104 futures markets of the public pysystemtrade repository, one pinned commit, checked by one digest over all files
+**Data.** 105 futures markets of the public pysystemtrade repository, one pinned commit, checked by one digest over all files
 (`docs/DATA_SURVEY_2026-12-29.md`). Prices run from 1975 to March 2024, so nothing of the sealed holdout exists in them; the reader
-refuses it anyway. 20 markets have a year of history in 1980, 32 in 1990, 45 in 2000, 72 in 2010 and 104 in 2024.
+refuses it anyway. 20 markets have a year of history in 1980, 32 in 1990, 45 in 2000, 73 in 2010 and 104 in 2024 (without the rouble).
 - *Return:* change of the back-adjusted price divided by the price of the held contract the day before. Rolls earn nothing. It is an excess
   return, because a future needs no purchase price.
 - *Carry:* price difference between two contracts of the same time stamp, per year and per price.
-- *Left out before any return was computed*, for reasons listed in the configuration: duplicates, sector and volatility indices, coins,
-  short-term interest rates, two files with wrong prices, nine markets dearer than 30 bps.
+- *Left out before any return was computed:* 147 files, each with its reason in `docs/evidence/study_v2/v2-005_markets.md`: duplicates, baskets,
+  sector and volatility indices, coins, short-term interest rates, two files with wrong prices, less than 783 days of prices, a median cost
+  above 30 bps at today's spread (without the higher factors for early years).
+- *The rouble* ends on 2022-02-28, including that day's fall: afterwards trading was restricted and the prices are not reliable.
 
 **Rule `trend_carry`.** Decided at the close of the first weekday of a month, filled at the next close with a price.
 1. Trend: the mean sign of the returns over 22, 65 and 261 days.
 2. Carry: the sign of the mean carry of the last 261 days.
 3. Signal: half of each, between -1 and 1.
 4. Size: equal risk per group of markets, equal risk per market inside it (65-day volatility), then the whole portfolio scaled to 10 %
-   volatility a year from the last 261 days, with contract values of at most 6 times equity.
+   volatility a year from the last 261 days, with contract values of at most 6 times equity in total and once equity per market.
+5. Guards against prices that are quiet but not safe: a market is left out while its price stood still on more than half of the last 65
+   days, and its volatility counts as at least half of that of the last three years. Without them a dead contract (ethanol from 2021) and
+   pegged currencies would have taken most of the portfolio. The guards were set from position sizes only, never from returns.
 
 The parts are the usual ones of the cited papers. They were combined into one rule beforehand, so there is no choice between them later.
 
 **Costs.** Half of today's bid-ask spread plus commission of each market, in price points, on every trade and twice on every roll. Until
 1992 six times that, until 2002 twice, never below 1 bp. The factors follow the order of magnitude of the cost table in Hurst, Ooi and
-Pedersen; they were set from memory and not checked against the paper. The median is 28 bps in 1980, 11 in 2000 and 2 in 2010.
+Pedersen; they were set from memory and not checked against the paper. The median is about 28 bps in 1980, 10 in 2000 and 2 in 2010.
 
 **Gates.** All of `config/validation.yaml`, unchanged, with the stricter measurement of v2-003 (lower of the daily and the monthly Sharpe).
 - *Alpha* is measured against the US stock market and against the same portfolio held always long (before costs), today and 5 days back.
   Error budget of the fifth study: p at most 0.00122. The deflated Sharpe counts all 13 hypotheses.
 - *Second half* starts in 2010, after the sample of the main trend papers, not in the middle. Its alpha must be positive.
 
-**What to expect** (`scripts/study_v2_005_calibration.py`, SYNTHETIC, 8 runs per row):
+**What to expect** (`scripts/study_v2_005_calibration.py`, SYNTHETIC, 8 runs per row, with one frozen and one pegged market):
 
 | Planted edge | Mean Sharpe | Alpha found | All gates |
 |---|---|---|---|
-| none | -0.21 | 0 of 8 | 0 of 8 |
-| weak | 0.24 | 0 of 8 | 0 of 8 |
-| medium | 0.50 | 6 of 8 | 0 of 8 |
-| strong | 0.81 | 8 of 8 | 1 of 8 |
-| very strong | 1.41 | 8 of 8 | 8 of 8 |
+| none | -0.19 | 0 of 8 | 0 of 8 |
+| weak | 0.18 | 0 of 8 | 0 of 8 |
+| medium | 0.39 | 2 of 8 | 0 of 8 |
+| strong | 0.63 | 8 of 8 | 0 of 8 |
+| very strong | 1.10 | 8 of 8 | 7 of 8 |
 
 The statistics can see an edge from a Sharpe of about 0.5. The binding gate is the fixed Sharpe of 1.0. A
 [2026 preprint](https://arxiv.org/abs/2607.01550) reports, before costs, a Sharpe of 0.70 for a 50-day trend in 1995 to 2009 and 0.40 after.
@@ -457,11 +462,18 @@ Failing on that gate alone is therefore a likely outcome.
 
 **Limits.**
 - *Replication, not out-of-sample.* Both effects were published on largely the same markets and years.
-- *Hindsight in the markets.* The collection holds what one trader follows today. Every contract still trades in 2024; markets that died are
-  missing. For a long-short rule the direction of this bias is unknown.
+- *Hindsight in the markets.* The collection holds what one trader follows today. Markets that
+  died earlier are missing; ethanol and the rouble are the only ones that stopped during the sample. For a long-short rule the direction of this bias is unknown.
 - *Prices.* One price per day at different hours per market; back-adjusted by the collector. On 3.4 % of days a market has no price: it is not
   traded then and its return arrives later. This makes volatility look a little too low.
+- *Single prices.* A few look wrong or are dated a day late (FTSECHINAH 2021-07-21, IRS 2015-12-02; silver, franc and US30 in some years).
+  They are kept: removing prices by eye would be a choice made with hindsight.
+- *Few markets early.* In 1980 there is one bond market and no energy or stock index; one market then carries the risk of its whole group.
+- *Pegs.* The guards shrink a pegged currency's position but do not remove it.
 - *Costs* of the past are estimates, spreads widen in a crisis, and whole contracts, margin calls and currency moves of foreign profits
-  are not modelled. Holding 104 markets in whole contracts needs a large account, much more than coins do.
+  are not modelled. Holding 105 markets in whole contracts needs a large account, much more than coins do.
 - *No way to trade it.* The platform has no futures broker, data feed, paper engine or risk limits for shorts and leverage. A PASS would be
   a research candidate and lead to owner decisions, not to orders.
+
+**Review** (2026-12-29, before registration). First pass: 1 high finding (frozen and pegged prices, now guarded), 4 medium (pegs, unexplained
+market list, gaps in the tests, wrong statement about dead markets) and 6 low ones, fixed or disclosed above.

@@ -60,6 +60,7 @@ class Execution(_Strict):
     forced_exit_haircut: float = Field(ge=0, le=1)
     initial_cash: float = Field(gt=0)
     max_gross: float | None = Field(default=None, gt=0)    # futures only: limit of the summed absolute weights
+    max_market: float | None = Field(default=None, gt=0)   # futures only: limit of one absolute weight
 
 
 class Hypothesis(_Strict):
@@ -104,8 +105,9 @@ class StudyConfig(_Strict):
         earlier = {f"v2-{n:03d}" for n in range(1, int(self.study_id[3:]))}
         if set(self.prior_studies) != earlier:
             raise ValueError(f"{self.study_id} must name the registration of every earlier study: {sorted(earlier)}")
-        if self.futures != (self.execution.max_gross is not None) or self.futures != (ids == ["trend_carry"]):
-            raise ValueError("futures data, execution.max_gross and the rule trend_carry belong together")
+        limits = {self.execution.max_gross is not None, self.execution.max_market is not None}
+        if limits != {self.futures} or self.futures != (ids == ["trend_carry"]):
+            raise ValueError("futures data, their two limits and the rule trend_carry belong together")
         if self.evaluation["end"][:7] > self.data["last_month"] or self.data["last_month"] >= "2025-01":
             raise ValueError("a study never reaches into the sealed holdout (2025-01-01 ->)")
         return self
@@ -119,7 +121,7 @@ class Signals:
         u = cfg.universe
         self.close = panel.close
         self.quote_volume, self.extra = panel.quote_volume, panel.extra
-        self.min_names, self.max_gross = u.min_names, cfg.execution.max_gross
+        self.min_names, self.max_gross, self.max_market = u.min_names, cfg.execution.max_gross, cfg.execution.max_market
         self.has_bar = panel.close.notna()
         self.filled = panel.close.ffill(limit=int(cfg.data["max_gap_days"]))
         self.ret = self.filled.pct_change(fill_method=None)
@@ -249,11 +251,19 @@ def _uncrowded(sig: Signals, p: dict) -> pd.DataFrame:
     return _equal_weight(sig).mul((typical < p["max_carry"]).loc[sig.decisions].astype(float), axis=0)
 
 
-def _risk_parity(sig: Signals, signal: pd.DataFrame, p: dict, max_gross: float) -> pd.DataFrame:
+LONG_WINDOW, LONG_MIN, VOL_FLOOR, MIN_MOVING = 783, 261, 0.5, 0.5     # guards against frozen and pegged prices (_risk_parity)
+
+
+def _risk_parity(sig: Signals, signal: pd.DataFrame, p: dict) -> pd.DataFrame:
     """Signed weights: every group of markets (first word of the name) gets the same risk, every market in it an equal part, times
-    its signal; then all are scaled so that the trailing volatility of these weights equals `target_vol`, within `max_gross`."""
-    vol = sig.at(sig.vol(int(p["vol_window"])))
-    use = sig.at(sig.members) & (vol > 0)
+    its signal; then all are scaled so that the trailing volatility of these weights equals `target_vol`, within `max_gross` and
+    `max_market`. A quiet price is not a safe one: a market whose price stood still on more than half of the days is left out,
+    and its volatility counts as at least half of that of the last three years."""
+    n = int(p["vol_window"])
+    slow = sig.ret.rolling(LONG_WINDOW, min_periods=LONG_MIN).std() * math.sqrt(sig.ppy)
+    vol = sig.at(np.maximum(sig.vol(n), VOL_FLOOR * slow))
+    moving = (sig.ret.fillna(0.0) != 0).rolling(n, min_periods=n).mean() >= MIN_MOVING
+    use = sig.at(sig.members & moving) & (vol > 0)
     group = pd.Index([c.split()[0] for c in use.columns])
     base = pd.DataFrame(0.0, index=use.index, columns=use.columns)
     for g in group.unique():
@@ -265,7 +275,8 @@ def _risk_parity(sig: Signals, signal: pd.DataFrame, p: dict, max_gross: float) 
         t = sig.ret.index.get_loc(day)
         sd = float((r[t + 1 - n:t + 1] @ w[i]).std(ddof=1)) * math.sqrt(sig.ppy) if t + 1 >= n else 0.0
         gross = float(np.abs(w[i]).sum())
-        w[i] *= min(p["target_vol"] / sd, max_gross / gross) if sd > 0 else 0.0
+        w[i] *= min(p["target_vol"] / sd, sig.max_gross / gross) if sd > 0 else 0.0
+    w = np.clip(w, -sig.max_market, sig.max_market)
     return pd.DataFrame(w, index=use.index, columns=use.columns)
 
 
@@ -281,7 +292,7 @@ def _carry_signal(sig: Signals, p: dict) -> pd.DataFrame:
 
 
 def _trend_carry(sig: Signals, p: dict) -> pd.DataFrame:
-    return _risk_parity(sig, sig.at((_trend_signal(sig, p) + _carry_signal(sig, p)) / 2), p, sig.max_gross)
+    return _risk_parity(sig, sig.at((_trend_signal(sig, p) + _carry_signal(sig, p)) / 2), p)
 
 
 def _parts(sig: Signals, p: dict) -> dict[str, pd.DataFrame]:
@@ -289,15 +300,14 @@ def _parts(sig: Signals, p: dict) -> dict[str, pd.DataFrame]:
     trend, carry = _trend_signal(sig, p), _carry_signal(sig, p)
     full = _trend_carry(sig, p)
     group = pd.Index([c.split()[0] for c in full.columns])
-    out = {"trend": _risk_parity(sig, sig.at(trend), p, sig.max_gross),
-           "carry": _risk_parity(sig, sig.at(carry), p, sig.max_gross)}
+    out = {"trend": _risk_parity(sig, sig.at(trend), p), "carry": _risk_parity(sig, sig.at(carry), p)}
     return out | {f"only {g}": full.mul((group == g).astype(float), axis=1) for g in group.unique()}
 
 
 def _all_long(sig: Signals, p: dict) -> pd.DataFrame:
     """Benchmark of `trend_carry`: the same construction, always long every market."""
     m = sig.at(sig.members)
-    return _risk_parity(sig, pd.DataFrame(1.0, index=m.index, columns=m.columns), p, sig.max_gross)
+    return _risk_parity(sig, pd.DataFrame(1.0, index=m.index, columns=m.columns), p)
 
 
 RULES = {"trend_carry": _trend_carry, "order_flow": _order_flow, "low_funding": _low_funding, "uncrowded_market": _uncrowded,

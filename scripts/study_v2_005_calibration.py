@@ -24,7 +24,7 @@ QUICK = CFG5.model_copy(update={"statistics": {**CFG5.statistics, "report_parts"
 def one(job: tuple[str, int]) -> tuple[str, dict]:
     name, seed = job
     trend, carry = CASES[name]
-    return name, ps.evaluate(futures_panel(seed, trend, carry), QUICK, GATES, 5, 13)["hypotheses"]["trend_carry"]
+    return name, ps.evaluate(futures_panel(seed, trend, carry, quiet=True), QUICK, GATES, 5, 13)["hypotheses"]["trend_carry"]
 
 
 def main() -> None:

@@ -54,8 +54,13 @@ def run_futures(panel: Panel, weights: pd.DataFrame, start: pd.Timestamp, end: p
             volume += 2 * float(np.abs(pos[rolled]).sum())
         if equity <= 0:
             raise ValueError(f"the portfolio lost everything on {day.date()}")
-        gone = (pos != 0) & ~listed[i]                       # no price ever again: closed at the last one
+        gone = (pos != 0) & ~listed[i]                       # the market ended: closed at its last price
         for k in np.flatnonzero(gone):
+            fee = abs(pos[k]) * rate[i - 1, k]
+            pnl[k] -= fee
+            equity -= fee
+            paid += fee
+            volume += abs(pos[k])
             pos[k] = 0.0
             ended += 1
             close_episode(k, day)

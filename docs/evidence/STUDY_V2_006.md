@@ -35,3 +35,47 @@ PASS would not be out-of-sample evidence, and the platform can neither trade nor
 
 The digest was computed on a second machine before the registration, and matches. No strategy return had been computed on this dataset
 when this file was committed.
+
+## Result
+**NO TRADE: the hypothesis is REJECTED.** Evaluated once on the owner's laptop, 2026-12-29T16:09:49Z, exit 0, after the registration was in
+git (`21ee749`).
+
+| Measure of `accounting_factors` | Result | Needed |
+|---|---|---|
+| Gated Sharpe | 0.12 | 1.0 |
+| Deflated Sharpe | 0.202 | 0.95 |
+| Profit factor | 1.19 | 1.3 |
+| Net return at twice the costs | -99 % over 60 years | above 0 |
+| Sharpe per half (to 2009, from 2010) | 0.22, then -0.25 | both above 0 |
+| Alpha per year | 2.7 %, t 2.23, p 0.0129 | p at most 0.00084 |
+| Alpha per half | 3.4 % (t 2.37), then 0.4 % (t 0.18) | second half above 0: passed, but not significant |
+| Net return, max drawdown | 48.6 % in total over 60 years, -64 % | net return above 0: passed |
+| Share of the five best trades | 13 % of 489 trades | at most 60 %: passed |
+| World stock market | Sharpe 0.38 | soft gate, missed |
+| US stock market | Sharpe 0.43 | soft gate, missed |
+
+Failed hard gates: sharpe, profit_factor, net_return_2x_costs, deflated_sharpe, both_halves, alpha_after_market. The other five passed. Returns
+are historical simulations after the costs of section 14.
+
+| Reported only | Sharpe | to 2009 | from 2010 |
+|---|---|---|---|
+| only value (HML) | 0.30 | 0.44 | -0.17 |
+| only profitability (RMW) | 0.17 | 0.12 | 0.33 |
+| only investment (CMA) | -0.18 | -0.08 | -0.53 |
+| only US | 0.15 | 0.21 | -0.22 |
+| only Europe | 0.00 | 0.22 | -0.53 |
+| only Japan | -0.14 | -0.09 | -0.24 |
+| only Asia-Pacific | 0.21 | 0.13 | 0.37 |
+
+### Reading
+- **Costs take most of the return.** The alpha falls from 2.7 % to -5.2 % a year at twice the costs, so costs take about 8 % a year. The costs
+  of the early decades are assumptions (section 14). Even so, the study also fails from 2010, when the assumed trading costs are at their lowest.
+- **The new definition of a trade did not decide the result.** The gate that it eases passed, and six other gates failed.
+- **No part is a candidate.** The best reported part has a Sharpe of 0.30. Picking a part now would be selection on seen data.
+- The rule is not tested again or changed on this history.
+
+### Ledger and integrity
+- `study_started`: seq 11744, record hash `c3874ca6c66a132412a0d313df96bb0f1f3f9e2b7de5346e18e49c1c274273cd`.
+- `study_result`: seq 11745, record hash `b660b0c0eb77b782c4de615ff45ebb7636a7f9919b2f1faa5246519e42777622`.
+- Full result: `study_v2/v2-006_result.json`, SHA-256 `ae398bd68b18d9dbbf0c599041d447ce5a40de004d39189d628182142d0740f8`.
+- After the run: ledger chain OK (11,745 records), 0 holdout accesses, kill switch unchanged, services healthy.

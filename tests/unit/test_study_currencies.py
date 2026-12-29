@@ -89,6 +89,7 @@ def test_real_rates_use_only_finished_months_and_published_price_levels():
 
     def yen(rate_month, cpi_year):
         return -np.log(100 + rate_month) + np.log(100 / (100 + cpi_year - 1990))
+    assert real.equals(real.round(12))                       # the dataset id must not depend on the processor
     assert real.at[day("2010-03-31"), "FX JPY"] == pytest.approx(yen(2, 2008))       # prices of 2009 are not out yet
     assert real.at[day("2010-04-01"), "FX JPY"] == pytest.approx(yen(3, 2009))
     assert real.at[day("2010-01-04"), "FX JPY"] == pytest.approx(yen(12, 2008))

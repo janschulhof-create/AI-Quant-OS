@@ -582,7 +582,7 @@ binds in 30 % of the months, and the expected volatility is 7.6 % or more in 95 
 
 **Costs.** As in section 13, never below 1 bp: median 4.5 bps in the 1980s, 1.6 in the 1990s and about 1 since.
 
-**What counts as a trade.** Unchanged since v2-001: a period with the same direction in one market, about 270 of them. No new definition is needed.
+**What counts as a trade.** Unchanged since v2-001: a period with the same direction in one market, about 260 of them. No new definition is needed.
 
 **Gates.** All of `config/validation.yaml`, unchanged, measured as in v2-005.
 - *Alpha* is measured against the US stock market and against the same currencies held always long (before costs), today and 5 days back. Seventh
@@ -600,7 +600,8 @@ currency before costs, with the opposite sign for the dearest one):
 | 0.45 | 0.82 | 8 of 8 | 0 of 8 |
 | 0.6 | 1.08 | 8 of 8 | 6 of 8 |
 
-Published Sharpe ratios of currency value are about 0.4 to 0.5 (read from search extracts, not from the papers), and 0.8 to 0.9 for a version corrected for economic fundamentals, which is not tested here.
+Published Sharpe ratios of currency value are about 0.4 to 0.5, and 0.8 to 0.9 for a version corrected for economic fundamentals, which is not tested here (both
+read from search extracts, not from the papers).
 Failing the Sharpe gate is the likely outcome.
 
 **Limits.**
@@ -619,3 +620,4 @@ Failing the Sharpe gate is the likely outcome.
 
 **Review** (2026-12-29, before registration). First pass: no critical or high finding, 4 medium (Brazil's currency reform inside the price level, a
 dataset id that depended on the processor, gaps in the tests, a style error) and 4 low ones, fixed or disclosed above.
+Second pass: approved for registration once the owner has approved the evaluation; 3 low points, settled.

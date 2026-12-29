@@ -59,6 +59,6 @@ costs of section 15, in excess of T-bills.
 ### Ledger and integrity
 - `study_started`: seq 11747, record hash `da47c6a42bcacd64f99311db82a84a1ca8031aa065167062aad90693643d8e0b`.
 - `study_result`: seq 11748, record hash `06aa2a8c115c03a3dfc97c8ba50dccd333f7162d25340432f0948ecac8c5276f`.
-- Full result: `reports/study_v2_007_result.json` on the laptop, SHA-256 `2e9c15635c94d4bee974be9db0c83215cdee7c607c14ed28470a62d639fe3c4e`.
-  The file is not in this repository yet; adding it waits for the owner's approval. The numbers above were copied from its text.
+- Full result: `study_v2/v2-007_result.json`, SHA-256 `2e9c15635c94d4bee974be9db0c83215cdee7c607c14ed28470a62d639fe3c4e`, identical to the file
+  on the laptop. Published with the owner's approval of 2026-12-29 17:34 UTC.
 - After the run: ledger chain OK (11,748 records), 0 holdout accesses, kill switch unchanged, services healthy.

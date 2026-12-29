@@ -550,3 +550,4 @@ that, so failing the Sharpe gate is the likely outcome.
 
 **Review** (2026-12-29, before registration). First pass: 1 high finding (the definition of a trade needs the owner's decision), 3 medium (borrowing
 fee outside the cost stress, stability gate nearly empty, gaps in the tests) and 6 low ones, fixed or disclosed above.
+Second pass: approved for registration once the owner's yes to the definition of a trade is recorded; 4 low points, settled.

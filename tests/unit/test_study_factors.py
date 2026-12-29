@@ -100,6 +100,19 @@ def test_a_july_replacement_costs_twice_the_rate(noise):
     assert fee[0] == pytest.approx(0.005 * 100 * 42 / 261, rel=0.05) and fee[1] == pytest.approx(2 * fee[0], rel=0.02)
 
 
+@pytest.mark.parametrize("side", [1.0, -1.0])
+def test_the_borrowing_fee_is_taken_from_equity_and_trades_on_both_sides(side, noise):
+    a, b = pd.Timestamp("2010-06-01", tz="UTC"), pd.Timestamp("2011-05-31", tz="UTC")
+    flat = noise.close * 0 + 100
+    p = replace(noise, open=flat, close=flat, extra={**noise.extra, "cost": noise.extra["cost"] * 0})
+    w = pd.DataFrame(0.0, index=[a], columns=flat.columns)
+    w["US HML"] = side
+    r = run_futures(p, w, a, b, 2.0, 100.0, 3.0, 0.1, 261, split_at_roll=True)
+    held = len(noise.close.loc[a:b]) - 2                     # from the day after the fill
+    assert r.equity.iloc[-1] == pytest.approx(100 - 2 * 100 * 0.005 / 261 * held)
+    assert r.costs == pytest.approx(100 - r.equity.iloc[-1]) and r.episodes["pnl"].sum() == pytest.approx(-r.costs)
+
+
 def test_the_world_benchmark_is_the_us_until_the_others_begin():
     r = small().benchmark.pct_change().round(6)
     assert r.loc["1964-07-01", ["close", "world"]].tolist() == [0.01, 0.01]

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- PR #40 squash `02fcef1`. Study v2-006 evaluated once: 0 of 1 passed, NO TRADE (`docs/evidence/STUDY_V2_006.md`)
 - Study v2-006 prepared: stock portfolios built with company accounts, long minus short, 1 hypothesis (`docs/STUDY_PROTOCOL_V2.md`
   section 14). The long-short study backtester can replace a share of a position and end a trade on a roll day.
 - PR #38 squash `e0f64ad`. Study v2-005 evaluated once: 0 of 1 passed, NO TRADE (`docs/evidence/STUDY_V2_005.md`)

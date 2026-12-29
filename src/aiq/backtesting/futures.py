@@ -4,7 +4,8 @@ Timing: target weights decided at the close of day t are traded at the NEXT clos
 old position is held. A weight is the contract value as a share of equity, negative for a short. Between trades the number of
 contracts is constant. Returns are those of the held contract, so equity is in excess of the T-bill rate and idle cash earns
 nothing. Costs: `cost` (share of the traded value) on every trade, and twice on every day the held contract is rolled into
-the next one. Not modelled: whole contracts, margin calls and the currency move on a foreign profit."""
+the next one. An optional `holding` is paid daily on the position. Not modelled: whole contracts, margin calls and the
+currency move on a foreign profit."""
 from __future__ import annotations
 
 import numpy as np
@@ -15,9 +16,11 @@ from .portfolio import PortfolioResult
 
 
 def run_futures(panel: Panel, weights: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp, cost_multiplier: float,
-                initial_cash: float, max_gross: float, rebalance_tolerance: float, periods_per_year: int) -> PortfolioResult:
+                initial_cash: float, max_gross: float, rebalance_tolerance: float, periods_per_year: int,
+                split_at_roll: bool = False) -> PortfolioResult:
     """weights: rows = decision days, columns = markets. Decisions from before `start` are ignored: every run starts flat.
-    An episode is one period with the same direction in one market."""
+    An episode is one period with the same direction in one market; with `split_at_roll` it also ends, and a new one starts, on
+    every roll day. `roll` is the share of the position that is replaced that day (1 for a futures contract)."""
     w = weights.to_numpy(dtype=float)
     if list(weights.columns) != list(panel.close.columns):
         raise ValueError("weights must have the panel's markets as columns")
@@ -26,8 +29,10 @@ def run_futures(panel: Panel, weights: pd.DataFrame, start: pd.Timestamp, end: p
     days = panel.close.index[(panel.close.index >= start) & (panel.close.index <= end)]
     decide = {d: w[i] for i, d in enumerate(weights.index)}
     moves = panel.close.pct_change(fill_method=None).loc[days].fillna(0.0).to_numpy()
-    roll, traded = (panel.extra[k].loc[days].to_numpy(dtype=float) > 0 for k in ("roll", "traded"))
+    roll = np.nan_to_num(panel.extra["roll"].loc[days].to_numpy(dtype=float))
+    traded = panel.extra["traded"].loc[days].to_numpy(dtype=float) > 0
     rate = panel.extra["cost"].loc[days].to_numpy(dtype=float) * cost_multiplier
+    fee_rate = panel.extra["holding"].loc[days].fillna(0.0).to_numpy() * cost_multiplier if "holding" in panel.extra else None
     listed = panel.close.loc[days].notna().to_numpy()
 
     n = moves.shape[1]
@@ -44,14 +49,22 @@ def run_futures(panel: Panel, weights: pd.DataFrame, start: pd.Timestamp, end: p
         gain = pos * moves[i]
         pnl += gain
         equity += float(gain.sum())
-        pos *= 1 + moves[i]
-        rolled = roll[i] & (pos != 0)
-        if rolled.any():
-            fee = np.where(rolled, 2 * np.nan_to_num(rate[i]) * np.abs(pos), 0.0)
+        if fee_rate is not None:                             # paid on the position of the day before
+            fee = fee_rate[i] * np.abs(pos)
             pnl -= fee
             equity -= float(fee.sum())
             paid += float(fee.sum())
-            volume += 2 * float(np.abs(pos[rolled]).sum())
+        pos *= 1 + moves[i]
+        rolled = (roll[i] > 0) & (pos != 0)
+        if rolled.any():
+            fee = 2 * roll[i] * np.nan_to_num(rate[i]) * np.abs(pos)
+            pnl -= fee
+            equity -= float(fee.sum())
+            paid += float(fee.sum())
+            volume += 2 * float((roll[i] * np.abs(pos)).sum())
+            for k in np.flatnonzero(rolled) if split_at_roll else ():
+                close_episode(k, day)
+                opened[k], entry_equity[k] = day, equity
         if equity <= 0:
             raise ValueError(f"the portfolio lost everything on {day.date()}")
         gone = (pos != 0) & ~listed[i]                       # the market ended: closed at its last price

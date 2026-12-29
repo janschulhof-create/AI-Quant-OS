@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- PR #42 squash `7c1ef71`. Study v2-007 evaluated once: 0 of 1 passed, NO TRADE (`docs/evidence/STUDY_V2_007.md`)
 - Study v2-007 prepared: currency value by real exchange rates, 13 currency futures, 1 hypothesis (`docs/STUDY_PROTOCOL_V2.md`
   section 15); reader for exchange rates and consumer prices as known on each day.
 - PR #40 squash `02fcef1`. Study v2-006 evaluated once: 0 of 1 passed, NO TRADE (`docs/evidence/STUDY_V2_006.md`)

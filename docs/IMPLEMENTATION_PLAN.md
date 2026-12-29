@@ -39,6 +39,6 @@ Research: two rules are watched on future data only since 2026-12-28, first year
 section 12). On 2026-12-29 the owner asked for one more historical study on as much data as possible: v2-005, futures (section 13).
 It was evaluated once on 2026-12-29: NO TRADE (`docs/evidence/STUDY_V2_005.md`). The owner then chose one more
 study: v2-006, accounting factors (section 14), evaluated once on 2026-12-29: NO TRADE (`docs/evidence/STUDY_V2_006.md`).
-The owner then chose a study on currencies: v2-007 (section 15), prepared, waits for the owner's approval.
+The owner then chose a study on currencies: v2-007 (section 15), evaluated once on 2026-12-29: NO TRADE (`docs/evidence/STUDY_V2_007.md`).
 Constraints: no unnecessary infrastructure, no increase of the approved API spend, real money stays disabled,
 continue after milestones without waiting for a re-request.

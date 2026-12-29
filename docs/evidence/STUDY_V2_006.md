@@ -77,6 +77,6 @@ are historical simulations after the costs of section 14.
 ### Ledger and integrity
 - `study_started`: seq 11744, record hash `c3874ca6c66a132412a0d313df96bb0f1f3f9e2b7de5346e18e49c1c274273cd`.
 - `study_result`: seq 11745, record hash `b660b0c0eb77b782c4de615ff45ebb7636a7f9919b2f1faa5246519e42777622`.
-- Full result: `reports/study_v2_006_result.json` on the laptop, SHA-256 `ae398bd68b18d9dbbf0c599041d447ce5a40de004d39189d628182142d0740f8`.
-  The file is not in this repository yet; adding it waits for the owner's approval. The numbers above were copied from its text.
+- Full result: `study_v2/v2-006_result.json`, SHA-256 `ae398bd68b18d9dbbf0c599041d447ce5a40de004d39189d628182142d0740f8`, identical to the file
+  on the laptop. Published with the owner's approval of 2026-12-29 16:58 UTC.
 - After the run: ledger chain OK (11,745 records), 0 holdout accesses, kill switch unchanged, services healthy.

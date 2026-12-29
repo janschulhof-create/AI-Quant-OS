@@ -1,9 +1,9 @@
 # PROGRESS
 
-_Last updated: 2026-12-29 (study v2-007 prepared)_
+_Last updated: 2026-12-29 (study v2-007 evaluated)_
 
 ## Completed (verified by tests or runs)
-- [x] Study v2-007 prepared, NOT registered or run: undervalued against overvalued currencies since 1980 (`docs/STUDY_PROTOCOL_V2.md` section 15). Pending: owner approval of merge, laptop update and one evaluation
+- [x] Study v2-007 registered (`docs/evidence/STUDY_V2_007.md`; undervalued against overvalued currencies since 1980) and evaluated once on 2026-12-29: 0 of 1 passed, NO TRADE. PR #42 squash `7c1ef71` (tested `cb0712e`), laptop updated
 - [x] PR #41 (result of v2-006) squash-merged with owner approval (`43758ce`, tested `7aa7dea`)
 - [x] Study v2-006 registered (`docs/evidence/STUDY_V2_006.md`; value, profitability and investment in the US, Europe, Japan and Asia since 1965) and evaluated once on 2026-12-29: 0 of 1 passed, NO TRADE. PR #40 squash `02fcef1` (tested `8f62cd2`), laptop updated
 - [x] PR #39 (result of v2-005) squash-merged with owner approval (`b3b77c2`, tested `232ff7d`)

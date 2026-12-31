@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { login } from "@/lib/api";
+import { safeNext } from "@/lib/next";
 
 export default function LoginPage() {
   const [u, setU] = useState("");
@@ -13,7 +14,7 @@ export default function LoginPage() {
     setErr(null);
     try {
       await login(u, p);
-      window.location.href = "/";
+      window.location.href = safeNext(new URLSearchParams(window.location.search).get("next"));
     } catch (ex: any) {
       setErr(ex?.message || "login failed");
     } finally {

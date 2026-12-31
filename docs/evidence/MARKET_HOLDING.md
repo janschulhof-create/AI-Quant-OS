@@ -22,3 +22,16 @@ Adversarial review of `3b9ac95`: no critical or high finding, 4 medium and 9 low
 report returns by recording time, bounded unpacking of the price file, a way to accept a checked price after a long gap, a
 missing import on SQLite, the yearly correction after a missed December, no silent edit of the share, no forked history, no lost
 notification, a total time limit for downloads. The full test runs after the fixes are in `docs/TEST_REPORT.md`.
+
+## Merge and laptop (2026-12-29 to 2026-12-31)
+PR #44: tested head `b7326eb` (all required checks green), owner approved in writing on 2026-12-29 19:09 UTC, squash-merged as `49a5198`.
+Owner's laptop updated `7c1ef71` -> `49a5198` after a backup (content list and SHA-256 checked, no trial restore), migration 0014 -> 0015,
+all services healthy, kill switch unchanged (HALT_NEW_ORDERS), live trading disabled.
+
+Read from the laptop's database on 2026-12-31: started on price day 2026-12-24 in cash; first calculated purchase 598,492 CZK (83.3155 units)
+at the price of 2026-12-29 (312.066 USD, 23.019 CZK per USD), cost 2,992 CZK, cash 398,995 CZK, value 997,487 CZK. The three daily runs had no error.
+
+## Start page card and sign-in (2026-12-31)
+The owner did not find the account: a link to `/holding/` led to the start page after sign-in, and the start page did not mention it.
+Browser check of the built dashboard with synthetic prices: `/holding/` and `/holding` return there after sign-in, an expired session returns
+to its page, and `next` values pointing elsewhere (`//evil.example/`, `https://evil.example/`, `javascript:`) open the start page.

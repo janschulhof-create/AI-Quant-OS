@@ -3,6 +3,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { getSession, logout, type Session } from "@/lib/api";
+import { loginUrl } from "@/lib/next";
 
 const NAV = [
   ["/", "Command Center"],
@@ -27,7 +28,7 @@ export default function Shell({ children }: { children: ReactNode }) {
     const s = getSession();
     setS(s);
     setReady(true);
-    if (!s && !isLogin) router.replace("/login/");
+    if (!s && !isLogin) router.replace(loginUrl(path));
   }, [path, isLogin, router]);
   if (isLogin) return <>{children}</>;
   if (!ready || !session) return <div className="muted pad">Checking session…</div>;

@@ -1,9 +1,29 @@
 "use client";
+import Link from "next/link";
 import Chart from "@/components/Chart";
 import Table from "@/components/Table";
 import { Badge, Card, Loading, Stat } from "@/components/ui";
-import { num, pct, short, tone, ts, usd } from "@/lib/format";
+import { czk, num, pct, short, tone, ts, usd } from "@/lib/format";
 import { useApi } from "@/lib/useApi";
+
+/** The account that only holds the market; it has its own page and never mixes with the strategies' paper account. */
+function HoldingCard() {
+  const { data: h, error } = useApi("/api/holding", 60000);
+  return (
+    <Card title="Market holding account (paper calculation, no real money)" span={3}>
+      {!h ? <p className="muted">{error ? `Not available: ${error}` : "Loading…"}</p>
+        : !h.started ? <p className="muted">Not started yet; the first daily run records the starting cash.</p> : (
+          <div className="stats">
+            <Stat label="Value" value={czk(h.value_czk)} sub={`price of ${h.price_day}`} />
+            <Stat label={`Since ${h.since}`} value={pct(h.return)} tone={tone(h.return)} sub="before tax" />
+            <Stat label="World equities" value={czk(h.equity_czk)} sub={`${pct(h.equity_share, 1)}, target ${pct(h.equity_target, 0)}`} />
+            <Stat label="Cash" value={czk(h.cash_czk)} sub={h.pending ? "trade due at the next price" : "no trade due"} />
+          </div>
+        )}
+      <Link href="/holding/">Open Market Holding</Link>
+    </Card>
+  );
+}
 
 export default function CommandCenter() {
   const { data: d, error, loading } = useApi("/api/command-center", 20000);
@@ -25,6 +45,7 @@ export default function CommandCenter() {
           sub={`${usd(d.ai.spent_today_usd, 4)} / ${usd(d.ai.daily_cap_usd)} today · ${usd(d.ai.spent_month_usd, 2)} / ${usd(d.ai.monthly_cap_usd)} month`} />
       </div>
       <div className="grid">
+        <HoldingCard />
         <Card title="Paper equity curve (simulated venue)" span={2}>
           <Chart series={[{ name: "equity", points: p.equity_curve, area: true }]} />
         </Card>

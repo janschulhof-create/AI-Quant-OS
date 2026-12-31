@@ -42,7 +42,7 @@ export async function api<T = any>(path: string, init: RequestInit = {}): Promis
   const r = await fetch(path, { ...init, method, headers, credentials: "same-origin", cache: "no-store" });
   if (r.status === 401 && !path.endsWith("/auth/login")) {
     setSession(null);
-    if (!window.location.pathname.startsWith("/login")) window.location.href = loginUrl(window.location.pathname);
+    if (!window.location.pathname.startsWith("/login")) window.location.href = loginUrl();
     throw new ApiError(401, "session expired");
   }
   const body = await r.json().catch(() => ({}));

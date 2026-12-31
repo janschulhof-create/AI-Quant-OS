@@ -20,7 +20,7 @@ export default function Strategies() {
       <h1>Laboratoř strategií</h1>
       <p className="lead">Každá strategie musí projít přísným ověřením, než smí obchodovat aspoň na papíře. Kliknutím otevřeš podrobnosti.</p>
       <div className="stats">
-        {Object.entries(d.by_state).map(([k, v]) => <Stat key={k} label={cs(k)} value={num(v as number, 0)} />)}
+        {Object.entries(d.by_state).map(([k, v]) => <Stat key={k} label={cs(k)} value={<span title={k}>{num(v as number, 0)}</span>} />)}
         <Stat label="Kandidáti z výzkumu" value={num(d.candidates.length, 0)} />
         <Stat label="Strategie napsané AI" value={num(d.ai_strategies.length, 0)} />
         <Stat label="Hlavní strategie" value={num(d.champions.length, 0)} />

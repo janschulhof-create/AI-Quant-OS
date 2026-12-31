@@ -17,26 +17,33 @@ function Budget({ label, spent, cap }: { label: string; spent: number; cap: numb
   );
 }
 
+/** The worst of the checks made now, the last full check (it alone covers data and records in depth) and both record chains. */
+function systemState(o: any) {
+  const all: string[] = Object.values({ ...(o?.guardian?.last_run?.checks || {}), ...(o?.guardian?.live?.checks || {}) }).map((c: any) => c.status);
+  if (o) for (const a of [o.audit.experiment_ledger, o.audit.api_audit]) all.push(a.intact ? "OK" : "CRITICAL");
+  const bad = all.filter((s) => s !== "OK");
+  return { state: bad.includes("CRITICAL") ? "CRITICAL" : bad.length ? "WARN" : "OK", warn: bad.length, count: all.length };
+}
+
 export default function Overview() {
   const hold = useApi("/api/holding", 60000);
   const { data: d, error, loading } = useApi("/api/command-center", 20000);
   const curve = useMemo<Series[]>(() => [{ name: "Hodnota", points: d?.paper.equity_curve || [], area: true }], [d?.paper.equity_curve]);
   const h = hold.data;
-  const ops = useApi("/api/operations", 120000);
-  const checks: any[] = Object.values(ops.data?.guardian?.live?.checks || {});
-  const warn = ops.data ? checks.filter((c) => c.status !== "OK").length : null;
+  const ops = useApi("/api/operations", 300000);
+  const { state, warn, count } = systemState(ops.data);
   return (
     <>
       <h1>Přehled</h1>
-      <p className="lead">Jak si vede účet 60/40 a jestli je systém v pořádku.</p>
+      <p className="lead">Jak si vede účet 60/40 a jestli je systém v pořádku. Účet jen drží trh, není to ověřená strategie.</p>
       {!h ? <Loading error={hold.error} loading={hold.loading} />
         : !h.started ? <p className="muted">Účet 60/40 ještě nezačal. Založí ho první denní výpočet.</p>
           : <HoldingHero d={h} more />}
       {!d ? <Loading error={error} loading={loading} /> : <>
         <div className="section"><h2>Systém</h2></div>
         <div className="stats">
-          <Stat href="/operations/" label="Provoz" value={ops.data ? <Badge v={ops.data.guardian?.live?.overall} /> : "…"}
-            sub={ops.error ? "stav se nepodařilo zjistit" : warn === null ? "zjišťuji" : warn ? `${warn} z ${checks.length} kontrol hlásí potíž` : `${checks.length} kontrol bez potíží`} />
+          <Stat href="/operations/" label="Provoz" value={ops.data ? <Badge v={state} /> : "…"}
+            sub={ops.error ? "stav se nepodařilo zjistit" : !ops.data ? "zjišťuji" : warn ? `${warn} z ${count} kontrol hlásí potíž` : `${count} kontrol bez potíží`} />
           <Stat href="/strategies/" label="Strategie" value={<Badge v={d.system_output} />} sub={d.system_output === "NO TRADE" ? "žádná nesplnila podmínky pro obchodování" : undefined} />
           <Stat href="/risk/" label="Pojistka obchodování" value={<Badge v={d.kill_switch} />} sub="týká se jen strategií" />
           <Stat href="/agents/" label="AI agenti" value={<Badge v={d.ai.state} />} sub={d.ai.reason ? short(d.ai.reason, 60) : undefined} />

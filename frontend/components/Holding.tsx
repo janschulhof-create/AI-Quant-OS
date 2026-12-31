@@ -16,6 +16,7 @@ const crowns = (v: number) => czk(v);
 function nextStep(d: any): string {
   const lo = pct(d.equity_target - d.drift_band, 0), hi = pct(d.equity_target + d.drift_band, 0);
   if (d.pending === "initial") return "Akcie se nakoupí při další zveřejněné ceně fondu.";
+  if (d.pending === "new_target") return "Při další zveřejněné ceně fondu se poměr změní na nový cíl.";
   if (d.pending) return "Při další zveřejněné ceně fondu se poměr srovná zpět na cíl.";
   if (Math.abs(d.equity_share - d.equity_target) > d.drift_band)
     return "Podíl akcií je mimo pásmo. Pokud tam zůstane, srovná se po první ceně příštího měsíce.";
@@ -48,7 +49,7 @@ export function HoldingHero({ d, more = false }: { d: any; more?: boolean }) {
   return (
     <div className="hero">
       <section className="card">
-        <div className="muted">Hodnota účtu 60/40</div>
+        <div className="muted">Hodnota účtu 60/40, před zdaněním</div>
         <div className="big">{czk(d.value_czk)}</div>
         <div className={`delta ${tone(change)}`}>
           {czk(d.value_czk - first.value_czk, true)} ({pct(change, 2, true)}) <span className="muted" style={{ fontWeight: 400 }}>od {day(first.price_day)} do {day(d.price_day)}</span>

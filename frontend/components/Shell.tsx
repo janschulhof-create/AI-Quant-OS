@@ -51,8 +51,8 @@ function Freshness({ path }: { path: string }) {
   useEffect(() => {
     setAt(null); setFailed([]);
     const on = (e: Event) => {
-      const { path: p, ok } = (e as CustomEvent<{ path: string; ok: boolean }>).detail;
-      setFailed((f) => ok ? f.filter((x) => x !== p) : f.includes(p) ? f : [...f, p]);
+      const { path: p, ok } = (e as CustomEvent<{ path: string; ok: boolean | null }>).detail;        // null: no longer shown
+      setFailed((f) => ok !== false ? f.filter((x) => x !== p) : f.includes(p) ? f : [...f, p]);
       if (ok) setAt(new Date().toLocaleTimeString("cs-CZ", { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
     };
     window.addEventListener(NET_EVENT, on);
@@ -87,7 +87,7 @@ export default function Shell({ children }: { children: ReactNode }) {
     setS(s);
     setReady(true);
     setOpen(false);
-    if (!s && !isLogin) router.replace(loginUrl(path));
+    if (!s && !isLogin) router.replace(loginUrl());
   }, [path, isLogin, router]);
   useEffect(() => {
     if (!open) return;
@@ -124,13 +124,14 @@ export default function Shell({ children }: { children: ReactNode }) {
         <div className="wrap">
           <div className="topbar">
             <button className="icon menu" aria-label="Otevřít menu" aria-expanded={open} aria-controls="menu" onClick={() => setOpen(true)}><Icon n="menu" /></button>
-            <span className="badge info" title="Obchody jsou jen vypočtené na skutečných tržních cenách. Skutečné obchodování i plně autonomní režim jsou vypnuté.">
-              Simulace, bez skutečných peněz</span>
+            <span className="badge info">Simulace, bez skutečných peněz</span>
             <span className="grow" />
             <Freshness path={path} />
             <ThemeButton />
           </div>
           {children}
+          <p className="muted small" style={{ margin: "32px 0 0" }}>Obchody jsou jen vypočtené na skutečných tržních cenách. Skutečné obchodování
+            i plná autonomie jsou vypnuté. Když se neobchoduje, je to platný výsledek.</p>
         </div>
       </main>
     </div>

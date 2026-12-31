@@ -1,9 +1,15 @@
 "use client";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { short } from "@/lib/format";
+import { cs } from "@/lib/cs";
+import { day, short, ts } from "@/lib/format";
 
 export type Col<T> = { key: string; label: string; render?: (row: T) => ReactNode; align?: "right" };
 const plain = (v: unknown) => typeof v === "string" || typeof v === "number" || typeof v === "boolean";
+
+const norm = (s: string) => s.toLocaleLowerCase("cs").replace(/\u00a0/g, " ");
+/** What a search looks through: the stored values and the way they are shown (Czech states, local dates). */
+const text = (row: Record<string, any>) => norm(JSON.stringify(row) + " " + Object.values(row).filter((v) => typeof v === "string")
+  .map((v) => /^\d{4}-\d\d-\d\d/.test(v) ? `${day(v)} ${v.length > 10 ? ts(v) : ""}` : cs(v)).join(" "));
 
 /** Every field of one row in full; cells in the table are shortened. */
 function Drawer({ row, onClose }: { row: Record<string, any>; onClose: () => void }) {
@@ -40,8 +46,8 @@ export default function Table<T extends Record<string, any>>({ rows, cols, empty
   const [sel, setSel] = useState<T | null>(null);
   const list = useMemo(() => {
     let out = rows || [];
-    const needle = q.trim().toLocaleLowerCase("cs");
-    if (needle) out = out.filter((r) => JSON.stringify(r).toLocaleLowerCase("cs").includes(needle));
+    const needle = norm(q.trim());
+    if (needle) out = out.filter((r) => text(r).includes(needle));
     if (sort) {
       const { key, dir } = sort;
       out = [...out].sort((a, b) => {

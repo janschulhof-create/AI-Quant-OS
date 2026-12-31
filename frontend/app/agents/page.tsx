@@ -17,56 +17,56 @@ export default function Agents() {
   const total = usage.reduce((a: number, u: any) => a + u.cost_usd, 0);
   return (
     <>
-      <h1>AI Agents</h1>
+      <h1>AI agenti</h1>
       <div className="stats">
-        <Stat label="AI availability" value={<Badge v={d.ai.state} />} sub={short(d.ai.reason, 70)} />
-        <Stat label="Spend today" value={usd(d.ai.spent_today_usd, 4)} sub={`cap ${usd(d.ai.daily_cap_usd)}`} />
-        <Stat label="Spend this month" value={usd(d.ai.spent_month_usd, 4)} sub={`cap ${usd(d.ai.monthly_cap_usd)}`} />
-        <Stat label="Queued / running tasks" value={num((d.queue || []).reduce((a: number, q: any) => a + q.count, 0), 0)} />
+        <Stat label="Dostupnost AI" value={<Badge v={d.ai.state} />} sub={short(d.ai.reason, 70)} />
+        <Stat label="Útrata dnes" value={usd(d.ai.spent_today_usd, 4)} sub={`limit ${usd(d.ai.daily_cap_usd)}`} />
+        <Stat label="Útrata tento měsíc" value={usd(d.ai.spent_month_usd, 4)} sub={`limit ${usd(d.ai.monthly_cap_usd)}`} />
+        <Stat label="Úlohy ve frontě a běžící" value={num((d.queue || []).reduce((a: number, q: any) => a + q.count, 0), 0)} />
       </div>
       <div className="grid">
-        <Card title="Agent roster" span={3}>
+        <Card title="Seznam agentů" span={3}>
           <Table rows={defs} cols={[
             { key: "name", label: "Agent" },
-            { key: "tier", label: "Tier", render: (r) => r.llm?.tier || r.tier },
-            { key: "tools", label: "Granted tools", render: (r) => short((r.tools || []).join(", "), 70) },
-            { key: "status", label: "Status", render: (r) => r.st ? <Badge v={r.st.status} /> : <span className="muted">no runs</span> },
-            { key: "runs", label: "Runs", align: "right", render: (r) => num(r.st?.runs, 0) },
-            { key: "failures", label: "Failures", align: "right", render: (r) => num(r.st?.failures, 0) },
-            { key: "last", label: "Last finished", render: (r) => ts(r.st?.last_finished_at) },
-            { key: "budget", label: "Daily token budget", align: "right", render: (r) => num(r.budget, 0) },
+            { key: "tier", label: "Úroveň", render: (r) => r.llm?.tier || r.tier },
+            { key: "tools", label: "Povolené nástroje", render: (r) => short((r.tools || []).join(", "), 70) },
+            { key: "status", label: "Stav", render: (r) => r.st ? <Badge v={r.st.status} /> : <span className="muted">zatím neběžel</span> },
+            { key: "runs", label: "Běhy", align: "right", render: (r) => num(r.st?.runs, 0) },
+            { key: "failures", label: "Selhání", align: "right", render: (r) => num(r.st?.failures, 0) },
+            { key: "last", label: "Naposledy dokončeno", render: (r) => ts(r.st?.last_finished_at) },
+            { key: "budget", label: "Denní limit tokenů", align: "right", render: (r) => num(r.budget, 0) },
           ]} />
         </Card>
-        <Card title={`LLM usage by agent and model · total ${usd(total, 4)}`} span={2}
+        <Card title={`Využití AI, celkem ${usd(total, 4)}`} span={2}
           right={<div className="tabs">{(["today", "month", "all_time"] as const).map((p) => (
-            <button key={p} className={p === period ? "on" : ""} onClick={() => setPeriod(p)}>{p.replace("_", " ")}</button>))}</div>}>
-          <Table rows={usage} empty="No LLM calls in this period." cols={[
+            <button key={p} aria-pressed={p === period} className={p === period ? "on" : ""} onClick={() => setPeriod(p)}>{{ today: "Dnes", month: "Měsíc", all_time: "Vše" }[p]}</button>))}</div>}>
+          <Table rows={usage} empty="V tomto období nebylo žádné volání AI." cols={[
             { key: "agent", label: "Agent" }, { key: "model", label: "Model" },
-            { key: "calls", label: "Calls", align: "right" },
-            { key: "input_tokens", label: "Input tok", align: "right", render: (r) => num(r.input_tokens, 0) },
-            { key: "output_tokens", label: "Output tok", align: "right", render: (r) => num(r.output_tokens, 0) },
-            { key: "cost_usd", label: "Cost", align: "right", render: (r) => usd(r.cost_usd, 4) },
-            { key: "avg_latency_ms", label: "Avg latency", align: "right", render: (r) => `${num(r.avg_latency_ms / 1000, 1)} s` },
+            { key: "calls", label: "Volání", align: "right" },
+            { key: "input_tokens", label: "Tokeny vstup", align: "right", render: (r) => num(r.input_tokens, 0) },
+            { key: "output_tokens", label: "Tokeny výstup", align: "right", render: (r) => num(r.output_tokens, 0) },
+            { key: "cost_usd", label: "Cena", align: "right", render: (r) => usd(r.cost_usd, 4) },
+            { key: "avg_latency_ms", label: "Průměrná doba", align: "right", render: (r) => `${num(r.avg_latency_ms / 1000, 1)} s` },
           ]} />
         </Card>
-        <Card title="Task queue">
-          <Table rows={d.queue} empty="Queue is empty." cols={[
-            { key: "kind", label: "Task" }, { key: "status", label: "Status", render: (r) => <Badge v={r.status} /> },
-            { key: "count", label: "Count", align: "right" },
+        <Card title="Fronta úloh">
+          <Table rows={d.queue} empty="Fronta je prázdná." cols={[
+            { key: "kind", label: "Úloha" }, { key: "status", label: "Stav", render: (r) => <Badge v={r.status} /> },
+            { key: "count", label: "Počet", align: "right" },
           ]} />
         </Card>
-        <Card title="Recent tasks" span={2}>
+        <Card title="Poslední úlohy" span={2}>
           <Table rows={d.recent_tasks} max={20} cols={[
-            { key: "updated_at", label: "Updated", render: (r) => ts(r.updated_at) },
-            { key: "kind", label: "Task" }, { key: "status", label: "Status", render: (r) => <Badge v={r.status} /> },
-            { key: "attempts", label: "Attempts", align: "right" },
-            { key: "error", label: "Error", render: (r) => short(r.error, 60) },
+            { key: "updated_at", label: "Změněno", render: (r) => ts(r.updated_at) },
+            { key: "kind", label: "Úloha" }, { key: "status", label: "Stav", render: (r) => <Badge v={r.status} /> },
+            { key: "attempts", label: "Pokusy", align: "right" },
+            { key: "error", label: "Chyba", render: (r) => short(r.error, 60) },
           ]} />
         </Card>
-        <Card title="LLM errors">
-          <Table rows={d.errors} empty="No LLM errors." cols={[
-            { key: "ts", label: "Time", render: (r) => ts(r.ts) }, { key: "agent", label: "Agent" },
-            { key: "status", label: "Status", render: (r) => <Badge v={r.status} /> },
+        <Card title="Chyby volání AI">
+          <Table rows={d.errors} empty="Žádné chyby." cols={[
+            { key: "ts", label: "Čas", render: (r) => ts(r.ts) }, { key: "agent", label: "Agent" },
+            { key: "status", label: "Stav", render: (r) => <Badge v={r.status} /> },
           ]} />
         </Card>
       </div>

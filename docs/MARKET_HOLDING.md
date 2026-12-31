@@ -53,5 +53,5 @@ about 41 to 15 per dollar between 2000 and 2008. Whether that can repeat is unkn
 running it checks only the calculation, the data and the rules.
 
 ## Use
-- Dashboard: **Market Holding**. Daily, weekly and monthly report: own section, by the time a price was recorded. Notification once a month and after every trade.
+- Dashboard: first on the start page, and its own page **Účet 60/40**. Daily, weekly and monthly report: own section, by the time a price was recorded. Notification once a month and after every trade.
 - `uv run aiq holding status`, `uv run aiq holding step` (the orchestrator does the step once a day).

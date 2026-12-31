@@ -7,7 +7,8 @@ TypeScript, TradingView lightweight-charts), exported as static files and served
 ## Modules
 | Module | Route | API | Content (all from the platform database / config; nothing synthesised) |
 |---|---|---|---|
-| Command Center | `/` | `/api/command-center` | system output (NO TRADE / trading), paper equity curve, P&L, exposure, drawdown, kill switch, AI availability and spend vs caps, strategy states, task queue, alerts |
+| Overview (Přehled) | `/` | `/api/holding`, `/api/command-center`, `/api/operations` | market holding account first, then system state, alerts and AI spend; for the strategies: system output (NO TRADE / trading), paper equity curve, P&L, exposure, drawdown, kill switch, AI availability and spend vs caps, strategy states, task queue, alerts |
+| Market Holding (Účet 60/40) | `/holding/` | `/api/holding` | value, chart with periods and a comparison with equities only, composition and drift band, trades, day by day |
 | AI Agents | `/agents/` | `/api/agents` | roster with granted tools, status, runs/failures, token budgets; LLM calls, tokens, cost, latency per agent and model (today / month / all time); queue; recent tasks; LLM errors |
 | Strategy Lab | `/strategies/`, `/strategies/detail/?id=` | `/api/strategies`, `/api/strategies/{id}`, `/api/research/candidates/{fp}/backtest?split=` | registry, research candidates, AI-written strategies, lifecycle transitions; per strategy: hypothesis, experiment ledger, versions, critic verdict and a deterministic backtest re-run (equity, drawdown, trades) on the development or validation split |
 | Portfolio | `/portfolio/` | `/api/portfolio` | holdings, allocation vs limits, strategy contribution, strategy correlation |
@@ -16,6 +17,10 @@ TypeScript, TradingView lightweight-charts), exported as static files and served
 | Risk Center | `/risk/` | `/api/risk` | limits (read-only), remaining capacity (daily loss, drawdown, exposure), kill switch with history, rejected orders, warnings |
 | Operations | `/operations/` | `/api/operations` | health, data freshness, research connectors, tasks, schedule, failures, experiment-ledger and API-audit hash-chain verification, holdout access count, lifecycle audit |
 | Administration (admin) | `/admin/` | `/api/admin/users`, `/api/admin/audit` | users, roles, disable (revokes sessions), audit log |
+
+The interface is in Czech (`frontend/lib/cs.ts` names the states; the original code is in the tooltip); codes and messages from
+the backend stay in English. Times are local to the viewer, the row detail shows the stored UTC values. Light or dark theme
+follows the computer until the button is used. A red mark in the top bar means that data on screen could not be refreshed.
 
 The backtest view never shows the holdout (the API rejects `split=holdout`), is not ledgered as a new trial and is
 not used for selection. For validation it also shows the ledgered result; the re-run reproduced the ledger exactly

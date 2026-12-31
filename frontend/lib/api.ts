@@ -2,6 +2,7 @@
 // sessionStorage only keeps the display identity (username, role, expiry). State-changing requests send the
 // double-submit CSRF token from the (readable) aiq_csrf cookie.
 "use client";
+import { loginUrl } from "./next";
 
 const KEY = "aiq.identity";
 
@@ -41,7 +42,7 @@ export async function api<T = any>(path: string, init: RequestInit = {}): Promis
   const r = await fetch(path, { ...init, method, headers, credentials: "same-origin", cache: "no-store" });
   if (r.status === 401 && !path.endsWith("/auth/login")) {
     setSession(null);
-    if (!window.location.pathname.startsWith("/login")) window.location.href = "/login/";
+    if (!window.location.pathname.startsWith("/login")) window.location.href = loginUrl();
     throw new ApiError(401, "session expired");
   }
   const body = await r.json().catch(() => ({}));

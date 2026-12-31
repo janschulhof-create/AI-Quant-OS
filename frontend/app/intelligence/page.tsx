@@ -11,6 +11,7 @@ function Ext({ href, children }: { href: string; children: React.ReactNode }) {
   return <a href={href} target="_blank" rel="noopener noreferrer nofollow">{children}</a>;
 }
 
+const CATN: Record<string, string> = { "": "Všechny kategorie", crypto_news: "Krypto", news: "Zprávy", macro: "Ekonomika", calendar: "Kalendář", regulatory: "Regulace", exchange_incident: "Výpadky burz", sentiment: "Nálada" };
 const CATS = ["", "crypto_news", "news", "macro", "calendar", "regulatory", "exchange_incident", "sentiment"];
 
 export default function Intelligence() {
@@ -23,79 +24,80 @@ export default function Intelligence() {
   const highWarn = O.conditions.flatMap((c: any) => (c.warnings || []).filter((w: any) => w.severity === "high").map((w: any) => ({ ...w, where: `${c.symbol} ${c.timeframe}` })));
   return (
     <>
-      <h1>Market Intelligence</h1>
+      <h1>Zprávy z trhu</h1>
+      <p className="lead">Slouží jen k výzkumu a varování. Na základě zpráv se nikdy neobchoduje.</p>
       <div className="stats">
-        <Stat label="Fear & Greed (observed)" value={fg ? num(fg.context?.values?.fear_greed, 0) : "—"} sub={fg ? `${fg.context?.values?.classification} · ${ts(fg.available_at)}` : "no observation yet"} />
-        <Stat label="AI sentiment (interpretation)" value={latest ? num(latest.sentiment, 2) : "—"}
-          sub={latest ? `uncertainty ${pct(latest.uncertainty, 0)} · ${latest.assessment?.regime_view}` : "no analysis yet"} />
-        <Stat label="High-severity warnings" value={num(highWarn.length, 0)} />
-        <Stat label="Sources with data" value={`${d.sources.filter((s: any) => s.items > 0).length} / ${d.sources.length}`} />
+        <Stat label="Strach a chamtivost (naměřeno)" value={fg ? num(fg.context?.values?.fear_greed, 0) : "—"} sub={fg ? `${fg.context?.values?.classification} · ${ts(fg.available_at)}` : "zatím nic"} />
+        <Stat label="Nálada podle AI (výklad)" value={latest ? num(latest.sentiment, 2) : "—"}
+          sub={latest ? `nejistota ${pct(latest.uncertainty, 0)} · ${latest.assessment?.regime_view}` : "zatím žádný výklad"} />
+        <Stat label="Závažná upozornění" value={num(highWarn.length, 0)} />
+        <Stat label="Zdroje s daty" value={`${d.sources.filter((s: any) => s.items > 0).length} / ${d.sources.length}`} />
       </div>
       <div className="grid">
-        <Card title="Observed · market conditions (deterministic, verified market data)" span={3}>
-          <Table rows={O.conditions} empty="Not computed yet." cols={[
-            { key: "symbol", label: "Symbol" }, { key: "timeframe", label: "TF" },
-            { key: "regime", label: "Regime", render: (r) => <Badge v={r.regime} /> },
-            { key: "as_of", label: "Last bar", render: (r) => ts(r.as_of) },
-            { key: "age", label: "Data age", align: "right", render: (r) => `${num(r.metrics?.data_age_hours, 1)} h` },
-            { key: "vol", label: "Ann. vol", align: "right", render: (r) => pct(r.metrics?.realized_vol_ann, 0) },
-            { key: "volp", label: "Vol pct (1y)", align: "right", render: (r) => pct(r.metrics?.vol_percentile_1y, 0) },
-            { key: "vr", label: "Volume vs median", align: "right", render: (r) => `${num(r.metrics?.volume_ratio, 2)}×` },
-            { key: "ilq", label: "Illiquidity pct", align: "right", render: (r) => pct(r.metrics?.illiquidity_percentile_1y, 0) },
-            { key: "dd", label: "From 1y high", align: "right", render: (r) => pct(r.metrics?.drawdown_from_1y_high, 0) },
-            { key: "w", label: "Warnings", render: (r) => (r.warnings || []).map((w: any, i: number) => <span key={i} style={{ marginRight: 4 }}><Badge v={`${w.severity} ${w.kind}`} tone={w.severity === "high" ? "critical" : "warning"} /></span>) },
+        <Card title="Naměřeno: stav trhu z ověřených dat" span={3}>
+          <Table rows={O.conditions} empty="Zatím nespočítáno." cols={[
+            { key: "symbol", label: "Symbol" }, { key: "timeframe", label: "Interval" },
+            { key: "regime", label: "Režim trhu", render: (r) => <Badge v={r.regime} /> },
+            { key: "as_of", label: "Poslední svíčka", render: (r) => ts(r.as_of) },
+            { key: "age", label: "Stáří dat", align: "right", render: (r) => `${num(r.metrics?.data_age_hours, 1)} h` },
+            { key: "vol", label: "Roční kolísání", align: "right", render: (r) => pct(r.metrics?.realized_vol_ann, 0) },
+            { key: "volp", label: "Kolísání proti roku", align: "right", render: (r) => pct(r.metrics?.vol_percentile_1y, 0) },
+            { key: "vr", label: "Objem proti mediánu", align: "right", render: (r) => `${num(r.metrics?.volume_ratio, 2)}×` },
+            { key: "ilq", label: "Nelikvidita proti roku", align: "right", render: (r) => pct(r.metrics?.illiquidity_percentile_1y, 0) },
+            { key: "dd", label: "Pod ročním maximem", align: "right", render: (r) => pct(r.metrics?.drawdown_from_1y_high, 0) },
+            { key: "w", label: "Upozornění", render: (r) => (r.warnings || []).map((w: any, i: number) => <span key={i} style={{ marginRight: 4 }}><Badge v={`${w.severity} ${w.kind}`} tone={w.severity === "high" ? "critical" : "warning"} /></span>) },
           ]} />
           <p className="muted" style={{ fontSize: 12 }}>{d.policy.point_in_time}.</p>
         </Card>
-        <Card title="AI interpretation (Market Intelligence Agent)" span={2}>
-          {!latest ? <p className="muted">No AI assessment yet{A[0] ? ` (last run: ${A[0].status}${A[0].assessment?.reason ? `, ${A[0].assessment.reason}` : ""})` : ""}.</p> : <>
-            <p className="muted" style={{ fontSize: 12 }}>{d.ai.label} · model {latest.model} · window {ts(latest.window_start)} → {ts(latest.window_end)} · {latest.item_ids.length} items</p>
+        <Card title="Výklad AI" span={2}>
+          {!latest ? <p className="muted">Zatím žádný výklad AI{A[0] ? ` (poslední běh: ${A[0].status}${A[0].assessment?.reason ? `, ${A[0].assessment.reason}` : ""})` : ""}.</p> : <>
+            <p className="muted" style={{ fontSize: 12 }}>{d.ai.label} · model {latest.model} · období {ts(latest.window_start)} → {ts(latest.window_end)} · {latest.item_ids.length} položek</p>
             <p>{latest.assessment.summary}</p>
-            {latest.assessment.possible_prompt_injection && <div className="error">The agent flagged possible prompt injection in the inputs.</div>}
+            {latest.assessment.possible_prompt_injection && <div className="error">Agent našel ve zprávách možný pokus o podvržení pokynů.</div>}
             {(latest.assessment.unsupported_events?.length > 0 || latest.assessment.uncited_numbers?.length > 0) && <div className="error">
-              Claim check: {latest.assessment.unsupported_events?.length || 0} event(s) not supported by their cited items were withheld
-              {latest.assessment.uncited_numbers?.length > 0 ? `; numbers without a source in the summary: ${latest.assessment.uncited_numbers.join(", ")}` : ""}.</div>}
+              Kontrola tvrzení: bez opory ve zdrojích a proto skryto: {latest.assessment.unsupported_events?.length || 0}
+              {latest.assessment.uncited_numbers?.length > 0 ? `; čísla bez zdroje ve shrnutí: ${latest.assessment.uncited_numbers.join(", ")}` : ""}.</div>}
             <Table rows={latest.assessment.key_events} cols={[
-              { key: "fact", label: "Reported fact (cited)", render: (r) => short(r.fact, 160) },
-              { key: "interpretation", label: "AI interpretation", render: (r) => short(r.interpretation, 160) },
-              { key: "impact", label: "Impact", render: (r) => <Badge v={r.impact} tone={r.impact === "high" ? "critical" : r.impact === "medium" ? "warning" : "info"} /> },
-              { key: "item_ids", label: "Items", render: (r) => r.item_ids.join(", ") },
-              { key: "support", label: "Support", render: (r) => r.support ? <Badge v={`${Math.round(r.support.overlap * 100)} %`} tone={r.support.supported ? "ok" : "warning"} /> : "" },
+              { key: "fact", label: "Uvedený fakt", render: (r) => short(r.fact, 160) },
+              { key: "interpretation", label: "Výklad AI", render: (r) => short(r.interpretation, 160) },
+              { key: "impact", label: "Dopad", render: (r) => <Badge v={r.impact} tone={r.impact === "high" ? "critical" : r.impact === "medium" ? "warning" : "info"} /> },
+              { key: "item_ids", label: "Položky", render: (r) => r.item_ids.join(", ") },
+              { key: "support", label: "Opora ve zdroji", render: (r) => r.support ? <Badge v={`${Math.round(r.support.overlap * 100)} %`} tone={r.support.supported ? "ok" : "warning"} /> : "" },
             ]} />
-            {latest.assessment.risk_warnings?.length > 0 && <><h2 style={{ marginTop: 10 }}>Risk warnings (AI)</h2><ul>{latest.assessment.risk_warnings.map((w: string, i: number) => <li key={i}>{w}</li>)}</ul></>}
-            {latest.assessment.speculation?.length > 0 && <><h2 style={{ marginTop: 10 }}>Speculation (AI, explicitly uncertain)</h2><ul>{latest.assessment.speculation.map((w: string, i: number) => <li key={i} className="muted">{w}</li>)}</ul></>}
+            {latest.assessment.risk_warnings?.length > 0 && <><h2 style={{ marginTop: 10 }}>Rizika podle AI</h2><ul>{latest.assessment.risk_warnings.map((w: string, i: number) => <li key={i}>{w}</li>)}</ul></>}
+            {latest.assessment.speculation?.length > 0 && <><h2 style={{ marginTop: 10 }}>Domněnky AI (nejisté)</h2><ul>{latest.assessment.speculation.map((w: string, i: number) => <li key={i} className="muted">{w}</li>)}</ul></>}
           </>}
         </Card>
-        <Card title="Observed · upcoming scheduled events">
-          <Table rows={O.upcoming_events} empty="No scheduled events in the next 14 days." cols={[
-            { key: "event_at", label: "When", render: (r) => ts(r.event_at) }, { key: "title", label: "Event", render: (r) => short(r.title.replace("Scheduled release: ", ""), 60) },
+        <Card title="Plánované události">
+          <Table rows={O.upcoming_events} empty="V příštích 14 dnech nic není." cols={[
+            { key: "event_at", label: "Kdy", render: (r) => ts(r.event_at) }, { key: "title", label: "Událost", render: (r) => short(r.title.replace("Scheduled release: ", ""), 60) },
           ]} />
         </Card>
-        <Card title="Observed · external items" span={3} right={<select value={cat} onChange={(e) => setCat(e.target.value)}>{CATS.map((c) => <option key={c} value={c}>{c || "all categories"}</option>)}</select>}>
-          <Table rows={O.items} max={40} empty="No items collected yet." cols={[
-            { key: "available_at", label: "Available (ingested)", render: (r) => ts(r.available_at) },
-            { key: "published_at", label: "Published (claimed)", render: (r) => ts(r.published_at) },
-            { key: "source", label: "Source", render: (r) => <span>{r.source} <span className="muted">({r.reliability_tier}, {num(r.reliability, 2)})</span></span> },
-            { key: "title", label: "Title", render: (r) => <Ext href={r.url}>{short(r.title, 110)}</Ext> },
-            { key: "instruments", label: "Instr.", render: (r) => (r.instruments || []).join(" ") },
-            { key: "pit_status", label: "PIT", render: (r) => <Badge v={r.pit_status === "point_in_time" ? "point-in-time" : "prospective only"} tone={r.pit_status === "point_in_time" ? "ok" : "warning"} /> },
-            { key: "duplicate_status", label: "Dup", render: (r) => r.duplicate_status === "unique" ? "" : <Badge v={r.duplicate_status} /> },
-            { key: "flags", label: "Flags", render: (r) => r.injection_flags?.length ? <Badge v="injection?" /> : "" },
+        <Card title="Zprávy ze zdrojů" span={3} right={<select aria-label="Kategorie" value={cat} onChange={(e) => setCat(e.target.value)}>{CATS.map((c) => <option key={c} value={c}>{CATN[c] || c}</option>)}</select>}>
+          <Table rows={O.items} max={40} empty="Zatím žádné zprávy." cols={[
+            { key: "available_at", label: "Staženo", render: (r) => ts(r.available_at) },
+            { key: "published_at", label: "Vydáno podle zdroje", render: (r) => ts(r.published_at) },
+            { key: "source", label: "Zdroj", render: (r) => <span>{r.source} <span className="muted">({r.reliability_tier}, {num(r.reliability, 2)})</span></span> },
+            { key: "title", label: "Titulek", render: (r) => <Ext href={r.url}>{short(r.title, 110)}</Ext> },
+            { key: "instruments", label: "Aktiva", render: (r) => (r.instruments || []).join(" ") },
+            { key: "pit_status", label: "Použití", render: (r) => <Badge v={r.pit_status === "point_in_time" ? "i pro minulost" : "jen dopředu"} tone={r.pit_status === "point_in_time" ? "ok" : "warning"} /> },
+            { key: "duplicate_status", label: "Duplicita", render: (r) => r.duplicate_status === "unique" ? "" : <Badge v={r.duplicate_status} /> },
+            { key: "flags", label: "Příznaky", render: (r) => r.injection_flags?.length ? <Badge v="podvržené pokyny?" /> : "" },
           ]} />
         </Card>
-        <Card title="Sources and connector health" span={2}>
+        <Card title="Stav zdrojů" span={2}>
           <Table rows={d.sources} cols={[
-            { key: "id", label: "Source" }, { key: "category", label: "Category" }, { key: "tier", label: "Tier" },
-            { key: "items", label: "Items", align: "right" },
-            { key: "age_hours", label: "Freshness", align: "right", render: (r) => r.age_hours == null ? "—" : `${num(r.age_hours, 1)} h` },
-            { key: "health", label: "Health", render: (r) => r.health ? <Badge v={r.health.status} /> : <span className="muted">not called</span> },
-            { key: "err", label: "Last error", render: (r) => short(r.health?.last_error, 50) },
+            { key: "id", label: "Zdroj" }, { key: "category", label: "Kategorie" }, { key: "tier", label: "Úroveň" },
+            { key: "items", label: "Položky", align: "right" },
+            { key: "age_hours", label: "Stáří", align: "right", render: (r) => r.age_hours == null ? "—" : `${num(r.age_hours, 1)} h` },
+            { key: "health", label: "Stav", render: (r) => r.health ? <Badge v={r.health.status} /> : <span className="muted">zatím nevoláno</span> },
+            { key: "err", label: "Poslední chyba", render: (r) => short(r.health?.last_error, 50) },
           ]} />
         </Card>
-        <Card title="Observed · regime changes (history)">
-          <Table rows={O.regime_changes} empty="No regime changes recorded." cols={[
-            { key: "as_of", label: "Bar", render: (r) => ts(r.as_of) }, { key: "symbol", label: "Sym" }, { key: "timeframe", label: "TF" },
-            { key: "regime", label: "New regime", render: (r) => <Badge v={r.regime} /> },
+        <Card title="Změny režimu trhu">
+          <Table rows={O.regime_changes} empty="Žádné změny." cols={[
+            { key: "as_of", label: "Svíčka", render: (r) => ts(r.as_of) }, { key: "symbol", label: "Symbol" }, { key: "timeframe", label: "Interval" },
+            { key: "regime", label: "Nový režim", render: (r) => <Badge v={r.regime} /> },
           ]} />
         </Card>
       </div>

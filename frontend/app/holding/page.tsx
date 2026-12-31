@@ -1,47 +1,48 @@
 "use client";
-import { useMemo } from "react";
-import Chart, { type Series } from "@/components/Chart";
+import { Fragment, useMemo } from "react";
+import { fundFacts, HoldingHero } from "@/components/Holding";
 import Table from "@/components/Table";
-import { Badge, Card, Loading, Stat } from "@/components/ui";
-import { czk, num, pct, tone } from "@/lib/format";
+import { Card, Loading, Stat } from "@/components/ui";
+import { czk, day, num, pct, tone } from "@/lib/format";
 import { useApi } from "@/lib/useApi";
 
 export default function Holding() {
   const { data: d, error, loading } = useApi("/api/holding", 60000);
-  const series = useMemo<Series[]>(() => [{ name: "Value", points: d?.history || [], area: true }], [d?.history]);
+  const days = useMemo(() => [...(d?.days || [])].reverse(), [d?.days]);
   if (!d) return <Loading error={error} loading={loading} />;
   return (
     <>
-      <h1>Market Holding <span className="muted" style={{ fontSize: 13 }}>· {d.label}</span></h1>
-      <p className="muted">
-        Holds the market instead of trying to beat it: {d.fund.name} plus CZK cash. No orders, no real money, no AI.
-      </p>
-      {!d.started ? <p className="muted">Not started yet; the first daily run records the starting cash.</p> : (
+      <h1>Účet 60/40</h1>
+      <p className="lead">Drží světový akciový fond a koruny místo snahy trh porazit. Jde o výpočet na skutečných cenách: bez příkazů,
+        bez skutečných peněz, bez AI. Není to ověřená strategie.</p>
+      {!d.started ? <p className="muted">Účet ještě nezačal. Založí ho první denní výpočet.</p> : (
         <>
+          <HoldingHero d={d} />
           <div className="stats">
-            <Stat label="Value" value={czk(d.value_czk)} sub={`price of ${d.price_day}`} />
-            <Stat label={`Since ${d.since}`} value={pct(d.return)} tone={tone(d.return)} sub="before tax" />
-            <Stat label="Equities" value={pct(d.equity_share, 1)} sub={`target ${pct(d.equity_target, 0)}`} />
-            <Stat label="Below its peak" value={pct(d.drawdown)} sub={`worst ${pct(d.max_drawdown)}`} />
-            <Stat label="Trade due" value={<Badge v={d.pending || "none"} />} sub="done at the next price" />
+            <Stat label="Výnos od začátku" value={pct(d.return, 2, true)} tone={tone(d.return)} sub="před zdaněním" />
+            <Stat label="Pod dosavadním maximem" value={pct(d.drawdown)} sub={`nejhůře ${pct(d.max_drawdown)}`} />
+            <Stat label="Úrok z hotovosti" value={czk(d.interest_czk)} sub="celkem" />
+            <Stat label="Náklady obchodů" value={czk(d.cost_czk)} sub="celkem" />
           </div>
           <div className="grid">
-            <Card title="Value in CZK" span={2}><Chart series={series} /></Card>
-            <Card title="Composition">
-              <dl className="kv">
-                <dt>World equities</dt><dd>{czk(d.equity_czk)}</dd>
-                <dt>Cash</dt><dd>{czk(d.cash_czk)}</dd>
-                <dt>Interest so far</dt><dd>{czk(d.interest_czk)}</dd>
-                <dt>Trading costs so far</dt><dd>{czk(d.cost_czk)}</dd>
-                <dt>Fund price</dt><dd>{num(d.price)} {d.fund.currency}</dd>
-                <dt>Exchange rate</dt><dd>{num(d.fx, 3)} CZK</dd>
-              </dl>
+            <Card title="Obchody" span={2}>
+              <Table rows={d.trades} empty="Zatím žádný obchod." cols={[
+                { key: "price_day", label: "Cena ze dne", render: (r) => day(r.price_day) },
+                { key: "trade_czk", label: "Nákup (+) nebo prodej (−)", align: "right", render: (r) => czk(r.trade_czk, true) },
+                { key: "cost_czk", label: "Náklady", align: "right", render: (r) => czk(r.cost_czk) },
+              ]} />
             </Card>
-            <Card title="Trades (calculated)" span={3}>
-              <Table rows={d.trades} empty="No trades yet." cols={[
-                { key: "price_day", label: "Price day" },
-                { key: "trade_czk", label: "Bought (+) / sold (−)", align: "right", render: (r) => czk(r.trade_czk) },
-                { key: "cost_czk", label: "Cost", align: "right", render: (r) => czk(r.cost_czk) },
+            <Card title="Fond a kurz">
+              <dl className="kv">{fundFacts(d).map(([k, v]) => <Fragment key={k}><dt>{k}</dt><dd>{v}</dd></Fragment>)}</dl>
+            </Card>
+            <Card title="Den po dni" span={3}>
+              <Table rows={days} cols={[
+                { key: "price_day", label: "Den", render: (r) => day(r.price_day) },
+                { key: "value_czk", label: "Hodnota", align: "right", render: (r) => czk(r.value_czk) },
+                { key: "equity_czk", label: "Akcie", align: "right", render: (r) => czk(r.equity_czk) },
+                { key: "cash_czk", label: "Hotovost", align: "right", render: (r) => czk(r.cash_czk) },
+                { key: "price", label: `Cena fondu (${d.fund.currency})`, align: "right", render: (r) => num(r.price) },
+                { key: "fx", label: "Kurz", align: "right", render: (r) => num(r.fx, 3) },
               ]} />
             </Card>
           </div>

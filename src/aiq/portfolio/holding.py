@@ -194,6 +194,10 @@ class HoldingAccount:
                 "max_drawdown": worst, "interest_czk": sum(x.interest_czk for x in rows),
                 "cost_czk": sum(x.cost_czk for x in rows),
                 "history": [[f"{x.price_day}T00:00:00Z", x.value_czk] for x in rows],
+                "drift_band": self.cfg["drift_band"], "yearly_month": self.cfg["yearly_month"],
+                "days": [{"price_day": str(x.price_day), "value_czk": x.value_czk, "equity_czk": x.value_czk - x.cash_czk,
+                          "cash_czk": x.cash_czk, "price": x.price, "fx": x.fx, "trade_czk": x.trade_czk,
+                          "cost_czk": x.cost_czk, "interest_czk": x.interest_czk} for x in rows],
                 "trades": [{"price_day": str(x.price_day), "trade_czk": x.trade_czk, "cost_czk": x.cost_czk}
                            for x in rows if x.trade_czk][::-1]}
 
@@ -211,4 +215,4 @@ def run_scheduled(settings: Settings, sf: sessionmaker[Session], source=None, no
                       f"Value {out['value_czk']:,.0f} CZK ({out['return']:+.2%} since {out['since']}), equities "
                       f"{out['equity_share']:.1%} (target {out['equity_target']:.0%}), drawdown {out['drawdown']:.1%}, "
                       f"trade due: {out['pending'] or 'none'}. Paper calculation, not a validated strategy.")
-    return {k: v for k, v in out.items() if k not in ("history", "trades", "fund")}
+    return {k: v for k, v in out.items() if k not in ("history", "days", "trades", "fund")}

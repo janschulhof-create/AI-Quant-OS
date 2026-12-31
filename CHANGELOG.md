@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- Dashboard redesign: Czech interface, light and dark theme, phone layout, the market holding account first; charts with
+  a period switch, CZK or %, a comparison with equities only and a value readout; tables that sort, search and open a row
+  in full; a visible warning when data could not be refreshed. `/api/holding` also returns the values of each day.
+- Sign-in returns to the page that was asked for (only this app's own pages; anything else opens the start page).
+- PR #44 squash `49a5198`.
 - Market holding account: paper calculation of 60 % world equities and 40 % CZK cash, outside the strategy registry, orders and risk
   engine (`docs/MARKET_HOLDING.md`, migration 0015, dashboard page, monthly report section, `aiq holding`).
 - PR #42 squash `7c1ef71`. Study v2-007 evaluated once: 0 of 1 passed, NO TRADE (`docs/evidence/STUDY_V2_007.md`)

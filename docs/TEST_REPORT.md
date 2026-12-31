@@ -1,6 +1,9 @@
 # TEST_REPORT
 
 ## Latest run
+- Date: 2026-12-31. Dashboard redesign (branch `claude/project-thread-1viofr`, on main `49a5198`): `tests/unit/test_holding.py` and `tests/unit/test_api_dashboard.py` **61 passed** (one mistake in the new test fixed and its file re-run), TypeScript and build OK, browser check in `docs/evidence/DASHBOARD_REDESIGN.md` (SYNTHETIC prices). The whole suite runs in CI on the PR head.
+
+## Run before that
 - Date: 2026-12-29. Market holding account (branch `claude/project-thread-1viofr`, on main `3429706`): `uv run pytest` on PostgreSQL 16 in four parallel parts at `a563428`: **885 passed, 5 skipped, 1 failed**. The failure (`test_drill_backs_up_restores_verifies_drops_and_records`) found a scratch database it did not expect, probably of an earlier, stopped run on the same server; the file passes alone (7 passed). New `tests/unit/test_holding.py` (34, SYNTHETIC prices), one dashboard test; ruff and bandit clean, frontend build OK. The skips include the real-data tests, datasets were not built in the container.
 
 ## Run before that

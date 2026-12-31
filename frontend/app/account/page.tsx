@@ -18,14 +18,14 @@ export default function Account() {
   }
   return (
     <>
-      <h1>Account</h1>
+      <h1>Můj účet</h1>
       <div className="grid">
-        <Card title={`Change password · ${s?.username ?? ""} (${s?.role ?? ""})`}>
+        <Card title={`Změna hesla, ${s?.username ?? ""} (${s?.role ?? ""})`}>
           <form method="post" onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <input type="password" autoComplete="current-password" placeholder="Current password" value={cur} onChange={(e) => setCur(e.target.value)} required />
-            <input type="password" autoComplete="new-password" placeholder="New password (min 12 chars)" value={nw} onChange={(e) => setNw(e.target.value)} required />
-            <button className="primary">Change password</button>
-            <p className="muted" style={{ fontSize: 12 }}>All your sessions are signed out after the change.</p>
+            <input type="password" autoComplete="current-password" aria-label="Současné heslo" placeholder="Současné heslo" value={cur} onChange={(e) => setCur(e.target.value)} required />
+            <input type="password" autoComplete="new-password" aria-label="Nové heslo" placeholder="Nové heslo (aspoň 12 znaků)" value={nw} onChange={(e) => setNw(e.target.value)} required />
+            <button className="primary">Změnit heslo</button>
+            <p className="muted" style={{ fontSize: 12 }}>Po změně se všude odhlásíš.</p>
             {msg && <div className="error">{msg}</div>}
           </form>
         </Card>

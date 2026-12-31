@@ -135,7 +135,7 @@ Evidence paths are relative to the repo root. "Tests" lists the main test module
 | Python, Postgres, DuckDB/Parquet, pytest, Docker Compose | ✅ |
 | Anthropic API for runtime agents | ✅ real calls (`docs/evidence/REAL_AI_AUTONOMY_EVIDENCE.md`) |
 | Paper execution | 🧪 Own engine instead of Freqtrade (decision in `docs/PAPER_TRADING_GUIDE.md`) |
-| FastAPI + Next.js + charts | 🧪 FastAPI backend `src/aiq/api/`, Next.js 16 static export `frontend/`, lightweight-charts; `tests/unit/test_api_dashboard.py`, browser check on real DB, guide `docs/DASHBOARD_GUIDE.md` |
+| FastAPI + Next.js + charts | 🧪 FastAPI backend `src/aiq/api/`, Next.js 16 static export `frontend/`, lightweight-charts; `tests/unit/test_api_dashboard.py`, browser check on real DB, guide `docs/DASHBOARD_GUIDE.md`; redesign 2026-12-31 (`docs/evidence/DASHBOARD_REDESIGN.md`) |
 | Telegram | 🧪 notification-only, outbound `sendMessage`; tested with a test adapter and mocked API (`tests/unit/test_notifications.py`); real delivery needs the owner's bot token on the server |
 | Pinned dependencies | ✅ `pyproject.toml` + `uv.lock` |
 

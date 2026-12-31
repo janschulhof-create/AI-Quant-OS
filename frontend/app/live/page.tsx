@@ -8,18 +8,17 @@ export default function Live() {
   if (!d) return <Loading error={error} loading={loading} />;
   return (
     <>
-      <h1>Live Trading</h1>
+      <h1>Skutečné obchody</h1>
       <div className="stats">
-        <Stat label="Status" value={<Badge v={d.enabled ? "ENABLED" : "disabled"} />} />
-        <Stat label="Live venue available" value={String(d.live_venue_available)} />
-        <Stat label="Authorised capital" value={usd(d.authorized_capital_usd ?? 0)} />
+        <Stat label="Stav" value={<Badge v={d.enabled ? "ENABLED" : "disabled"} />} />
+        <Stat label="Připojená skutečná burza" value={d.live_venue_available ? "Ano" : "Ne"} />
+        <Stat label="Povolený kapitál" value={usd(d.authorized_capital_usd ?? 0)} />
       </div>
       <div className="grid">
-        <Card title="Why live trading is off" span={3}>
+        <Card title="Proč je skutečné obchodování vypnuté" span={3}>
           <p>{d.reason}.</p>
-          <p className="muted">Live trading is kept separate from paper trading and needs every required validation stage, a
-            live execution venue and an explicit owner authorisation signed with the owner&apos;s key. This dashboard has no
-            control that can enable it.</p>
+          <p className="muted">Skutečné obchodování je oddělené od simulace. Potřebuje splnit všechny stupně ověření, připojenou skutečnou burzu
+            a výslovné povolení podepsané klíčem vlastníka. V tomto přehledu není nic, čím by se dalo zapnout.</p>
         </Card>
       </div>
     </>

@@ -72,6 +72,18 @@ def test_first_purchase_waits_for_the_next_price(env):
         assert row.units == pytest.approx(trade["trade_czk"] / (310 * 23))     # the price known at the decision is not used
 
 
+def test_days_for_the_dashboard_add_up_and_stay_out_of_the_task_record(env):
+    env["go"]("2026-12-29")
+    env["go"]("2026-12-30", price=310)
+    st = env["acc"].status()
+    assert [d["price_day"] for d in st["days"]] == ["2026-12-29", "2026-12-30"] and st["drift_band"] == 0.05
+    for d in st["days"]:
+        assert d["equity_czk"] + d["cash_czk"] == pytest.approx(d["value_czk"])
+    assert st["days"][-1]["value_czk"] == st["value_czk"] and st["days"][-1]["trade_czk"] == st["trades"][0]["trade_czk"]
+    settings = Settings(database_url=env["db"], config_dir=env["cfg"])
+    assert "days" not in run_scheduled(settings, env["sf"], env["src"], at("2026-12-31"))
+
+
 def test_same_price_day_changes_nothing(env):
     env["go"]("2026-12-29")
     env["src"].set("2026-12-29", price=999)

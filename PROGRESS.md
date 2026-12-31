@@ -1,9 +1,10 @@
 # PROGRESS
 
-_Last updated: 2026-12-31 (market holding account on the dashboard start page)_
+_Last updated: 2026-12-31 (dashboard redesign)_
 
 ## Completed (verified by tests or runs)
-- [x] Market holding account (`docs/MARKET_HOLDING.md`; paper calculation, 60 % world equities and 40 % CZK cash, owner decision 2026-12-29), separate from strategy validation. PR #44 squash `49a5198` (tested `b7326eb`), laptop updated on 2026-12-29, first calculated purchase on 2026-12-31. Its card is on the dashboard start page and sign-in returns to the requested page; pending: owner's approval of that follow-up and the laptop update
+- [x] Market holding account (`docs/MARKET_HOLDING.md`; paper calculation, 60 % world equities and 40 % CZK cash, owner decision 2026-12-29), separate from strategy validation. PR #44 squash `49a5198` (tested `b7326eb`), laptop updated on 2026-12-29, first calculated purchase on 2026-12-31.
+- [x] Dashboard redesign on the owner's request of 2026-12-31 (`docs/evidence/DASHBOARD_REDESIGN.md`): Czech, light and dark, phone layout, interactive charts and tables, the market holding account first. Pending: owner's approval of the merge and the laptop update
 - [x] Study v2-007 registered (`docs/evidence/STUDY_V2_007.md`; undervalued against overvalued currencies since 1980) and evaluated once on 2026-12-29: 0 of 1 passed, NO TRADE. PR #42 squash `7c1ef71` (tested `cb0712e`), laptop updated
 - [x] PR #41 (result of v2-006) squash-merged with owner approval (`43758ce`, tested `7aa7dea`)
 - [x] Study v2-006 registered (`docs/evidence/STUDY_V2_006.md`; value, profitability and investment in the US, Europe, Japan and Asia since 1965) and evaluated once on 2026-12-29: 0 of 1 passed, NO TRADE. PR #40 squash `02fcef1` (tested `8f62cd2`), laptop updated

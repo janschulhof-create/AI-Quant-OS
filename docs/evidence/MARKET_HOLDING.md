@@ -31,7 +31,8 @@ all services healthy, kill switch unchanged (HALT_NEW_ORDERS), live trading disa
 Read from the laptop's database on 2026-12-31: started on price day 2026-12-24 in cash; first calculated purchase 598,492 CZK (83.3155 units)
 at the price of 2026-12-29 (312.066 USD, 23.019 CZK per USD), cost 2,992 CZK, cash 398,995 CZK, value 997,487 CZK. The three daily runs had no error.
 
-## Start page card and sign-in (2026-12-31)
+## Start page and sign-in (2026-12-31)
 The owner did not find the account: a link to `/holding/` led to the start page after sign-in, and the start page did not mention it.
 Browser check of the built dashboard with synthetic prices: `/holding/` and `/holding` return there after sign-in, an expired session returns
 to its page, and `next` values pointing elsewhere (`//evil.example/`, `https://evil.example/`, `javascript:`) open the start page.
+The start page now opens with the account itself (`docs/evidence/DASHBOARD_REDESIGN.md`).
